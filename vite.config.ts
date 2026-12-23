@@ -200,7 +200,7 @@ export default defineConfig({
             },
             {
               name: 'connections',
-              test: /[\\/](?:web[\\/]lib[\\/](?:model-quota|secondary-pages|connection-url)|web[\\/]components[\\/](?:service-logo|model-failure|connect-row|action-menu)|web[\\/]hooks[\\/]use-app-sign-in)\.tsx?$/,
+              test: /[\\/](?:web[\\/]lib[\\/](?:model-quota|secondary-pages|connection-url)|web[\\/]components[\\/](?:service-logo|connect-row)|web[\\/]hooks[\\/]use-app-sign-in)\.tsx?$/,
             },
             {
               name: 'preferences',

@@ -1,4 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useState } from 'react';
+import { publishSleepDue, useSleepDue } from '../lib/sleep-due';
 import { useAnalyticsView } from '../hooks/use-analytics-view';
 import { analyticsForCurrentSession, type SleepNoticeSettings } from '../lib/analytics';
 import { errorMessage, post } from '../lib/api';
@@ -6,32 +7,9 @@ import { useDesktopSettings } from './desktop-settings';
 import { Button } from './controls';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
-let due = false;
-const listeners = new Set<() => void>();
-
-function publish(value: boolean) {
-  if (due === value) return;
-  due = value;
-  for (const listener of listeners) listener();
-}
-
-export function useSleepNotice(value: boolean) {
-  useEffect(() => {
-    publish(value);
-    return () => publish(false);
-  }, [value]);
-}
-
 export function SleepNotice() {
   useInterfaceLanguage();
-  const shown = useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => due,
-    () => false,
-  );
+  const shown = useSleepDue();
   const native = useDesktopSettings(shown);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
@@ -59,7 +37,7 @@ export function SleepNotice() {
       if (choice === 'turn_on' && offer) await native.save(offer);
       await post('/api/sleep-notice');
       capture('sleep_notice_answered', { settings: state, choice });
-      publish(false);
+      publishSleepDue(false);
     } catch (cause) {
       setFailed(errorMessage(cause));
     } finally {
