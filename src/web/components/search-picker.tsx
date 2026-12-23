@@ -5,6 +5,7 @@ import { Check, ChevronDown } from './icons';
 import { Button, SearchField } from './ui';
 import { Tooltip } from './tooltip';
 import { useUnmountOnClose } from './unmount-on-close';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function searchText(value: string) {
   return value
@@ -42,6 +43,7 @@ type SearchPickerProps = {
 );
 
 export function SearchPicker(props: SearchPickerProps) {
+  useInterfaceLanguage();
   const { options: choices, labels, disabled = false, labelledBy, className = '', icon } = props;
   const selectedValues = props.multiple ? props.value : [props.value];
   const [open, setOpen] = useState(false);
@@ -242,7 +244,7 @@ export function SearchPicker(props: SearchPickerProps) {
                     search.current?.focus({ preventScroll: true });
                   }}
                 >
-                  Clear all
+                  {uiText('common.clear_all')}
                 </Button>
                 <Button
                   type="button"
@@ -250,7 +252,7 @@ export function SearchPicker(props: SearchPickerProps) {
                   size="sm"
                   onClick={() => changeOpen(false)}
                 >
-                  Done
+                  {uiText('common.done')}
                 </Button>
               </div>
             )}

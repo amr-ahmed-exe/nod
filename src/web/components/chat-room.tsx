@@ -7,6 +7,7 @@ import { BotAvatar } from './bot-avatar';
 import { Plus, Users, X } from './common-icons';
 import { InlineName } from './inline-name';
 import { Button, Dialog, DialogContent, DialogTitle, Loading, Notice } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const NewRoomDialog = lazy(() =>
   import('./new-room-dialog').then((m) => ({ default: m.NewRoomDialog })),
@@ -23,12 +24,18 @@ export function RoomList({
   activeId?: string | null;
   onOpen(id: string): void;
 }) {
+  useInterfaceLanguage();
   const [creating, setCreating] = useState(false);
   return (
-    <section className="room-list" aria-label="Rooms">
+    <section className="room-list" aria-label={uiText('common.rooms')}>
       <div className="room-list-head">
-        <span>Rooms</span>
-        <Button variant="ghost" size="icon" aria-label="New room" onClick={() => setCreating(true)}>
+        <span>{uiText('common.rooms')}</span>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={uiText('common.new_room')}
+          onClick={() => setCreating(true)}
+        >
           <Plus size={14} aria-hidden="true" />
         </Button>
       </div>
@@ -52,7 +59,7 @@ export function RoomList({
           <Suspense
             fallback={
               <DialogContent aria-describedby={undefined}>
-                <DialogTitle className="sr-only">Loading…</DialogTitle>
+                <DialogTitle className="sr-only">{uiText('common.loading')}</DialogTitle>
                 <Loading />
               </DialogContent>
             }
@@ -81,6 +88,7 @@ export function RoomHeader({
   bots: Bot[];
   refresh(): Promise<void>;
 }) {
+  useInterfaceLanguage();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const inside = new Set(room.members.map(({ id }) => id));
@@ -102,9 +110,13 @@ export function RoomHeader({
   }
   return (
     <div className="chat-room">
-      <span className="chat-room-label">Room</span>
-      <InlineName value={room.name} label="room name" save={(name) => change({ name })} />
-      <ul className="chat-room-chips" role="list" aria-label="Members">
+      <span className="chat-room-label">{uiText('common.room')}</span>
+      <InlineName
+        value={room.name}
+        label={uiText('common.room_name')}
+        save={(name) => change({ name })}
+      />
+      <ul className="chat-room-chips" role="list" aria-label={uiText('common.members')}>
         {room.members.map((member) => {
           const bot = bots.find(({ id }) => id === member.id);
           return (
@@ -116,8 +128,8 @@ export function RoomHeader({
                 variant="ghost"
                 size="icon"
                 disabled={busy}
-                title={`Remove ${member.name}`}
-                aria-label={`Remove ${member.name}`}
+                title={uiText('common.remove_5', { name: member.name })}
+                aria-label={uiText('common.remove', { name: member.name })}
                 onClick={() => void change({ remove: [member.id] })}
               >
                 <X size={14} aria-hidden="true" />
@@ -129,12 +141,12 @@ export function RoomHeader({
       {addable.length > 0 && room.members.length < roomLimits.members && (
         <select
           className="input chat-room-add"
-          aria-label="Add a bot"
+          aria-label={uiText('bots.add_a_bot')}
           value=""
           disabled={busy}
           onChange={(event) => event.target.value && void change({ add: [event.target.value] })}
         >
-          <option value="">Add a bot…</option>
+          <option value="">{uiText('bots.add_a_bot_2')}</option>
           {addable.map((bot) => (
             <option key={bot.id} value={bot.id}>
               {bot.name}
@@ -142,7 +154,9 @@ export function RoomHeader({
           ))}
         </select>
       )}
-      <span className="field-hint">Cost so far: {money(room.costUsd ?? 0)}</span>
+      <span className="field-hint">
+        {uiText('bots.cost_so_far', { costUsd: money(room.costUsd ?? 0) })}
+      </span>
       {error && <Notice onDismiss={() => setError('')}>{error}</Notice>}
     </div>
   );

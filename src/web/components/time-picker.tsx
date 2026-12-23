@@ -8,6 +8,7 @@ import {
   usesTwelveHourClock,
   type DateFormat,
 } from '../lib/date-format';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type Segment = 'hours' | 'minutes';
 type TimePickerProps = {
@@ -59,6 +60,7 @@ export function TimePicker({
   disabled = false,
   invalid = false,
 }: TimePickerProps) {
+  useInterfaceLanguage();
   const twelveHour = usesTwelveHourClock(format);
   const hintId = useId();
   const initial = parseTime(value) ?? '00:00';
@@ -153,9 +155,17 @@ export function TimePicker({
     setAnnouncement(
       fullTime
         ? twelveHour
-          ? 'Enter a valid 12-hour time, such as 9:30 AM.'
-          : 'Enter a valid 24-hour time, such as 09:30.'
-        : `${segment === 'hours' ? (twelveHour ? 'Hours must be from 1 to 12' : 'Hours must be from 00 to 23') : 'Minutes must be from 00 to 59'}. Your time is unchanged.`,
+          ? uiText('settings.enter_a_valid_12_hour')
+          : uiText('settings.enter_a_valid_24_hour')
+        : uiText('settings.your_time_is_unchanged', {
+            to: uiText(
+              segment === 'hours'
+                ? twelveHour
+                  ? 'settings.hours_12'
+                  : 'settings.hours_24'
+                : 'settings.minutes_range',
+            ),
+          }),
     );
     selectAfterRender(segment);
   }
@@ -319,15 +329,19 @@ export function TimePicker({
             size="sm"
             className="settings-time-period"
             disabled={disabled}
-            aria-label={`${label} period: ${shownPeriod}. Switch to ${shownNextPeriod}`}
-            title={`Switch to ${shownNextPeriod}`}
+            aria-label={uiText('settings.period_switch_to', {
+              label,
+              shownPeriod,
+              shownNextPeriod,
+            })}
+            title={uiText('settings.switch_to', { shownNextPeriod })}
             onClick={() => accept(nextPeriodTime)}
           >
             {shownPeriod}
           </Button>
         )}
         <ActionMenu
-          label={`Choose ${label.toLowerCase()} time`}
+          label={uiText('settings.choose_time', { label: label.toLowerCase() })}
           contentClassName="settings-time-menu"
           open={open}
           onOpenChange={setOpen}
@@ -337,7 +351,11 @@ export function TimePicker({
               variant="ghost"
               size="icon"
               className="settings-time-toggle"
-              title={disabled ? undefined : `Choose ${label.toLowerCase()} time`}
+              title={
+                disabled
+                  ? undefined
+                  : uiText('settings.choose_time', { label: label.toLowerCase() })
+              }
               disabled={disabled}
             >
               <ChevronDown size={14} aria-hidden="true" />
@@ -364,9 +382,9 @@ export function TimePicker({
       </div>
       <span className="sr-only" id={hintId}>
         {twelveHour
-          ? '12-hour time. Type hours and minutes, then choose AM or PM. '
-          : '24-hour time. Type hours and minutes. '}
-        Up and down change the value; left and right move between hours and minutes.
+          ? uiText('settings.12_hour_time_type_hours')
+          : uiText('settings.24_hour_time_type_hours')}
+        {uiText('settings.up_and_down_change_the')}
       </span>
       <span className="sr-only" role="status" aria-live="polite">
         {announcement}

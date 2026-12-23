@@ -28,6 +28,7 @@ import {
 import { Tabs } from './tabs';
 import { PanelWork, type WorkView } from './bot-work';
 import { RemoveBotDialog } from './remove-bot-dialog';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const EmojiCatalog = lazy(() => import('./emoji-catalog'));
 const BotModel = lazy(() =>
@@ -39,9 +40,12 @@ const BotModel = lazy(() =>
   })),
 );
 function NodModelName() {
+  useInterfaceLanguage();
   const models = useModels();
   const data = models.data;
-  return <>{data ? (modelOf(data, data.selection)?.name ?? 'Model unavailable') : '…'}</>;
+  return (
+    <>{data ? (modelOf(data, data.selection)?.name ?? uiText('common.model_unavailable')) : '…'}</>
+  );
 }
 
 async function changeBot(id: string, body: object) {
@@ -55,6 +59,7 @@ async function changeBot(id: string, body: object) {
 }
 
 export function EditBotDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
+  useInterfaceLanguage();
   const available = useClayAvailable();
   const [open, setOpen] = useState(true);
   const [name, setName] = useState(bot.name);
@@ -77,7 +82,7 @@ export function EditBotDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
     setError('');
     try {
       await changeBot(bot.id, change);
-      toast(`Saved ${trimmed}`);
+      toast(uiText('common.saved', { trimmed }));
       setOpen(false);
       onClose();
     } catch (cause) {
@@ -115,7 +120,7 @@ export function EditBotDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
       }}
     >
       <DialogContent className="new-bot-dialog" aria-describedby={undefined}>
-        <DialogTitle>Edit {bot.name}</DialogTitle>
+        <DialogTitle>{uiText('common.edit', { name: bot.name })}</DialogTitle>
         <form
           autoComplete="off"
           onSubmit={(event) => {
@@ -126,8 +131,8 @@ export function EditBotDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
           <div className="new-bot-identity">
             <AvatarField name={name.trim() || bot.name} avatar={avatar} onPick={setAvatar} />
             <Input
-              aria-label="Name"
-              placeholder="Name"
+              aria-label={uiText('common.name')}
+              placeholder={uiText('common.name')}
               value={name}
               maxLength={botNameLimit}
               disabled={busy}
@@ -139,7 +144,7 @@ export function EditBotDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
           </div>
           {error && <Notice kind="error">{error}</Notice>}
           <Button type="submit" disabled={busy || !name.trim()}>
-            {busy ? 'Saving...' : 'Save'}
+            {busy ? 'Saving...' : uiText('common.save_2')}
           </Button>
         </form>
       </DialogContent>
@@ -160,7 +165,7 @@ async function uploadAvatar(dataUrl: string) {
 function resizedImage(file: File) {
   return new Promise<string>((resolve, reject) => {
     if (!/^image\/(png|jpeg|webp)$/.test(file.type))
-      return reject(new Error('Choose a PNG, JPG or WebP image.'));
+      return reject(new Error(uiText('bots.choose_a_png_jpg_or')));
     const url = URL.createObjectURL(file);
     const image = new Image();
     image.onload = () => {
@@ -187,7 +192,7 @@ function resizedImage(file: File) {
     };
     image.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('This image could not be read.'));
+      reject(new Error(uiText('bots.this_image_could_not_be')));
     };
     image.src = url;
   });
@@ -202,6 +207,7 @@ function AvatarMenu({
   onCustomize?(): void;
   onClose(): void;
 }) {
+  useInterfaceLanguage();
   const [tab, setTab] = useState<'emoji' | 'upload'>('emoji');
   const [busy, setBusy] = useState(false);
   const save = (next: string | Promise<string>, done?: string) => {
@@ -217,7 +223,7 @@ function AvatarMenu({
   };
   const available = useClayAvailable();
   return (
-    <div className="avatar-menu" role="dialog" aria-label="Change avatar">
+    <div className="avatar-menu" role="dialog" aria-label={uiText('common.change_avatar')}>
       {onCustomize && available && (
         <Button
           type="button"
@@ -228,14 +234,14 @@ function AvatarMenu({
             onCustomize();
           }}
         >
-          Customize 3D avatar…
+          {uiText('bots.customize_3d_avatar')}
         </Button>
       )}
       <div className="avatar-tabs" role="tablist">
         {(
           [
-            ['emoji', 'Emoji'],
-            ['upload', 'Upload'],
+            ['emoji', uiText('common.emoji')],
+            ['upload', uiText('common.upload')],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -269,18 +275,19 @@ function AvatarMenu({
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = '';
-                if (file) save(resizedImage(file).then(uploadAvatar), 'Avatar updated');
+                if (file)
+                  save(resizedImage(file).then(uploadAvatar), uiText('common.avatar_updated'));
               }}
             />
             <Button render={<span />} variant="secondary" size="sm">
-              Choose image…
+              {uiText('common.choose_image')}
             </Button>
           </label>
-          <span className="avatar-hint">PNG or JPG, square works best.</span>
+          <span className="avatar-hint">{uiText('bots.png_or_jpg_square_works')}</span>
         </div>
       )}
       <button type="button" className="sr-only" onClick={onClose}>
-        Close
+        {uiText('common.close')}
       </button>
     </div>
   );
@@ -301,6 +308,7 @@ function AvatarField({
   size?: 'lg' | 'hero';
   onPick(next: string): Promise<unknown> | void;
 }) {
+  useInterfaceLanguage();
   const available = useClayAvailable();
   const [menuOpen, setMenuOpen] = useState(false);
   const [clayOpen, setClayOpen] = useState(false);
@@ -344,7 +352,7 @@ function AvatarField({
         type="button"
         className="avatar-button"
         aria-expanded={menuOpen || clayOpen}
-        aria-label="Change avatar"
+        aria-label={uiText('common.change_avatar')}
         onClick={() => {
           if (available) {
             setError('');
@@ -386,7 +394,7 @@ function AvatarField({
             <ClayAvatarDialog
               open={clayOpen}
               mode="edit"
-              title={`Edit ${name}`}
+              title={uiText('common.edit', { name })}
               initialName={name}
               canEditName={false}
               avatar={avatar}
@@ -400,7 +408,7 @@ function AvatarField({
                 setError('');
                 try {
                   await onPick(next);
-                  toast('Avatar updated');
+                  toast(uiText('common.avatar_updated'));
                   setClayOpen(false);
                 } catch (cause) {
                   setError(errorMessage(cause));
@@ -421,6 +429,7 @@ export function CreateBotDialog({
   initial: { name: string; avatar: string; clayAvatar: string };
   onCreated(bot: Bot): void;
 }) {
+  useInterfaceLanguage();
   const available = useClayAvailable();
   const [open, setOpen] = useState(true);
   const [name, setName] = useState(initial.name);
@@ -476,7 +485,7 @@ export function CreateBotDialog({
         aria-describedby={undefined}
         finalFocus={() => !createdBot.current}
       >
-        <DialogTitle>Style your Nod</DialogTitle>
+        <DialogTitle>{uiText('bots.style_your_nod')}</DialogTitle>
         <form
           autoComplete="off"
           onSubmit={(event) => {
@@ -488,8 +497,8 @@ export function CreateBotDialog({
             <AvatarField name={name.trim() || 'A'} avatar={avatar} onPick={setAvatar} />
             <Input
               ref={nameInput}
-              aria-label="Name"
-              placeholder="Name"
+              aria-label={uiText('common.name')}
+              placeholder={uiText('common.name')}
               value={name}
               onFocus={(event) => event.currentTarget.select()}
               maxLength={botNameLimit}
@@ -502,7 +511,7 @@ export function CreateBotDialog({
           </div>
           {error && <Notice kind="error">{error}</Notice>}
           <Button type="submit" disabled={busy || !name.trim()}>
-            {busy ? 'Creating…' : 'Create'}
+            {busy ? uiText('common.creating') : uiText('common.create')}
           </Button>
         </form>
       </DialogContent>
@@ -511,6 +520,7 @@ export function CreateBotDialog({
 }
 
 function NameField({ bot }: { bot: Bot }) {
+  useInterfaceLanguage();
   const [value, setValue] = useState(bot.name);
   const editing = useRef(false);
   useEffect(() => {
@@ -531,7 +541,7 @@ function NameField({ bot }: { bot: Bot }) {
       className="panel-name"
       value={value}
       maxLength={botNameLimit}
-      aria-label="Name"
+      aria-label={uiText('common.name')}
       onFocus={() => (editing.current = true)}
       onChange={(event) => setValue(event.target.value)}
       onBlur={commit}
@@ -548,13 +558,14 @@ function NameField({ bot }: { bot: Bot }) {
 }
 
 function InstructionsRow({ bot }: { bot: Bot }) {
+  useInterfaceLanguage();
   const [editing, setEditing] = useState(false);
   const text = bot.instructions.trim();
   const words = text ? text.split(/\s+/u).length : 0;
   const lines = text ? text.split(/\n+/u).length : 0;
   const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
   const summary = !words
-    ? 'None'
+    ? uiText('common.none')
     : lines > 1
       ? `${count(lines, 'line')} · ${count(words, 'word')}`
       : count(words, 'word');
@@ -563,10 +574,10 @@ function InstructionsRow({ bot }: { bot: Bot }) {
       <button
         type="button"
         className="panel-row-head"
-        aria-label="Edit instructions"
+        aria-label={uiText('common.edit_instructions')}
         onClick={() => setEditing(true)}
       >
-        <span>Instructions</span>
+        <span>{uiText('common.instructions')}</span>
         <span className="panel-row-value">{summary}</span>
         <ChevronRight size={14} aria-hidden="true" className="panel-row-icon" />
       </button>
@@ -576,6 +587,7 @@ function InstructionsRow({ bot }: { bot: Bot }) {
 }
 
 function InstructionsDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
+  useInterfaceLanguage();
   const [value, setValue] = useState(bot.instructions);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -595,10 +607,9 @@ function InstructionsDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
   return (
     <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
       <DialogContent className="instructions-dialog">
-        <DialogTitle>Instructions</DialogTitle>
+        <DialogTitle>{uiText('common.instructions')}</DialogTitle>
         <DialogDescription>
-          Tell {bot.name} what to always or never do. Instructions shape its answers but never
-          approve an action.
+          {uiText('bots.tell_what_to_always_or', { name: bot.name })}
         </DialogDescription>
         <form
           onSubmit={(event) => {
@@ -611,8 +622,8 @@ function InstructionsDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
             value={value}
             rows={10}
             autoFocus
-            aria-label="Instructions"
-            placeholder="Keep answers short. Always reply in English."
+            aria-label={uiText('common.instructions')}
+            placeholder={uiText('bots.keep_answers_short_always_reply')}
             maxLength={botInstructionsLimit}
             disabled={busy}
             onChange={(event) => {
@@ -628,10 +639,10 @@ function InstructionsDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
           {error && <Notice kind="error">{error}</Notice>}
           <div className="instructions-dialog-actions">
             <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
-              Cancel
+              {uiText('common.cancel')}
             </Button>
             <Button type="submit" disabled={busy || !changed}>
-              {busy ? 'Saving...' : 'Save'}
+              {busy ? 'Saving...' : uiText('common.save_2')}
             </Button>
           </div>
         </form>
@@ -646,6 +657,7 @@ interface BotChoices {
 }
 
 function AdvancedRow({ bot }: { bot: Bot }) {
+  useInterfaceLanguage();
   const [editing, setEditing] = useState(false);
   const mode = botMemoryModes.find((item) => item.id === (bot.memoryMode ?? 'own_and_shared'));
   return (
@@ -653,10 +665,10 @@ function AdvancedRow({ bot }: { bot: Bot }) {
       <button
         type="button"
         className="panel-row-head"
-        aria-label="Edit memory, apps and skills"
+        aria-label={uiText('bots.edit_memory_apps_and_skills')}
         onClick={() => setEditing(true)}
       >
-        <span>Memory, apps and skills</span>
+        <span>{uiText('bots.memory_apps_and_skills')}</span>
         <span className="panel-row-value">{mode?.label}</span>
         <ChevronRight size={14} aria-hidden="true" className="panel-row-icon" />
       </button>
@@ -670,6 +682,7 @@ function toggled(list: string[], key: string) {
 }
 
 function AdvancedDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
+  useInterfaceLanguage();
   const [memoryMode, setMemoryMode] = useState<BotMemoryMode>(bot.memoryMode ?? 'own_and_shared');
   const [apps, setApps] = useState(bot.apps ?? []);
   const [skills, setSkills] = useState(bot.skills ?? []);
@@ -695,10 +708,9 @@ function AdvancedDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
   return (
     <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
       <DialogContent className="instructions-dialog">
-        <DialogTitle>Memory, apps and skills</DialogTitle>
+        <DialogTitle>{uiText('bots.memory_apps_and_skills')}</DialogTitle>
         <DialogDescription>
-          Choose what {bot.name} can remember and use. Leaving apps or skills unchecked allows all
-          of them. A bot never gets more than Nod has.
+          {uiText('bots.choose_what_can_remember_and', { name: bot.name })}
         </DialogDescription>
         <form
           onSubmit={(event) => {
@@ -707,7 +719,7 @@ function AdvancedDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
           }}
         >
           <fieldset disabled={busy}>
-            <legend>Memory</legend>
+            <legend>{uiText('common.memory')}</legend>
             {botMemoryModes.map((item) => (
               <label key={item.id} className="panel-check">
                 <input
@@ -722,7 +734,7 @@ function AdvancedDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
             ))}
           </fieldset>
           <fieldset disabled={busy || !choices}>
-            <legend>Apps</legend>
+            <legend>{uiText('common.apps')}</legend>
             {choices?.apps.map((app) => (
               <label key={app.slug} className="panel-check">
                 <input
@@ -735,7 +747,7 @@ function AdvancedDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
             ))}
           </fieldset>
           <fieldset disabled={busy || !choices}>
-            <legend>Skills</legend>
+            <legend>{uiText('common.skills')}</legend>
             {choices?.skills.map((skill) => (
               <label key={skill.name} className="panel-check">
                 <input
@@ -750,10 +762,10 @@ function AdvancedDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
           {error && <Notice kind="error">{error}</Notice>}
           <div className="instructions-dialog-actions">
             <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
-              Cancel
+              {uiText('common.cancel')}
             </Button>
             <Button type="submit" disabled={busy}>
-              {busy ? 'Saving...' : 'Save'}
+              {busy ? 'Saving...' : uiText('common.save_2')}
             </Button>
           </div>
         </form>
@@ -763,11 +775,12 @@ function AdvancedDialog({ bot, onClose }: { bot: Bot; onClose(): void }) {
 }
 
 function RemoveBotLink({ bot }: { bot: Bot }) {
+  useInterfaceLanguage();
   const [open, setOpen] = useState(false);
   return (
     <>
       <button type="button" className="panel-remove" onClick={() => setOpen(true)}>
-        Remove {bot.name}
+        {uiText('common.remove', { name: bot.name })}
       </button>
       {open && <RemoveBotDialog bot={bot} onClose={() => setOpen(false)} />}
     </>
@@ -787,6 +800,7 @@ export function BotPanelContent({
   onOpen(view: WorkView): void;
   onAsk(text: string): void;
 }) {
+  useInterfaceLanguage();
   const [tab, setTab] = useState<'work' | 'settings'>('work');
   return (
     <>
@@ -812,7 +826,7 @@ export function BotPanelContent({
             ) : (
               <>
                 <h2>Nod</h2>
-                <p>Your main assistant</p>
+                <p>{uiText('shell.your_main_assistant')}</p>
               </>
             )}
           </div>
@@ -821,11 +835,11 @@ export function BotPanelContent({
       <Tabs
         id="panel-tabs"
         panelId="panel-body"
-        label={bot ? `${bot.name} panel` : 'Nod panel'}
+        label={bot ? uiText('common.panel', { name: bot.name }) : uiText('common.nod_panel')}
         className="panel-tabs"
         items={[
-          { value: 'work', label: 'Tasks' },
-          { value: 'settings', label: 'Settings' },
+          { value: 'work', label: uiText('common.tasks_2') },
+          { value: 'settings', label: uiText('common.settings') },
         ]}
         value={tab}
         onValueChange={setTab}
@@ -849,7 +863,7 @@ export function BotPanelContent({
             <div className="panel-rows">
               <div className="panel-row">
                 <div className="panel-row-head panel-row-still">
-                  <span>Model</span>
+                  <span>{uiText('common.model')}</span>
                   <Suspense fallback={null}>
                     <BotModel bot={bot} />
                   </Suspense>
@@ -869,7 +883,7 @@ export function BotPanelContent({
             <div className="panel-rows">
               <div className="panel-row">
                 <div className="panel-row-head panel-row-still">
-                  <span>Model</span>
+                  <span>{uiText('common.model')}</span>
                   <span className="panel-row-value">
                     <NodModelName />
                   </span>
@@ -877,14 +891,14 @@ export function BotPanelContent({
               </div>
               <div className="panel-row">
                 <div className="panel-row-head panel-row-still">
-                  <span>Apps</span>
-                  <span className="panel-row-value">All connected apps</span>
+                  <span>{uiText('common.apps')}</span>
+                  <span className="panel-row-value">{uiText('bots.all_connected_apps')}</span>
                 </div>
               </div>
               <div className="panel-row">
                 <div className="panel-row-head panel-row-still">
-                  <span>Memory</span>
-                  <span className="panel-row-value">Yours</span>
+                  <span>{uiText('common.memory')}</span>
+                  <span className="panel-row-value">{uiText('common.yours')}</span>
                 </div>
               </div>
             </div>

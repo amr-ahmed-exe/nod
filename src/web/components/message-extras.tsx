@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { PlanItem, Receipt } from '../../shared/contracts';
 import type { ModelNote } from '../../shared/model-health';
-import { chatText, useChatLanguage } from '../lib/chat-language';
+import { chatText, useChatLanguage, uiText, useInterfaceLanguage } from '../lib/chat-language';
 import { PLAN_FOLD_MS, PLAN_LINGER_MS, nextLivePlan, planProgress } from '../lib/chat-messages';
 import { prefersReducedMotion } from './motion';
 import { ChevronDown, CircleAlert } from './common-icons';
@@ -114,6 +114,7 @@ export function LivePlanBlock({
 }
 
 export function ReceiptLine({ receipt, plan }: { receipt?: Receipt; plan?: PlanItem[] }) {
+  useInterfaceLanguage();
   const language = useChatLanguage();
   const progress = planProgress(plan);
   const line = [
@@ -150,7 +151,7 @@ export function ReceiptLine({ receipt, plan }: { receipt?: Receipt; plan?: PlanI
         </ul>
       ) : null}
       {items.length ? (
-        <ul aria-label="What Nod did">
+        <ul aria-label={uiText('chat.what_nod_did')}>
           {items.map((item, index) => (
             <li key={index} data-state={item.state}>
               <span dir="auto">{item.text}</span>

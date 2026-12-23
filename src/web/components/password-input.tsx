@@ -9,11 +9,13 @@ import {
 import { Eye, EyeOff } from 'lucide-react';
 import { clsx as cn } from 'clsx';
 import { Tooltip } from './tooltip';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export const PasswordInput = forwardRef<
   HTMLInputElement,
   InputHTMLAttributes<HTMLInputElement> & { revealLabel?: string }
 >(({ className, disabled, revealLabel, ...props }, ref) => {
+  useInterfaceLanguage();
   const [visible, setVisible] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => input.current!, []);
@@ -44,12 +46,12 @@ export const PasswordInput = forwardRef<
         data-secret-input
         data-analytics-private
       />
-      <Tooltip content={`${visible ? 'Hide' : 'Show'} ${label}`}>
+      <Tooltip content={`${visible ? uiText('common.hide') : uiText('common.show')} ${label}`}>
         <button
           type="button"
           className="button button-ghost button-icon password-input-toggle"
           disabled={disabled}
-          aria-label={`${visible ? 'Hide' : 'Show'} ${label}`}
+          aria-label={`${visible ? uiText('common.hide') : uiText('common.show')} ${label}`}
           aria-pressed={visible}
           onClick={(event) => {
             event.preventDefault();

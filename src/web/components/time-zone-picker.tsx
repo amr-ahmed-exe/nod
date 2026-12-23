@@ -1,12 +1,25 @@
 import { SearchPicker } from './search-picker';
+import { uiText } from '../lib/chat-language';
 
 const timeZoneLabels = {
-  choose: 'Choose time zone',
-  search: 'Search time zones',
-  placeholder: 'Search city or time zone',
-  clear: 'Clear time zone search',
-  list: 'Time zones',
-  empty: 'No time zones found.',
+  get choose() {
+    return uiText('settings.choose_time_zone');
+  },
+  get search() {
+    return uiText('settings.search_time_zones');
+  },
+  get placeholder() {
+    return uiText('settings.search_city_or_time_zone');
+  },
+  get clear() {
+    return uiText('settings.clear_time_zone_search');
+  },
+  get list() {
+    return uiText('common.time_zones');
+  },
+  get empty() {
+    return uiText('settings.no_time_zones_found');
+  },
 };
 
 const zones = Intl.supportedValuesOf?.('timeZone') ?? [];
