@@ -110,19 +110,17 @@
   max-width: none;
   padding: 0;
 }
-.settings-page .vault-doors {
-  grid-template-columns: minmax(0, 560px);
+.settings-scroll:has(.settings-page:not([hidden]) .vault-empty),
+.account-settings-body:has(.settings-page:not([hidden]) .vault-empty),
+.settings-page:not([hidden]):has(.vault-empty),
+.settings-page .vault-page:has(.vault-empty),
+.settings-page .vault-layout:has(.vault-empty) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
 }
-.settings-page .vault-page.is-split .vault-layout {
-  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
-  gap: 24px;
-  min-height: 0;
-}
-.settings-page .vault-page.is-split .vault-detail-column {
-  padding-left: 24px;
-}
-.settings-page .vault-page.is-split .vault-hero {
-  padding-right: 88px;
+.settings-page:has(.vault-page.is-detail) > h2 {
+  display: none;
 }
 .settings-page .secondary-heading {
   position: absolute;
