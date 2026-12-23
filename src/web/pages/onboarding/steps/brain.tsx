@@ -60,11 +60,13 @@ import { BrowserSignIn } from '../../../components/browser-sign-in';
 
 const sequence: RevealStep[] = [{ typing: 450 }, { wait: 200 }, { wait: 300 }];
 
-const providers = modelProviders.map((provider) => ({
-  provider,
-  name: modelProviderNames[provider],
-  common: modelProviderInfo[provider].common,
-}));
+const providers = modelProviders
+  .filter((provider) => provider !== 'opencode-cli')
+  .map((provider) => ({
+    provider,
+    name: modelProviderNames[provider],
+    common: modelProviderInfo[provider].common,
+  }));
 
 const common = providers.filter((item) => item.common);
 
