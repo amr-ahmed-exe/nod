@@ -3,11 +3,37 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 const HEAD_LIMIT: usize = 32 * 1024;
 const BODY_LIMIT: u64 = 64 * 1024 * 1024;
-const COMPUTER_ONLY: [&str; 4] = [
-    "/api/vault",
-    "/api/local-files",
-    "/api/computer-use",
+const VAULT_HISTORY: &str = "/api/vault/activity";
+const COMPUTER_ONLY: [&str; 15] = [
     "/__nod_boot",
+    "/api/access",
+    "/api/apps/callback",
+    "/api/apps/connect",
+    "/api/channel-settings/whatsapp/pairing",
+    "/api/computer-use",
+    "/api/devices",
+    "/api/helper",
+    "/api/helper-pairing",
+    "/api/jobs/helper",
+    "/api/local-files",
+    "/api/memory/added-skills",
+    "/api/models/oauth",
+    "/api/vault",
+    "/api/webhooks",
+];
+const CHANGED_ONLY_ON_THE_COMPUTER: [&str; 12] = [
+    "/api/apps",
+    "/api/browser-handoff/save-login",
+    "/api/channel-settings",
+    "/api/chrome-browser",
+    "/api/cli-tools",
+    "/api/credential-requests",
+    "/api/ego-browser",
+    "/api/models/connections",
+    "/api/models/endpoints",
+    "/api/models/keys",
+    "/api/models/opencode",
+    "/api/payment-requests",
 ];
 
 #[derive(Debug)]
@@ -136,11 +162,17 @@ impl Head {
         };
         let path = path.to_ascii_lowercase();
         let hidden = path.contains("//") || path.contains('\\') || path.contains("/.");
+        let under = |only: &&str| {
+            path.strip_prefix(only)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?']))
+        };
+        let changes = !matches!(self.method.as_str(), "GET" | "HEAD");
+        if !hidden && !changes && path == VAULT_HISTORY {
+            return false;
+        }
         hidden
-            || COMPUTER_ONLY.iter().any(|only| {
-                path.strip_prefix(only)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?']))
-            })
+            || COMPUTER_ONLY.iter().any(under)
+            || (changes && CHANGED_ONLY_ON_THE_COMPUTER.iter().any(under))
     }
 
     pub fn render(&self, drop: &[&str], set: &[(&str, &str)]) -> Vec<u8> {
@@ -258,6 +290,40 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(head.only_on_the_computer(), only, "{target}");
+        }
+        for (method, target, only) in [
+            ("GET", "/api/vault/activity?item=a", false),
+            ("GET", "/api/vault/activity/x", true),
+            ("POST", "/api/vault/activity", true),
+            ("GET", "/api/vault", true),
+            ("POST", "/api/devices/pairing", true),
+            ("GET", "/api/devices", true),
+            ("POST", "/api/jobs/helper/pairing", true),
+            ("POST", "/api/helper-pairing/start", true),
+            ("POST", "/api/models/keys", true),
+            ("POST", "/api/models/endpoints", true),
+            ("DELETE", "/api/models/connections/a", true),
+            ("POST", "/api/apps/mcp", true),
+            ("PATCH", "/api/ego-browser", true),
+            ("PATCH", "/api/cli-tools", true),
+            ("PATCH", "/api/chrome-browser", true),
+            ("POST", "/api/channel-settings/telegram/pairing", true),
+            ("GET", "/api/channel-settings/whatsapp/pairing", true),
+            ("POST", "/api/credential-requests/a", true),
+            ("GET", "/api/models", false),
+            ("GET", "/api/apps", false),
+            ("GET", "/api/channel-settings", false),
+            ("PUT", "/api/models/selection", false),
+            ("POST", "/api/messages", false),
+            ("POST", "/api/approvals/a/decision", false),
+            ("POST", "/api/thread/stop", false),
+            ("PATCH", "/api/preferences", false),
+        ] {
+            let (head, _) = read(&format!("{method} {target} HTTP/1.1\r\n\r\n"))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(head.only_on_the_computer(), only, "{method} {target}");
         }
     }
 

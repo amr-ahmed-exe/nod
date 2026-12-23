@@ -9,7 +9,7 @@ use iroh::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -55,18 +55,26 @@ pub struct Host {
 }
 
 impl Host {
-    pub fn start(endpoint: Endpoint, config: HostConfig) -> Result<Self, LinkError> {
-        let devices = match std::fs::read(&config.devices) {
+    pub fn saved(devices: &Path) -> Result<Vec<PairedDevice>, LinkError> {
+        match std::fs::read(devices) {
             Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|error| LinkError::new("The list of paired devices is damaged", error))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => {
-                return Err(LinkError::new(
-                    "Could not read the list of paired devices",
-                    error,
-                ));
-            }
-        };
+                .map_err(|error| LinkError::new("The list of paired devices is damaged", error)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(LinkError::new(
+                "Could not read the list of paired devices",
+                error,
+            )),
+        }
+    }
+
+    pub fn forget_saved(devices: &Path, id: &EndpointId) -> Result<(), LinkError> {
+        let mut left = Self::saved(devices)?;
+        left.retain(|known| known.id != *id);
+        store(devices, &left)
+    }
+
+    pub fn start(endpoint: Endpoint, config: HostConfig) -> Result<Self, LinkError> {
+        let devices = Self::saved(&config.devices)?;
         let host = Self {
             endpoint,
             shared: Arc::new(Shared {
@@ -119,7 +127,7 @@ impl Host {
             .filter(|known| known.id != *id)
             .cloned()
             .collect();
-        self.shared.store(&left)?;
+        store(&self.shared.config.devices, &left)?;
         *devices = left;
         for connection in locked(&self.shared.connections).values() {
             if connection.remote_id() == *id {
@@ -135,13 +143,13 @@ pub(crate) struct Hello {
     pub code: Option<String>,
 }
 
-impl Shared {
-    fn store(&self, devices: &[PairedDevice]) -> Result<(), LinkError> {
-        let bytes = serde_json::to_vec_pretty(devices)
-            .map_err(|error| LinkError::new("Could not save the paired device", error))?;
-        save(&self.config.devices, &bytes)
-    }
+fn store(path: &Path, devices: &[PairedDevice]) -> Result<(), LinkError> {
+    let bytes = serde_json::to_vec_pretty(devices)
+        .map_err(|error| LinkError::new("Could not save the paired device", error))?;
+    save(path, &bytes)
+}
 
+impl Shared {
     fn admit(&self, id: EndpointId, hello: &Hello) -> Result<bool, LinkError> {
         let mut devices = locked(&self.devices);
         let Some(offered) = &hello.code else {
@@ -174,7 +182,7 @@ impl Shared {
                 .unwrap_or_default()
                 .as_secs(),
         });
-        self.store(&next)?;
+        store(&self.config.devices, &next)?;
         *devices = next;
         *invitation = None;
         Ok(true)
@@ -260,6 +268,7 @@ impl Shared {
         let mut set = vec![
             ("host", local.as_str()),
             ("x-nod-desktop-token", self.config.token.as_str()),
+            ("x-nod-phone", "1"),
         ];
         if head.header("origin").is_some() {
             set.push(("origin", origin.as_str()));

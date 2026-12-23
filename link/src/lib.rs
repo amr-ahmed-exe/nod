@@ -26,6 +26,16 @@ pub async fn endpoint(key: SecretKey) -> Result<Endpoint, LinkError> {
         .map_err(|error| LinkError::new("Could not open a network connection", error))
 }
 
+pub async fn local_endpoint(key: SecretKey) -> Result<Endpoint, LinkError> {
+    Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .secret_key(key)
+        .relay_mode(iroh::RelayMode::Disabled)
+        .alpns(vec![PROTOCOL.to_vec()])
+        .bind()
+        .await
+        .map_err(|error| LinkError::new("Could not open a network connection", error))
+}
+
 pub fn load_key(path: &std::path::Path) -> Result<SecretKey, LinkError> {
     match std::fs::read(path) {
         Ok(bytes) => {

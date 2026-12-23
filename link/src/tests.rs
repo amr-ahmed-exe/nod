@@ -1,7 +1,4 @@
-use crate::{
-    Computer, Device, Endpoint, Host, HostConfig, PROTOCOL, PairingCode, SecretKey, random_secret,
-};
-use iroh::{RelayMode, endpoint::presets};
+use crate::{Computer, Device, Endpoint, Host, HostConfig, PairingCode, SecretKey, random_secret};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -10,13 +7,7 @@ use tokio::{
 };
 
 async fn local_endpoint() -> Endpoint {
-    Endpoint::builder(presets::Minimal)
-        .secret_key(SecretKey::generate())
-        .relay_mode(RelayMode::Disabled)
-        .alpns(vec![PROTOCOL.to_vec()])
-        .bind()
-        .await
-        .unwrap()
+    crate::local_endpoint(SecretKey::generate()).await.unwrap()
 }
 
 fn scratch() -> PathBuf {
@@ -155,13 +146,14 @@ async fn a_paired_device_reaches_nod_and_never_sees_the_owner_key() {
     let cookie = cookie(&device).await;
     let answer = send(
         &device,
-        &format!("POST /api/messages HTTP/1.1\r\nhost: HOST\r\norigin: http://HOST\r\ncookie: {cookie}\r\nx-nod-desktop-token: forged\r\ncontent-length: 5\r\n\r\nhello"),
+        &format!("POST /api/messages HTTP/1.1\r\nhost: HOST\r\norigin: http://HOST\r\ncookie: {cookie}\r\nx-nod-desktop-token: forged\r\nx-nod-phone: forged\r\nauthorization: Bearer forged\r\ncontent-length: 5\r\n\r\nhello"),
     )
     .await;
     assert!(answer.ends_with("\r\n\r\nhi"), "{answer}");
     assert!(!answer.contains("owner-key"));
     let seen = pair.requests.recv().await.unwrap();
     assert!(seen.contains("x-nod-desktop-token: owner-key\r\n"));
+    assert!(seen.contains("x-nod-phone: 1\r\n"));
     assert!(!seen.contains("forged") && !seen.contains("nod_link"));
     assert!(seen.ends_with("\r\n\r\nhello"), "{seen}");
     let (_, port) = seen
