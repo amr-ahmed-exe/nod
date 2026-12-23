@@ -1537,5 +1537,13 @@
   "region.kr": "كوريا الجنوبية",
   "region.ae": "الإمارات",
   "region.gb": "المملكة المتحدة",
-  "composer.file_size": "{name} · {size} بايت"
+  "composer.file_size": "{name} · {size} بايت",
+  "settings.language": "اللغة",
+  "settings.language_hint": "لغة القوايم والزراير والإعدادات. ردود الشات بتيجي بنفس اللغة اللي بتكتب بيها.",
+  "settings.language_system": "زي الجهاز",
+  "settings.language_ar": "العربية",
+  "settings.language_en": "English",
+  "theme.system": "زي الجهاز",
+  "theme.light": "فاتح",
+  "theme.dark": "غامق"
 }

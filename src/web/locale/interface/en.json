@@ -1507,5 +1507,13 @@
   "region.kr": "South Korea",
   "region.ae": "United Arab Emirates",
   "region.gb": "United Kingdom",
-  "composer.file_size": "{name} · {size} bytes"
+  "composer.file_size": "{name} · {size} bytes",
+  "settings.language": "Language",
+  "settings.language_hint": "The language of menus, buttons and settings. Chat replies follow the language you write in.",
+  "settings.language_system": "Same as device",
+  "settings.language_ar": "العربية",
+  "settings.language_en": "English",
+  "theme.system": "System",
+  "theme.light": "Light",
+  "theme.dark": "Dark"
 }

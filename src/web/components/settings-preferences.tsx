@@ -36,7 +36,14 @@ import {
   useBrowserRegion,
   usesTwelveHourClock,
 } from '../lib/date-format';
-import { currentInterfaceLanguage, uiText, useInterfaceLanguage } from '../lib/chat-language';
+import {
+  currentInterfaceLanguage,
+  setInterfaceChoice,
+  uiText,
+  useInterfaceChoice,
+  useInterfaceLanguage,
+  type InterfaceChoice,
+} from '../lib/chat-language';
 
 const clocks: Array<{ value: HourCycle; label: string }> = [
   {
@@ -69,6 +76,8 @@ const regionLabels = {
   },
 };
 const fontSizeSteps = [0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+
+const languageChoices: InterfaceChoice[] = ['system', 'ar', 'en'];
 
 function ThemePreview({ theme }: { theme: AccountTheme }) {
   return (
@@ -230,6 +239,7 @@ export function GeneralPreferences({
   const active = useRef(true);
   const id = useId();
   const detected = useBrowserRegion();
+  const languageChoice = useInterfaceChoice();
   const [example] = useState(() => new Date());
   useEffect(() => {
     active.current = true;
@@ -305,7 +315,10 @@ export function GeneralPreferences({
           >
             {accountThemes.map((value) => {
               const Icon = value === 'system' ? Monitor : value === 'light' ? Sun : Moon;
-              const label = themeLabels[value];
+              const label =
+                value === 'system' || value === 'light' || value === 'dark'
+                  ? uiText(`theme.${value}`)
+                  : themeLabels[value];
               return (
                 <Toggle key={value} value={value} aria-label={uiText('common.theme_2', { label })}>
                   <ThemePreview theme={value} />
@@ -319,6 +332,31 @@ export function GeneralPreferences({
                 </Toggle>
               );
             })}
+          </ToggleGroup>
+        </SettingRow>
+        <SettingRow
+          label={uiText('settings.language')}
+          labelId={`${id}-language`}
+          description={uiText('settings.language_hint')}
+        >
+          <ToggleGroup
+            className="settings-segmented"
+            aria-labelledby={`${id}-language`}
+            value={[languageChoice]}
+            onValueChange={([value]) => {
+              if (value) void setInterfaceChoice(value);
+            }}
+          >
+            {languageChoices.map((value) => (
+              <Toggle
+                key={value}
+                value={value}
+                lang={value === 'system' ? undefined : value}
+                render={<Button size="sm" variant="ghost" />}
+              >
+                {uiText(`settings.language_${value}`)}
+              </Toggle>
+            ))}
           </ToggleGroup>
         </SettingRow>
         {desktop && desktopZoomAvailable() && <FontSizeControls />}
