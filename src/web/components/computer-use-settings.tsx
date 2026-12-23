@@ -5,6 +5,7 @@ import { SettingRow } from './setting-row';
 import { Button, Notice } from './ui';
 import { api, errorMessage, post } from '../lib/api';
 import { usePageData } from '../hooks/use-page-data';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type Permission = 'granted' | 'denied' | 'not_required' | 'unknown';
 type Status = {
@@ -22,16 +23,25 @@ type Status = {
 const path = '/api/computer-use';
 const permissionText = {
   accessibility: {
-    label: 'Accessibility',
-    hint: 'Lets Nod read app windows and press their controls.',
+    get label() {
+      return uiText('common.accessibility');
+    },
+    get hint() {
+      return uiText('computer.lets_nod_read_app_windows');
+    },
   },
   screen: {
-    label: 'Screen Recording',
-    hint: 'Lets Nod take a picture of one app window when its controls aren’t enough.',
+    get label() {
+      return uiText('common.screen_recording');
+    },
+    get hint() {
+      return uiText('computer.lets_nod_take_a_picture');
+    },
   },
 } as const;
 
 export function ComputerUseSettings() {
+  useInterfaceLanguage();
   const { data, error: loadError, update, refresh } = usePageData<Status>(path);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -40,7 +50,7 @@ export function ComputerUseSettings() {
       <section className="account-region">
         <Notice>{loadError}</Notice>
         <Button variant="secondary" size="sm" onClick={() => void refresh()}>
-          Try again
+          {uiText('common.try_again')}
         </Button>
       </section>
     ) : null;
@@ -60,12 +70,14 @@ export function ComputerUseSettings() {
   }
 
   const mac = data.platform === 'darwin';
-  const label = mac ? 'Let Nod use apps on this Mac' : 'Let Nod use apps on this computer';
+  const label = mac
+    ? uiText('computer.let_nod_use_apps_on')
+    : uiText('computer.let_nod_use_apps_on_2');
   const fileManager = mac
     ? 'Finder'
     : data.platform === 'win32'
       ? 'File Explorer'
-      : 'file managers';
+      : uiText('common.file_managers');
   const permissions = (['accessibility', 'screen'] as const).filter(
     (which) => data.permissions[which] !== 'not_required' && (mac || which === 'accessibility'),
   );
@@ -75,7 +87,7 @@ export function ComputerUseSettings() {
       <section className="account-region">
         <SettingRow
           label={label}
-          description={`Experimental. Nod opens an app only when your request names it or needs it, and asks before a step that sends, saves over, deletes or buys anything. Browsers and code editors stay view-only; known terminals, system settings, ${fileManager} and password managers are never used. To keep Nod out of any other app, tell Nod.`}
+          description={uiText('computer.experimental_nod_opens_an_app', { fileManager })}
         >
           <Switch
             checked={data.enabled}
@@ -93,8 +105,8 @@ export function ComputerUseSettings() {
         <section className="account-region">
           <p className="field-hint">
             {data.permissions.sandboxed
-              ? 'Computer use doesn’t work in the Flatpak app yet: its sandbox can’t reach other apps.'
-              : 'Nod can’t reach the accessibility service on this computer. On Linux, install at-spi2-core, turn on assistive technologies in your desktop’s accessibility settings, then sign out and back in.'}
+              ? uiText('computer.computer_use_doesnt_work_in')
+              : uiText('computer.nod_cant_reach_the_accessibility')}
           </p>
         </section>
       )}
@@ -108,20 +120,17 @@ export function ComputerUseSettings() {
                   {permissionText[which].hint}
                   {mac && data.permissions[which] !== 'granted' && (
                     <>
-                      {
-                        ' macOS opens System Settings, Privacy & Security; turn on Nod there, then come back.'
-                      }
-                      {which === 'screen' &&
-                        ' If you already turned it on, quit and reopen Nod; macOS applies it only after a restart.'}
+                      {uiText('computer.macos_opens_system_settings_privacy')}
+                      {which === 'screen' && uiText('computer.if_you_already_turned_it')}
                     </>
                   )}
                 </>
               }
             >
               {data.permissions[which] === 'granted' ? (
-                <span className="field-hint">Allowed</span>
+                <span className="field-hint">{uiText('common.allowed')}</span>
               ) : !mac ? (
-                <span className="field-hint">Not available</span>
+                <span className="field-hint">{uiText('common.not_available')}</span>
               ) : (
                 <Button
                   variant="secondary"
@@ -129,7 +138,7 @@ export function ComputerUseSettings() {
                   disabled={busy}
                   onClick={() => void save(() => post<Status>(`${path}/permission`, { which }))}
                 >
-                  Allow
+                  {uiText('common.allow')}
                 </Button>
               )}
             </SettingRow>
@@ -138,10 +147,10 @@ export function ComputerUseSettings() {
       {data.keptOut.length > 0 && (
         <section className="account-region">
           <KeepOutList
-            title="Kept out of computer use"
-            hint="Nod never uses these apps. Tell Nod to add one; only you can remove it here."
+            title={uiText('computer.kept_out_of_computer_use')}
+            hint={uiText('computer.nod_never_uses_these_apps')}
             items={data.keptOut}
-            removeLabel={(bundle) => `Let Nod use ${bundle} again`}
+            removeLabel={(bundle) => uiText('computer.let_nod_use_again', { bundle })}
             disabled={busy}
             onRemove={(bundle) =>
               void save(() =>

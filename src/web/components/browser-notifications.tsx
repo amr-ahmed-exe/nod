@@ -12,6 +12,7 @@ import { Switch } from './check-controls';
 import { SettingRow } from './setting-row';
 import { Button, Notice } from './ui';
 import { analyticsForCurrentSession } from '../lib/analytics';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function useNotificationChoice(ownerId: string) {
   const [, refresh] = useState(0);
@@ -108,40 +109,44 @@ export function useNotificationChoice(ownerId: string) {
 }
 
 export function BrowserNotificationSettings({ ownerId }: { ownerId: string }) {
+  useInterfaceLanguage();
   const choice = useNotificationChoice(ownerId);
   if (desktopSettingsAvailable()) return null;
   return (
-    <section className="account-region" aria-label="Notifications">
+    <section className="account-region" aria-label={uiText('common.notifications')}>
       <SettingRow
-        label="Notifications"
+        label={uiText('common.notifications')}
         description={
           !choice.available
-            ? 'Notifications need a supported browser and a secure connection.'
+            ? uiText('settings.notifications_need_a_supported_browser')
             : choice.permission === 'denied'
-              ? 'Blocked by your browser. Allow notifications for this site in your browser settings.'
+              ? uiText('settings.blocked_by_your_browser_allow')
               : choice.permission === 'default'
-                ? 'Allow notifications for new replies.'
+                ? uiText('settings.allow_notifications_for_new_replies')
                 : choice.enabled
-                  ? 'New replies appear while you’re away. Keep this tab open.'
-                  : 'Get notified about new replies. Keep this tab open.'
+                  ? uiText('settings.new_replies_appear_while_youre')
+                  : uiText('settings.get_notified_about_new_replies')
         }
       >
         <Switch
           checked={choice.enabled}
           disabled={choice.busy || !choice.available || choice.permission === 'denied'}
-          aria-label="Notifications"
+          aria-label={uiText('common.notifications')}
           onCheckedChange={(enabled) => void choice.change(enabled)}
         />
       </SettingRow>
       {choice.enabled && (
-        <SettingRow label="Test notification" description="Check that notifications reach you.">
+        <SettingRow
+          label={uiText('common.test_notification')}
+          description={uiText('settings.check_that_notifications_reach_you')}
+        >
           <Button
             size="sm"
             variant="secondary"
             disabled={choice.busy}
             onClick={() => void choice.change(true)}
           >
-            Send test notification
+            {uiText('settings.send_test_notification')}
           </Button>
         </SettingRow>
       )}

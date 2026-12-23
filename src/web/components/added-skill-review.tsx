@@ -8,10 +8,13 @@ import {
 import { clsx as cn } from 'clsx';
 import { ChevronDown, FileCode } from './icons';
 import { Notice } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
-const skillSource = (source: string) => (/^(~\/|https?:)/.test(source) ? `From ${source}` : source);
+const skillSource = (source: string) =>
+  /^(~\/|https?:)/.test(source) ? uiText('common.from_2', { source }) : source;
 
 function SkillDescription({ text }: { text: string }) {
+  useInterfaceLanguage();
   const [open, setOpen] = useState(false);
   const long = text.length > skillDescriptionChars;
   return (
@@ -24,7 +27,7 @@ function SkillDescription({ text }: { text: string }) {
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
-          {open ? 'Show less' : 'Show more'}
+          {open ? uiText('common.show_less') : uiText('common.show_more')}
         </button>
       )}
     </div>
@@ -42,9 +45,12 @@ export function SkillHeader({
   source?: string;
   leftOut?: string[];
 }) {
+  useInterfaceLanguage();
   const meta = [
     ...(source ? [skillSource(source)] : []),
-    ...(leftOut.length ? [`Left out: ${leftOut.join(', ').replaceAll('-', '\u2011')}`] : []),
+    ...(leftOut.length
+      ? [uiText('skills.left_out', { items: leftOut.join(', ').replaceAll('-', '\u2011') })]
+      : []),
   ];
   return (
     <>
@@ -68,17 +74,19 @@ export function SkillBody({
   label?: string;
   open?: boolean;
 }) {
+  useInterfaceLanguage();
   return (
     <details className="memory-skill-file" open={open}>
       <summary>
         <span className="memory-skill-file-name">
           <FileCode size={14} aria-hidden="true" />
           <span translate="no">{label}</span> · {text.length.toLocaleString()}
-          {'\u00a0'}characters
+          {'\u00a0'}
+          {uiText('common.characters')}
         </span>
         <span className="memory-skill-file-toggle">
-          <span className="memory-skill-file-view">View</span>
-          <span className="memory-skill-file-hide">Hide</span>
+          <span className="memory-skill-file-view">{uiText('common.view')}</span>
+          <span className="memory-skill-file-hide">{uiText('common.hide')}</span>
           <ChevronDown size={14} aria-hidden="true" />
         </span>
       </summary>
@@ -96,6 +104,7 @@ export function AddedSkillReview({
   preview: AddedSkillPreview;
   source?: boolean;
 }) {
+  useInterfaceLanguage();
   const replaces = preview.replaces;
   const diff = replaces ? changedLines(replaces.body, preview.body) : null;
   return (
@@ -110,17 +119,17 @@ export function AddedSkillReview({
         <div className="memory-skill-changes">
           <p className="memory-meta">
             {replaces.source === preview.source
-              ? 'This replaces the skill you added. What changed:'
-              : `This replaces the skill you added from ${replaces.source}. What changed:`}
+              ? uiText('skills.this_replaces_the_skill_you')
+              : uiText('skills.this_replaces_the_skill_you_2', { source: replaces.source })}
           </p>
           {replaces.description !== preview.description && (
-            <p className="memory-meta">When to use it was: {replaces.description}</p>
+            <p className="memory-meta">
+              {uiText('skills.when_to_use_it_was', { description: replaces.description })}
+            </p>
           )}
           {replaces.body !== preview.body &&
             (diff === null ? (
-              <p className="memory-meta">
-                This skill is too long to list changed lines. Check the new version below.
-              </p>
+              <p className="memory-meta">{uiText('skills.this_skill_is_too_long')}</p>
             ) : (
               diff.length > 0 && (
                 <pre className="memory-skill-body">
@@ -146,12 +155,10 @@ export function AddedSkillReview({
       ))}
       <SkillBody
         text={preview.body}
-        label={replaces ? 'New SKILL.md' : 'SKILL.md'}
+        label={replaces ? uiText('common.new_skill_md') : 'SKILL.md'}
         open={preview.warnings.length > 0}
       />
-      <p className="memory-skill-meta">
-        Nod reads it before a matching task and can’t act on it without your OK.
-      </p>
+      <p className="memory-skill-meta">{uiText('skills.nod_reads_it_before_a')}</p>
     </>
   );
 }

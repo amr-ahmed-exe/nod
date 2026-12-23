@@ -36,19 +36,37 @@ import {
   useBrowserRegion,
   usesTwelveHourClock,
 } from '../lib/date-format';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const clocks: Array<{ value: HourCycle; label: string }> = [
-  { value: 'auto', label: 'Automatic' },
+  {
+    value: 'auto',
+    get label() {
+      return uiText('common.automatic');
+    },
+  },
   { value: 'h12', label: '12-hour' },
   { value: 'h23', label: '24-hour' },
 ];
 const regionLabels = {
-  choose: 'Choose region',
-  search: 'Search regions',
-  placeholder: 'Search country or region',
-  clear: 'Clear region search',
-  list: 'Regions',
-  empty: 'No regions found.',
+  get choose() {
+    return uiText('common.choose_region');
+  },
+  get search() {
+    return uiText('common.search_regions');
+  },
+  get placeholder() {
+    return uiText('settings.search_country_or_region');
+  },
+  get clear() {
+    return uiText('settings.clear_region_search');
+  },
+  get list() {
+    return uiText('common.regions');
+  },
+  get empty() {
+    return uiText('settings.no_regions_found');
+  },
 };
 const fontSizeSteps = [0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 
@@ -75,6 +93,7 @@ function ThemePreview({ theme }: { theme: AccountTheme }) {
 }
 
 function FontSizeControls() {
+  useInterfaceLanguage();
   const id = useId();
   const [factor, setFactor] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -143,14 +162,14 @@ function FontSizeControls() {
     percent === null ? undefined : fontSizeSteps.find((value) => Math.round(value * 100) > percent);
   return (
     <>
-      <SettingRow className="account-font-size" label="Font size" labelId={id}>
+      <SettingRow className="account-font-size" label={uiText('common.font_size')} labelId={id}>
         <div className="account-font-size-actions" role="group" aria-labelledby={id}>
           <div className="settings-segmented account-font-size-stepper">
             <Button
               type="button"
               size="icon"
               variant="ghost"
-              aria-label="Decrease font size"
+              aria-label={uiText('settings.decrease_font_size')}
               disabled={busy || smaller === undefined}
               onClick={() => {
                 if (smaller !== undefined) void change(smaller);
@@ -163,7 +182,7 @@ function FontSizeControls() {
               type="button"
               size="icon"
               variant="ghost"
-              aria-label="Increase font size"
+              aria-label={uiText('settings.increase_font_size')}
               disabled={busy || larger === undefined}
               onClick={() => {
                 if (larger !== undefined) void change(larger);
@@ -176,11 +195,11 @@ function FontSizeControls() {
             type="button"
             size="sm"
             variant="ghost"
-            aria-label="Reset font size to 100%"
+            aria-label={uiText('settings.reset_font_size_to_100')}
             disabled={busy || factor === null || Math.abs(factor - 1) < 0.001}
             onClick={() => void change(1)}
           >
-            Reset
+            {uiText('common.reset')}
           </Button>
         </div>
       </SettingRow>
@@ -198,6 +217,7 @@ export function GeneralPreferences({
   native: ReturnType<typeof useDesktopSettings>;
   desktop: boolean;
 }) {
+  useInterfaceLanguage();
   const {
     data,
     loading,
@@ -249,8 +269,8 @@ export function GeneralPreferences({
   const regionOptions = [
     {
       value: 'auto',
-      label: `Automatic (${names.of(detected) ?? detected})`,
-      keywords: `location ${detected}`,
+      label: uiText('common.automatic_2', { detected: names.of(detected) ?? detected }),
+      keywords: uiText('common.location', { detected }),
     },
     ...[...new Set([region, detected, ...regions])]
       .filter((value) => value !== 'auto')
@@ -261,12 +281,12 @@ export function GeneralPreferences({
   return (
     <>
       <section className="account-region" aria-labelledby={`${id}-appearance`}>
-        <h3 id={`${id}-appearance`}>Appearance</h3>
+        <h3 id={`${id}-appearance`}>{uiText('common.appearance')}</h3>
         <SettingRow
-          label="Theme"
+          label={uiText('common.theme')}
           labelId={`${id}-theme`}
           className="account-theme-row"
-          description="Use light or dark colors, or follow your system setting."
+          description={uiText('settings.use_light_or_dark_colors')}
         >
           <ToggleGroup
             className="account-theme-previews"
@@ -287,7 +307,7 @@ export function GeneralPreferences({
               const Icon = value === 'system' ? Monitor : value === 'light' ? Sun : Moon;
               const label = themeLabels[value];
               return (
-                <Toggle key={value} value={value} aria-label={`${label} theme`}>
+                <Toggle key={value} value={value} aria-label={uiText('common.theme_2', { label })}>
                   <ThemePreview theme={value} />
                   <span className="account-theme-label">
                     <Icon size={18} aria-hidden="true" />
@@ -305,12 +325,12 @@ export function GeneralPreferences({
       </section>
       <section className="account-region" aria-labelledby={`${id}-date`}>
         <header className="settings-subheading">
-          <h3 id={`${id}-date`}>Date & time</h3>
+          <h3 id={`${id}-date`}>{uiText('settings.date_time')}</h3>
           {format && (
             <time
               className="settings-date-example"
               dateTime={example.toISOString()}
-              aria-label="Date and time example"
+              aria-label={uiText('settings.date_and_time_example')}
             >
               <span>{formatCalendarDate(dayKey(example, format), format)}</span>
               <span>{formatTime(example, format)}</span>
@@ -320,9 +340,9 @@ export function GeneralPreferences({
         {data && format ? (
           <>
             <SettingRow
-              label="Region"
+              label={uiText('common.region')}
               labelId={`${id}-region`}
-              description="Date and number formatting."
+              description={uiText('settings.date_and_number_formatting')}
             >
               <SearchPicker
                 value={region}
@@ -336,7 +356,7 @@ export function GeneralPreferences({
                 }}
               />
             </SettingRow>
-            <SettingRow label="Clock" labelId={`${id}-clock`}>
+            <SettingRow label={uiText('common.clock')} labelId={`${id}-clock`}>
               <ToggleGroup
                 className="settings-segmented"
                 aria-labelledby={`${id}-clock`}
@@ -358,9 +378,9 @@ export function GeneralPreferences({
               </ToggleGroup>
             </SettingRow>
             <SettingRow
-              label="Time zone"
+              label={uiText('common.time_zone')}
               labelId={`${id}-zone`}
-              description="Used for schedules and quiet hours."
+              description={uiText('settings.used_for_schedules_and_quiet')}
             >
               <TimeZonePicker
                 value={format.timeZone}
@@ -376,36 +396,36 @@ export function GeneralPreferences({
           <Loading />
         ) : (
           <Notice>
-            {loadError || 'Date and time settings could not be loaded.'}
+            {loadError || uiText('settings.date_and_time_settings_could')}
             <Button variant="ghost" size="sm" onClick={() => void refresh()}>
-              Try again
+              {uiText('common.try_again')}
             </Button>
           </Notice>
         )}
       </section>
       {desktop && native.settings && (
         <section className="account-region" aria-labelledby={`${id}-desktop`}>
-          <h3 id={`${id}-desktop`}>Desktop app</h3>
+          <h3 id={`${id}-desktop`}>{uiText('common.desktop_app')}</h3>
           <SettingRow
-            label="Open at login"
-            description="Starts Nod in the background when you sign in."
+            label={uiText('settings.open_at_login')}
+            description={uiText('settings.starts_nod_in_the_background')}
           >
             <Switch
               checked={native.settings.launchAtLogin}
               disabled={native.busy}
-              aria-label="Open at login"
+              aria-label={uiText('settings.open_at_login')}
               onCheckedChange={(launchAtLogin) => saveNative({ launchAtLogin })}
             />
           </SettingRow>
           {desktopRuntimeAvailable() && (
             <SettingRow
-              label="Keep this computer awake when plugged in"
-              description="Schedules and phone messages keep working. The screen still turns off, and closing the lid still sleeps."
+              label={uiText('settings.keep_this_computer_awake_when')}
+              description={uiText('settings.schedules_and_phone_messages_keep')}
             >
               <Switch
                 checked={native.settings.keepAwake}
                 disabled={native.busy}
-                aria-label="Keep this computer awake when plugged in"
+                aria-label={uiText('settings.keep_this_computer_awake_when')}
                 onCheckedChange={(keepAwake) => saveNative({ keepAwake })}
               />
             </SettingRow>
@@ -413,14 +433,14 @@ export function GeneralPreferences({
         </section>
       )}
       <section className="account-region" aria-labelledby={`${id}-about`}>
-        <h3 id={`${id}-about`}>About</h3>
+        <h3 id={`${id}-about`}>{uiText('common.about')}</h3>
         <SettingRow
-          label="Community"
+          label={uiText('common.community')}
           description={
             <>
-              Report problems and share ideas in the{' '}
+              {uiText('settings.report_problems_and_share_ideas')}{' '}
               <a href={`${projectUrl}/issues`} target="_blank" rel="noreferrer">
-                Nod GitHub issues
+                {uiText('settings.nod_github_issues')}
               </a>
               .
             </>
@@ -433,6 +453,7 @@ export function GeneralPreferences({
 }
 
 export function QuietHours() {
+  useInterfaceLanguage();
   const {
     data,
     loading,
@@ -512,9 +533,9 @@ export function QuietHours() {
       <Loading />
     ) : (
       <Notice>
-        {loadError || 'Quiet hours could not be loaded.'}
+        {loadError || uiText('settings.quiet_hours_could_not_be')}
         <Button variant="ghost" size="sm" onClick={() => void refresh()}>
-          Try again
+          {uiText('common.try_again')}
         </Button>
       </Notice>
     );
@@ -522,9 +543,9 @@ export function QuietHours() {
     <>
       <section className="account-region">
         <SettingRow
-          label="Proactive work"
+          label={uiText('common.proactive_work')}
           labelId={`${id}-proactive`}
-          description="Nod checks your email and apps for changes and prepares useful work before you ask. It has its own monthly limit, $5 by default, which you can change in Usage. Turning this off also pauses automatic email checks."
+          description={uiText('settings.nod_checks_your_email_and')}
         >
           <Switch
             checked={!draft.proactivePaused}
@@ -533,17 +554,14 @@ export function QuietHours() {
           />
         </SettingRow>
         {!draft.proactivePaused && unpriced && (
-          <Notice kind="info">
-            {unpriced} has no price, so proactive work can't stay within its limit and doesn't run.
-            Choose a priced model in Models.
-          </Notice>
+          <Notice kind="info">{uiText('settings.has_no_price_so_proactive', { unpriced })}</Notice>
         )}
       </section>
       <section className="account-region account-quiet-hours">
         <SettingRow
-          label="Quiet hours"
+          label={uiText('common.quiet_hours')}
           labelId={`${id}-heading`}
-          description="Pause routine proactive work and notifications during these hours."
+          description={uiText('settings.pause_routine_proactive_work_and')}
         >
           <Switch
             checked={draft.quietHoursEnabled}
@@ -558,14 +576,14 @@ export function QuietHours() {
           >
             <TimePicker
               id={`${id}-start`}
-              label="From"
+              label={uiText('common.from')}
               format={format}
               value={draft.quietStart}
               onChange={(quietStart) => change({ quietStart }, 600)}
             />
             <TimePicker
               id={`${id}-end`}
-              label="Until"
+              label={uiText('common.until')}
               format={format}
               value={draft.quietEnd}
               onChange={(quietEnd) => change({ quietEnd }, 600)}

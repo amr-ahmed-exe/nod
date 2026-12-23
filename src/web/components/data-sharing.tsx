@@ -17,6 +17,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const detailsUrl = docsPageUrl('trust/privacy.md');
 
@@ -45,7 +46,7 @@ function Item({
   );
 }
 
-const state = (on: boolean) => (on ? 'On' : 'Off');
+const state = (on: boolean) => (on ? uiText('common.on') : uiText('common.off'));
 
 export function DataSharing({
   usage,
@@ -56,52 +57,45 @@ export function DataSharing({
   traces?: boolean;
   className?: string;
 }) {
+  useInterfaceLanguage();
   return (
     <Dialog>
       <DialogTrigger render={<button type="button" className={className} />}>
-        How Nod uses your data
+        {uiText('settings.how_nod_uses_your_data')}
       </DialogTrigger>
       <DialogContent className="data-sharing">
-        <DialogTitle>How Nod uses your data</DialogTitle>
+        <DialogTitle>{uiText('settings.how_nod_uses_your_data')}</DialogTitle>
         <DialogDescription>
-          Connected services receive the data they need to do your work. Nod sends no usage data and
-          no conversation traces anywhere.
+          {uiText('settings.connected_services_receive_the_data')}
         </DialogDescription>
         <ul>
           {usage !== undefined && (
-            <Item icon={ChartColumn} title="Usage data" state={state(usage)}>
-              This build sends no usage data. The switch changes nothing.
+            <Item icon={ChartColumn} title={uiText('common.usage_data')} state={state(usage)}>
+              {uiText('settings.this_build_sends_no_usage_2')}
             </Item>
           )}
           {traces !== undefined && (
-            <Item icon={MessageSquareText} title="Local traces" state={state(traces)}>
-              Developer mode only. A trace keeps a turn&apos;s prompt, tool calls and reply in the
-              local database for 14 days, after Nod removes known secrets. Names and addresses can
-              remain. Traces never leave this computer.
+            <Item
+              icon={MessageSquareText}
+              title={uiText('common.local_traces')}
+              state={state(traces)}
+            >
+              {uiText('settings.developer_mode_only_a_trace')}
             </Item>
           )}
-          <Item icon={Globe2} title="Your models and connected apps">
-            Your model services receive your conversation and what Nod reads. By default, managed
-            app calls pass through n8n&apos;s connection service and Composio, including email
-            content.
+          <Item icon={Globe2} title={uiText('settings.your_models_and_connected_apps')}>
+            {uiText('settings.your_model_services_receive_your')}
           </Item>
-          <Item icon={LockKeyhole} title="Saved passwords and cards">
-            Encrypted in Vault on your Nod computer or server. Nod fills secret values on websites
-            for sign-ins and payments you allow. Tools that fill saved values do not return them to
-            the model. Private content visible in screenshots can still reach your model services.
+          <Item icon={LockKeyhole} title={uiText('settings.saved_passwords_and_cards')}>
+            {uiText('settings.encrypted_in_vault_on_your')}
           </Item>
         </ul>
-        <p>
-          When Composio Zero Data Retention is on, it limits covered execution logs. Composio's own
-          sign-in apps need a Composio Enterprise plan for this coverage. Composio still processes
-          calls and keeps metadata. Tool search queries, files and trigger events have separate
-          rules.
-        </p>
+        <p>{uiText('settings.when_composio_zero_data_retention')}</p>
         <div className="data-sharing-actions">
           <a href={detailsUrl} target="_blank" rel="noreferrer">
-            Full details <ArrowUpRight size={14} aria-hidden="true" />
+            {uiText('common.full_details')} <ArrowUpRight size={14} aria-hidden="true" />
           </a>
-          <DialogClose render={<Button />}>Got it</DialogClose>
+          <DialogClose render={<Button />}>{uiText('common.got_it')}</DialogClose>
         </div>
       </DialogContent>
     </Dialog>
