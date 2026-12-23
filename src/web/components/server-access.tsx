@@ -4,11 +4,16 @@ import { connectToServer, sessionStore } from '../lib/session';
 import { docsPageUrl } from '../../shared/app-links';
 import { NodGlyph } from './motion';
 import { Button, Field, Input, Notice } from './controls';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
+import type { ChatLanguage } from '../lib/language-store';
+
+export { interfaceReady, showInterface } from '../lib/language-store';
 
 export function ServerAccess({ onConnected }: { onConnected(): Promise<boolean> }) {
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useInterfaceLanguage();
   async function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !key.trim()) return;
@@ -29,15 +34,12 @@ export function ServerAccess({ onConnected }: { onConnected(): Promise<boolean> 
       >
         <header className="server-access-header">
           <NodGlyph size={72} mode="still" />
-          <h1 id="server-access-title">Connect to Nod</h1>
-          <p>
-            This server runs your assistant. Every browser and app you connect to it shares the same
-            chats, files and connected apps.
-          </p>
+          <h1 id="server-access-title">{uiText('access.title')}</h1>
+          <p>{uiText('access.description')}</p>
         </header>
         <Field
-          label="Authentication token"
-          hint="On a self-hosted server, find NOD_AUTH_TOKEN in its .env file. For a local source install, use the access link printed when Nod starts."
+          label={uiText('access.token')}
+          hint={uiText('access.token_hint')}
         >
           <Input
             type="password"
@@ -51,17 +53,17 @@ export function ServerAccess({ onConnected }: { onConnected(): Promise<boolean> 
         </Field>
         {error && <Notice>{error}</Notice>}
         <Button type="submit" disabled={busy || !key.trim()}>
-          {busy ? 'Connecting…' : 'Connect'}
+          {busy ? uiText('access.connecting') : uiText('access.connect')}
         </Button>
         <p className="server-access-note">
-          Keep this token private. It gives full access to your assistant.{' '}
+          {uiText('access.private_note')}{' '}
           <a
             className="ob-link"
             href={docsPageUrl('deploy/self-host.mdx')}
             target="_blank"
             rel="noreferrer"
           >
-            Read the self-host guide
+            {uiText('access.guide')}
           </a>
         </p>
       </form>
@@ -69,16 +71,16 @@ export function ServerAccess({ onConnected }: { onConnected(): Promise<boolean> 
   );
 }
 
-export function AccessTemplate() {
+export function AccessTemplate({ language }: { language: ChatLanguage }) {
   return (
     <>
-      <template id="access">
+      <template id={`access-${language}`}>
         <ServerAccess onConnected={sessionStore.refresh} />
       </template>
-      <template id="hide-token">
+      <template id={`hide-token-${language}`}>
         <EyeOff size={18} aria-hidden="true" />
       </template>
-      <template id="access-error">
+      <template id={`access-error-${language}`}>
         <Notice>{null}</Notice>
       </template>
     </>

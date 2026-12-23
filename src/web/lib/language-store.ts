@@ -83,6 +83,11 @@ function show(language: ChatLanguage) {
   announce();
 }
 
+export async function showInterface(language: ChatLanguage) {
+  await loadInterface(language);
+  show(language);
+}
+
 async function showResolved() {
   const language = resolveLanguage(choice);
   await loadInterface(language);
