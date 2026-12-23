@@ -37,30 +37,43 @@ import {
   Loading,
   Notice,
 } from '../components/ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const providers = [
   {
     id: 'telegram' as const,
     name: 'Telegram',
-    description: 'Message Nod in a private chat with your bot.',
+    get description() {
+    return uiText('channels.telegram_about');
+  },
   },
   {
     id: 'whatsapp' as const,
     name: 'WhatsApp',
-    description: 'Chat with Nod in WhatsApp.',
+    get description() {
+    return uiText('channels.whatsapp_about');
+  },
   },
 ];
 const channelStatus = {
-  'needs-setup': 'Needs setup',
-  'coming-soon': 'Coming soon',
-  'connection-failed': 'Connection failed',
-  connecting: 'Connecting',
+  get 'needs-setup'() {
+    return uiText('channels.needs_setup');
+  },
+  get 'coming-soon'() {
+    return uiText('channels.coming_soon');
+  },
+  get 'connection-failed'() {
+    return uiText('channels.failed');
+  },
+  get connecting() {
+    return uiText('channels.connecting');
+  },
 };
-const whatsappSteps = [
-  'Before you begin',
-  'Choose the numbers',
-  'Verify your business app',
-  'Set up message delivery',
+const whatsappSteps = () => [
+  uiText('channels.step_before'),
+  uiText('channels.step_numbers'),
+  uiText('channels.step_verify'),
+  uiText('channels.step_delivery'),
 ];
 
 function ExternalLinkText({ href, children }: { href: string; children: React.ReactNode }) {
@@ -73,18 +86,15 @@ function ExternalLinkText({ href, children }: { href: string; children: React.Re
 }
 
 function TelegramChat({ url }: { url: string }) {
+  useInterfaceLanguage();
   const id = useId();
   return (
     <Collapsible.Root className="channel-chat" render={<section aria-labelledby={`${id}-title`} />}>
-      <h3 id={`${id}-title`}>Chat from Telegram</h3>
+      <h3 id={`${id}-title`}>{uiText('channels.from_telegram')}</h3>
       <div className="channel-chat-actions">
-        <Button render={<a href={url} target="_blank" rel="noopener noreferrer" />}>
-          Open on this computer
-          <ExternalLink size={16} aria-hidden="true" />
+        <Button render={<a href={url} target="_blank" rel="noopener noreferrer" />}>{uiText('channels.open_here')}<ExternalLink size={16} aria-hidden="true" />
         </Button>
-        <Collapsible.Trigger render={<Button variant="outline" />}>
-          Scan on phone
-        </Collapsible.Trigger>
+        <Collapsible.Trigger render={<Button variant="outline" />}>{uiText('channels.scan_phone')}</Collapsible.Trigger>
       </div>
       <Collapsible.Panel className="channel-chat-phone">
         <div className="channel-chat-qr" data-analytics-private>
@@ -94,10 +104,10 @@ function TelegramChat({ url }: { url: string }) {
             marginSize={4}
             level="M"
             role="img"
-            title="Open your Telegram bot on your phone"
+            title={uiText('channels.scan_title')}
           />
         </div>
-        <p>Scan with your phone camera to open this bot in Telegram.</p>
+        <p>{uiText('channels.scan_hint')}</p>
       </Collapsible.Panel>
     </Collapsible.Root>
   );
@@ -116,6 +126,7 @@ function ChannelSetupStep({
   policy: boolean;
   onPolicy(value: boolean): void;
 }) {
+  useInterfaceLanguage();
   const field = (name: string) => ({
     value: fields[name] ?? '',
     onChange: (event: React.ChangeEvent<HTMLInputElement>) => onField(name, event.target.value),
@@ -123,26 +134,17 @@ function ChannelSetupStep({
   if (step === 0)
     return (
       <>
-        <p>
-          Use a business bot number with Meta’s WhatsApp Cloud API. This does not connect your
-          personal WhatsApp inbox.
-        </p>
+        <p>{uiText('channels.cloud_api_intro')}</p>
         <ul className="channel-requirements">
-          <li>A Meta app with WhatsApp enabled</li>
-          <li>A business sender number and its credentials</li>
-          <li>A public HTTPS callback for messages</li>
+          <li>{uiText('channels.need_app')}</li>
+          <li>{uiText('channels.need_number')}</li>
+          <li>{uiText('channels.need_callback')}</li>
         </ul>
-        <p>
-          Replies are available for 24 hours after your message. Delayed proactive messages are not
-          supported.
-        </p>
+        <p>{uiText('channels.replies_window')}</p>
         <label className="channel-policy">
           <Checkbox checked={policy} required onCheckedChange={onPolicy} />
-          <span>
-            I have checked that my use is allowed under the{' '}
-            <ExternalLinkText href="https://www.whatsapp.com/legal/business-solution-terms">
-              current WhatsApp terms
-            </ExternalLinkText>
+          <span>{uiText('channels.allowed_under')}{' '}
+            <ExternalLinkText href="https://www.whatsapp.com/legal/business-solution-terms">{uiText('channels.current_terms')}</ExternalLinkText>
             .
           </span>
         </label>
@@ -152,8 +154,8 @@ function ChannelSetupStep({
     return (
       <>
         <Field
-          label="Business phone number ID"
-          hint="Find the sender ID in Meta’s WhatsApp API setup. This is not the phone number itself."
+          label={uiText('channels.number_id')}
+          hint={uiText('channels.number_id_hint')}
         >
           <Input
             inputMode="numeric"
@@ -164,8 +166,8 @@ function ChannelSetupStep({
           />
         </Field>
         <Field
-          label="Your WhatsApp number"
-          hint="International digits without +. Only messages from this number are accepted."
+          label={uiText('channels.your_number')}
+          hint={uiText('channels.your_number_hint')}
         >
           <Input
             inputMode="tel"
@@ -180,24 +182,21 @@ function ChannelSetupStep({
   if (step === 2)
     return (
       <>
-        <p>Copy these from your Meta app. They stay outside chat and are encrypted when saved.</p>
-        <Field label="Business access token">
+        <p>{uiText('channels.copy_from_meta')}</p>
+        <Field label={uiText('channels.business_token')}>
           <Input type="password" autoComplete="off" required autoFocus {...field('accessToken')} />
         </Field>
-        <Field label="Meta app secret">
+        <Field label={uiText('channels.app_secret')}>
           <Input type="password" autoComplete="off" required {...field('appSecret')} />
         </Field>
       </>
     );
   return (
     <>
-      <p>
-        Use these same callback settings in Meta, then subscribe the app to messages. Expose only
-        this route; keep the rest of Nod private.
-      </p>
+      <p>{uiText('channels.callback_note')}</p>
       <Field
-        label="Public HTTPS callback"
-        hint="You can leave this blank and finish delivery setup later."
+        label={uiText('channels.public_callback')}
+        hint={uiText('channels.callback_later')}
       >
         <Input
           type="url"
@@ -208,8 +207,8 @@ function ChannelSetupStep({
         />
       </Field>
       <Field
-        label="Webhook verification token"
-        hint="Choose 16–256 letters, digits, underscores or hyphens. Use the same token in Meta; it will not be shown again."
+        label={uiText('channels.verify_token')}
+        hint={uiText('channels.verify_token_hint')}
       >
         <Input
           type="password"
@@ -250,6 +249,7 @@ function ChannelCard({
   error?: string;
   lastMessageAt?: string | null;
 }) {
+  useInterfaceLanguage();
   const comingSoon = 'comingSoon' in provider;
   const needsDelivery = Boolean(
     setup?.enabled &&
@@ -281,12 +281,10 @@ function ChannelCard({
     <Button
       variant="outline"
       size="sm"
-      aria-label={`Reconnect ${provider.name}`}
+      aria-label={uiText('channels.reconnect_name', { name: provider.name })}
       disabled={busy}
       onClick={onReconnect}
-    >
-      Reconnect
-    </Button>
+    >{uiText('common.reconnect')}</Button>
   ) : null;
   return (
     <IntegrationCard
@@ -297,12 +295,12 @@ function ChannelCard({
       description={provider.description}
       detail={
         [
-          setup?.managed ? 'Managed by your server.' : '',
+          setup?.managed ? uiText('channels.server_managed') : '',
           error ||
             (connected && !needsDelivery && !needsPairing && lastMessageAt !== undefined
               ? lastMessageAt
-                ? `Last message from you: ${formatDateTime(lastMessageAt)}.`
-                : 'No message from you yet.'
+                ? uiText('channels.last_message', { value1: formatDateTime(lastMessageAt) })
+                : uiText('channels.no_message')
               : ''),
         ]
           .filter(Boolean)
@@ -323,30 +321,30 @@ function ChannelCard({
             {reconnect}
             {provider.id === 'telegram' && (needsDelivery || needsPairing) ? (
               <Button variant="outline" size="sm" disabled={busy} onClick={onPair}>
-                {needsDelivery ? 'Retry connection' : 'Finish setup'}
+                {needsDelivery ? uiText('channels.retry_connection') : uiText('channels.finish_setup')}
                 <ArrowRight size={16} />
               </Button>
             ) : needsDelivery ? (
               <Dialog>
-                <DialogTrigger render={<Button variant="outline" size="sm" disabled={busy} />}>
-                  Finish setup
-                  <ArrowRight size={16} />
+                <DialogTrigger render={<Button variant="outline" size="sm" disabled={busy} />}>{uiText('channels.finish_setup')}<ArrowRight size={16} />
                 </DialogTrigger>
                 <DialogContent>
-                  <DialogTitle>Finish {provider.name} setup</DialogTitle>
+                  <DialogTitle>
+                    {uiText('channels.finish_name', { name: provider.name })}
+                  </DialogTitle>
                   <DialogDescription>
                     {setup?.webhookStatus === 'registration_pending'
-                      ? 'Restart Nod to retry the saved setup.'
-                      : 'Finish the callback in Meta and subscribe to messages.'}
+                      ? uiText('channels.restart_to_retry')
+                      : uiText('channels.finish_callback')}
                   </DialogDescription>
                   {setup?.webhookUrl && (
                     <div className="channel-delivery-address">
-                      <span>Callback URL</span>
+                      <span>{uiText('channels.callback_url')}</span>
                       <code>{setup.webhookUrl}</code>
                     </div>
                   )}
                   {setup?.webhookStatus !== 'registration_pending' && (
-                    <p>Use the verification token you saved when connecting this channel.</p>
+                    <p>{uiText('channels.use_saved_token')}</p>
                   )}
                 </DialogContent>
               </Dialog>
@@ -355,8 +353,8 @@ function ChannelCard({
               variant="ghost"
               size="icon"
               data-manage-channel={provider.id}
-              title={`Manage ${provider.name}`}
-              aria-label={`Manage ${provider.name}`}
+              title={uiText('channels.manage', { name: provider.name })}
+              aria-label={uiText('channels.manage', { name: provider.name })}
               disabled={busy}
               onClick={onConnect}
             >
@@ -369,13 +367,11 @@ function ChannelCard({
               variant="outline"
               size="sm"
               className="channel-connect"
-              aria-label={`Connect ${provider.name}`}
+              aria-label={uiText('common.connect', { name: provider.name })}
               data-connect-channel={provider.id}
               disabled={busy}
               onClick={onConnect}
-            >
-              Connect
-            </Button>
+            >{uiText('common.connect_2')}</Button>
           )
         )
       }
@@ -384,6 +380,7 @@ function ChannelCard({
 }
 
 export function Channels() {
+  useInterfaceLanguage();
   const [editing, setEditing] = useState<ChannelProvider | null>(null);
   const {
     data,
@@ -493,7 +490,7 @@ export function Channels() {
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!editing || busy || !settings?.ready) return;
-    if (editing === 'whatsapp' && whatsappCloud && step < whatsappSteps.length - 1) {
+    if (editing === 'whatsapp' && whatsappCloud && step < whatsappSteps().length - 1) {
       setStep((value) => value + 1);
       return;
     }
@@ -577,10 +574,7 @@ export function Channels() {
     <div className="channels-route">
       <PageHeader path="/channels" large />
       <div className="content-page secondary-page channels-page" ref={page}>
-        <p className="channel-runtime-note">
-          Nod must be running to receive messages. If Nod runs on this computer, keep the computer
-          awake.
-        </p>
+        <p className="channel-runtime-note">{uiText('channels.keep_running')}</p>
         {(error || loadError) && !editing && <Notice>{error || loadError}</Notice>}
         {loadError && !editing && (
           <Button
@@ -589,18 +583,18 @@ export function Channels() {
             disabled={loading || busy}
             onClick={() => void load()}
           >
-            {loading ? 'Retrying…' : 'Retry loading'}
+            {loading ? uiText('channels.retrying') : uiText('channels.retry_loading')}
           </Button>
         )}
         {data?.error && !data.channels.some((channel) => channel.error === data.error) && (
           <Notice>{data.error}</Notice>
         )}
         {settings && !settings.ready && (
-          <Notice>The secure key store needs local setup before you can save a channel.</Notice>
+          <Notice>{uiText('channels.needs_key_store')}</Notice>
         )}
         {!data || !settings ? (
           loading ? (
-            <Loading label="Checking channels…" />
+            <Loading label={uiText('channels.checking')} />
           ) : null
         ) : (
           cards(channels)
@@ -631,11 +625,11 @@ export function Channels() {
             finalFocus={false}
           >
             <DialogTitle>
-              Disconnect {removing === 'whatsapp' ? 'WhatsApp' : 'Telegram'}?
+              {uiText('channels.disconnect_title', {
+                name: removing === 'whatsapp' ? 'WhatsApp' : 'Telegram',
+              })}
             </DialogTitle>
-            <DialogDescription>
-              Nod will stop receiving messages here. You can connect again later.
-            </DialogDescription>
+            <DialogDescription>{uiText('channels.stop_receiving')}</DialogDescription>
             {removeError && <Notice>{removeError}</Notice>}
             <div className="channel-remove-actions">
               <Button
@@ -643,11 +637,9 @@ export function Channels() {
                 variant="outline"
                 disabled={busy}
                 onClick={() => setRemoving(null)}
-              >
-                Keep connected
-              </Button>
+              >{uiText('channels.keep_connected')}</Button>
               <Button variant="destructive" disabled={busy} onClick={() => void disconnect()}>
-                {busy ? 'Disconnecting…' : 'Disconnect'}
+                {busy ? uiText('channels.disconnecting') : uiText('common.disconnect')}
               </Button>
             </div>
           </DialogContent>
@@ -699,15 +691,13 @@ export function Channels() {
                     <span className="compact-account-name">
                       {selected?.setup?.accountName ||
                         selected?.setup?.accountHandle ||
-                        'Your account'}
+                        uiText('channels.your_account')}
                     </span>
                     {selected?.setup?.accountName && selected.setup.accountHandle && (
                       <span className="compact-account-email">{selected.setup.accountHandle}</span>
                     )}
                     <span className="app-account-status">
-                      <CircleCheck size={12} aria-hidden="true" />
-                      Connected
-                    </span>
+                      <CircleCheck size={12} aria-hidden="true" />{uiText('common.connected_2')}</span>
                   </div>
                   <div className="app-account-actions">
                     <Button
@@ -715,8 +705,8 @@ export function Channels() {
                       size="icon"
                       className="account-disconnect"
                       data-channel-disconnect
-                      aria-label={`Disconnect ${selected?.provider.name}`}
-                      title={`Disconnect ${selected?.provider.name}`}
+                      aria-label={uiText('channels.disconnect_name', { name: selected?.provider.name ?? '' })}
+                      title={uiText('channels.disconnect_name', { name: selected?.provider.name ?? '' })}
                       disabled={busy}
                       onClick={() => confirmDisconnect(editing!)}
                     >
@@ -730,9 +720,9 @@ export function Channels() {
                       <UserRound size={18} />
                     </span>
                     <div className="compact-account-details">
-                      <span className="channel-identity-label">Allowed account</span>
+                      <span className="channel-identity-label">{uiText('channels.allowed_account')}</span>
                       <span className="compact-account-name">
-                        {telegramSetup?.pairedUser || 'Your Telegram account'}
+                        {telegramSetup?.pairedUser || uiText('channels.your_telegram')}
                       </span>
                       {telegramSetup?.pairedUsername && (
                         <span className="compact-account-email">
@@ -745,19 +735,14 @@ export function Channels() {
                 {editing === 'telegram' &&
                   !telegramSetup?.managed &&
                   (telegramStatus.waiting && pairingUrl ? (
-                    <TelegramLink url={pairingUrl} title="Scan to link another Telegram account">
-                      Open the bot from the account you want to use and press <strong>Start</strong>
-                      . It replaces the current account. The code works for 15 minutes.
-                    </TelegramLink>
+                    <TelegramLink url={pairingUrl} title={uiText('channels.scan_another')}>{uiText('channels.open_from_account')}{' '}<strong>Start</strong>{uiText('channels.replaces_account')}</TelegramLink>
                   ) : (
                     <Button
                       variant="ghost"
                       size="sm"
                       disabled={busy}
                       onClick={() => void pairingLink('telegram')}
-                    >
-                      Link another account
-                    </Button>
+                    >{uiText('channels.link_another')}</Button>
                   ))}
                 {editing === 'telegram' && telegramUrl ? (
                   <TelegramChat key={telegramUrl} url={telegramUrl} />
@@ -771,9 +756,7 @@ export function Channels() {
                         setStep(0);
                         setPolicy(false);
                       }}
-                    >
-                      Update connection
-                    </Button>
+                    >{uiText('channels.update_connection')}</Button>
                   </div>
                 ) : null}
               </>
@@ -781,11 +764,9 @@ export function Channels() {
               <>
                 <DialogTitle className="channel-wizard-title">
                   <img src="/logos/telegram.svg" alt="" width={24} height={24} />
-                  {telegramStatus.paired ? 'Telegram' : 'Connect Telegram'}
+                  {telegramStatus.paired ? 'Telegram' : uiText('channels.connect_telegram')}
                 </DialogTitle>
-                <DialogDescription>
-                  Nod replies only in your private chat with the bot, not in groups.
-                </DialogDescription>
+                <DialogDescription>{uiText('channels.private_only')}</DialogDescription>
                 <TelegramSetup
                   setup={telegramSetup}
                   pairingUrl={pairingUrl}
@@ -804,9 +785,7 @@ export function Channels() {
                       size="sm"
                       disabled={busy || resuming}
                       onClick={() => confirmDisconnect('telegram')}
-                    >
-                      Disconnect
-                    </Button>
+                    >{uiText('common.disconnect')}</Button>
                   )}
                   {loadError && (
                     <Button
@@ -815,7 +794,7 @@ export function Channels() {
                       disabled={loading || busy || resuming}
                       onClick={() => void load()}
                     >
-                      {loading ? 'Retrying…' : 'Retry loading'}
+                      {loading ? uiText('channels.retrying') : uiText('channels.retry_loading')}
                     </Button>
                   )}
                 </div>
@@ -858,14 +837,14 @@ export function Channels() {
                   <img src="/logos/whatsapp.svg" alt="" width={24} height={24} />
                   <span>WhatsApp</span>
                   <small>
-                    Step {step + 1} of {whatsappSteps.length}
+                    {uiText('channels.step_of', { step: step + 1, total: whatsappSteps().length })}
                   </small>
                 </div>
-                <DialogTitle>{whatsappSteps[step]}</DialogTitle>
+                <DialogTitle>{whatsappSteps()[step]}</DialogTitle>
                 <DialogDescription>
                   {step === 0
-                    ? 'Connect in a few small steps. Nod checks your credentials before saving.'
-                    : 'Credentials stay in this secure form, outside the conversation.'}
+                    ? uiText('channels.small_steps')
+                    : uiText('channels.outside_chat')}
                 </DialogDescription>
                 {error && <Notice>{error}</Notice>}
                 <form onSubmit={(event) => void submit(event)}>
@@ -889,15 +868,15 @@ export function Channels() {
                       onClick={() => (step ? setStep((value) => value - 1) : close())}
                     >
                       {step ? <ArrowLeft size={16} /> : null}
-                      {step ? 'Back' : 'Cancel'}
+                      {step ? uiText('common.back') : uiText('common.cancel')}
                     </Button>
                     <Button type="submit" disabled={busy}>
                       {busy
-                        ? 'Verifying…'
-                        : step === whatsappSteps.length - 1
-                          ? 'Verify and save'
-                          : 'Continue'}
-                      {!busy && step < whatsappSteps.length - 1 && <ArrowRight size={16} />}
+                        ? uiText('channels.verifying')
+                        : step === whatsappSteps().length - 1
+                          ? uiText('channels.verify_save')
+                          : uiText('common.continue')}
+                      {!busy && step < whatsappSteps().length - 1 && <ArrowRight size={16} />}
                     </Button>
                   </div>
                 </form>

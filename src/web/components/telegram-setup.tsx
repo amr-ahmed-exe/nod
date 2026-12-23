@@ -4,6 +4,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import type { ChannelSetupSummary } from '../../shared/contracts';
 import { telegramState } from '../hooks/use-channel-settings';
 import { Button, Field, Input, Notice } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function TelegramLink({
   url,
@@ -14,6 +15,7 @@ export function TelegramLink({
   title: string;
   children: React.ReactNode;
 }) {
+  useInterfaceLanguage();
   return (
     <div className="telegram-setup-link">
       <div className="telegram-setup-qr" data-analytics-private>
@@ -25,9 +27,7 @@ export function TelegramLink({
           variant="outline"
           size="sm"
           render={<a data-telegram-primary href={url} target="_blank" rel="noopener noreferrer" />}
-        >
-          Open Telegram
-          <ExternalLink size={14} />
+        >{uiText('channels.open_telegram')}<ExternalLink size={14} />
         </Button>
       </div>
     </div>
@@ -55,6 +55,7 @@ export function TelegramSetup({
   onVerify(event: React.FormEvent): void;
   onNewLink(): void;
 }) {
+  useInterfaceLanguage();
   const [hasToken, setHasToken] = useState(false);
   const [tokenError, setTokenError] = useState('');
   const [copyResult, setCopyResult] = useState<{ url: string; ok: boolean }>();
@@ -80,18 +81,18 @@ export function TelegramSetup({
         pairingCommand = `/start ${code}`;
     } catch {}
   }
-  const steps = ['Create a bot', 'Add token', 'Link your account'];
+  const steps = [uiText('channels.create_bot'), uiText('channels.add_token'), uiText('channels.link_account')];
   const setupError =
     error ||
     (unavailable && !state.paired && !setup?.managed
-      ? 'Set up Nod’s secure key store to connect Telegram.'
+      ? uiText('channels.setup_key_store')
       : '');
 
   function verify(event: React.FormEvent) {
     event.preventDefault();
     if (disabled) return;
     if (!fields.botToken?.trim()) {
-      setTokenError('Paste your bot token first.');
+      setTokenError(uiText('channels.paste_token_first'));
       return;
     }
     setTokenError('');
@@ -102,9 +103,7 @@ export function TelegramSetup({
     <div className="telegram-setup">
       {setupError && <Notice>{setupError}</Notice>}
       {setup?.managed && (
-        <p>
-          Telegram is managed by the server environment. Change its settings there and restart Nod.
-        </p>
+        <p>{uiText('channels.telegram_managed')}</p>
       )}
       {state.paired || setup?.managed ? null : (
         <ol className="telegram-setup-steps">
@@ -127,13 +126,9 @@ export function TelegramSetup({
                     <div className="telegram-setup-content">
                       <TelegramLink
                         url="https://t.me/BotFather"
-                        title="Scan to open BotFather in Telegram"
-                      >
-                        Open <strong>@BotFather</strong> or scan the code.
-                      </TelegramLink>
-                      <p>
-                        Send <code>/newbot</code> and follow the instructions to create your bot.
-                      </p>
+                        title={uiText('channels.scan_botfather')}
+                      >{uiText('common.open')}{' '}<strong>@BotFather</strong>{' '}{uiText('channels.or_scan')}</TelegramLink>
+                      <p>{uiText('common.send')}{' '}<code>/newbot</code>{' '}{uiText('channels.follow_botfather')}</p>
                       <Button
                         size="sm"
                         data-telegram-token-step
@@ -141,15 +136,13 @@ export function TelegramSetup({
                           setTokenError('');
                           setHasToken(true);
                         }}
-                      >
-                        I have my token
-                      </Button>
+                      >{uiText('channels.have_token')}</Button>
                     </div>
                   )}
                   {active && step === 2 && (
                     <form className="telegram-setup-content" onSubmit={verify}>
-                      <p>Paste the token or full reply from BotFather.</p>
-                      <Field label="Bot token">
+                      <p>{uiText('channels.paste_reply')}</p>
+                      <Field label={uiText('channels.bot_token')}>
                         <Input
                           type="password"
                           autoComplete="off"
@@ -184,7 +177,7 @@ export function TelegramSetup({
                       {tokenError && <p role="alert">{tokenError}</p>}
                       <div className="telegram-setup-actions">
                         <Button type="submit" size="sm" disabled={disabled}>
-                          {busy ? 'Connecting…' : 'Connect bot'}
+                          {busy ? uiText('common.connecting') : uiText('channels.connect_bot')}
                         </Button>
                         <Button
                           type="button"
@@ -195,9 +188,7 @@ export function TelegramSetup({
                             setTokenError('');
                             setHasToken(false);
                           }}
-                        >
-                          Back
-                        </Button>
+                        >{uiText('common.back')}</Button>
                       </div>
                     </form>
                   )}
@@ -205,14 +196,14 @@ export function TelegramSetup({
                     <div className="telegram-setup-content">
                       {state.needsDelivery ? (
                         <>
-                          <p>Your bot is saved, but Nod could not start receiving messages.</p>
+                          <p>{uiText('channels.no_receive')}</p>
                           <Button
                             size="sm"
                             data-telegram-primary
                             disabled={disabled}
                             onClick={onNewLink}
                           >
-                            {busy ? 'Connecting…' : 'Retry connection'}
+                            {busy ? uiText('common.connecting') : uiText('channels.retry_connection')}
                           </Button>
                         </>
                       ) : (
@@ -221,9 +212,8 @@ export function TelegramSetup({
                             <>
                               <TelegramLink
                                 url={liveUrl}
-                                title="Scan to open your bot and pair Telegram"
-                              >
-                                Open your bot or scan the code, then press <strong>Start</strong>.
+                                title={uiText('channels.scan_pair')}
+                              >{uiText('channels.open_bot_then')}{' '}<strong>Start</strong>.
                               </TelegramLink>
                               {pairingCommand && (
                                 <div data-analytics-private>
@@ -241,13 +231,13 @@ export function TelegramSetup({
                                     }}
                                   >
                                     {copyResult?.url === liveUrl && copyResult.ok
-                                      ? 'Copied'
-                                      : 'Copy pairing command'}
+                                      ? uiText('common.copied')
+                                      : uiText('channels.copy_pairing')}
                                   </Button>
 
                                   {copyResult?.url === liveUrl && !copyResult.ok && (
                                     <Input
-                                      aria-label="Pairing command"
+                                      aria-label={uiText('channels.pairing_command')}
                                       readOnly
                                       value={pairingCommand}
                                     />
@@ -255,17 +245,15 @@ export function TelegramSetup({
                                 </div>
                               )}
                               <p className="telegram-setup-waiting" role="status">
-                                <LoaderCircle size={14} aria-hidden="true" />
-                                Waiting for Start…
-                              </p>
-                              <p>Link expires in 15 minutes.</p>
+                                <LoaderCircle size={14} aria-hidden="true" />{uiText('channels.waiting_start')}</p>
+                              <p>{uiText('channels.link_expires')}</p>
                             </>
                           ) : (
                             <>
                               <p>
                                 {state.expired
-                                  ? 'This code has expired. Get a new one, then press Start in Telegram.'
-                                  : 'Get a code to open your bot and link your Telegram account.'}
+                                  ? uiText('channels.code_expired_get')
+                                  : uiText('channels.get_code')}
                               </p>
                               <Button
                                 size="sm"
@@ -273,7 +261,7 @@ export function TelegramSetup({
                                 disabled={disabled}
                                 onClick={onNewLink}
                               >
-                                {busy ? 'Creating code…' : 'Get a new code'}
+                                {busy ? uiText('channels.creating_code') : uiText('channels.new_code')}
                               </Button>
                             </>
                           )}
