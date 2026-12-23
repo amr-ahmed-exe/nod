@@ -178,8 +178,14 @@ export function EditorPicker<T extends PickerEntry>({
           >
             {entry.icon}
             <span>
-              <strong dir="auto">{entry.label}</strong>
-              {entry.hint && <small dir="auto">{entry.hint}</small>}
+              <strong>
+                <bdi>{entry.label}</bdi>
+              </strong>
+              {entry.hint && (
+                <small>
+                  <bdi>{entry.hint}</bdi>
+                </small>
+              )}
             </span>
           </button>
         </div>

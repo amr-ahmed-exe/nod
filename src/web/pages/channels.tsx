@@ -737,7 +737,7 @@ export function Channels() {
                       </span>
                       {telegramSetup?.pairedUsername && (
                         <span className="compact-account-email">
-                          @{telegramSetup.pairedUsername.replace(/^@/, '')}
+                          <bdi dir="ltr">@{telegramSetup.pairedUsername.replace(/^@/, '')}</bdi>
                         </span>
                       )}
                     </div>

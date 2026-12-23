@@ -518,10 +518,15 @@ function FormattedMessage({
         </CopyBlock>
       ),
       a: ({ href, children, node }) => {
-        if (href?.startsWith('#mention-')) return <span className="bot-mention">{children}</span>;
+        if (href?.startsWith('#mention-'))
+          return (
+            <span className="bot-mention" dir="auto">
+              {children}
+            </span>
+          );
         if (href && botIdOf(href))
           return (
-            <a className="bot-mention" href={href}>
+            <a className="bot-mention" href={href} dir="auto">
               {children}
             </a>
           );

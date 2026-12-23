@@ -130,7 +130,7 @@ export function TelegramSetup({
                         url="https://t.me/BotFather"
                         title={uiText('channels.scan_botfather')}
                       >
-                        {uiText('common.open')} <strong>@BotFather</strong>{' '}
+                        {uiText('common.open')} <strong dir="ltr">@BotFather</strong>{' '}
                         {uiText('channels.or_scan')}
                       </TelegramLink>
                       <p>
@@ -249,6 +249,7 @@ export function TelegramSetup({
 
                                   {copyResult?.url === liveUrl && !copyResult.ok && (
                                     <Input
+                                      dir="ltr"
                                       aria-label={uiText('channels.pairing_command')}
                                       readOnly
                                       value={pairingCommand}

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import {
+  ArrowRight,
   CalendarClock,
   ChevronDown,
   Circle,
@@ -323,7 +324,8 @@ export function TaskCard({
             <div className="task-preview-actions">
               {task.delegation && task.botId && (
                 <Button variant="ghost" size="sm" render={<a href={botPath(task.botId)} />}>
-                  {uiText('common.open')} {task.delegation.name} →
+                  {uiText('common.open')} {task.delegation.name}
+                  <ArrowRight size={14} aria-hidden="true" />
                 </Button>
               )}
               {handoffMessage ? (
