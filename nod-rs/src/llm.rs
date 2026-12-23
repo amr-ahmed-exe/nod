@@ -2155,6 +2155,9 @@ fn probe_sight(
         );
         match result {
             Ok(out) if crate::images::test_code_read(code, &out.text) => return Probe::Read,
+            Ok(out) if out.text.trim().is_empty() => {
+                return Probe::Failed("The model answered nothing to the picture test.".to_string());
+            }
             Ok(_) if attempt == 0 => {}
             Ok(_) => return Probe::Missed,
             Err(error) if error.cause.kind == Some(Kind::NoPictures) => return Probe::Refused,
@@ -2181,6 +2184,13 @@ fn learn_sight(
             return Err(error);
         }
     };
+    if !crate::api::model_sight::settles(&candidate.model_id, sees, basis) {
+        crate::api::model_sight::note_tried(connection, &candidate.model_id);
+        return Ok(Known {
+            sight: Sight::Unknown,
+            basis: Basis::Nothing,
+        });
+    }
     crate::api::model_sight::remember(store, connection, &candidate.model_id, sees, basis);
     Ok(Known {
         sight: if sees { Sight::Sees } else { Sight::Blind },
@@ -7257,6 +7267,32 @@ mod tests {
             1,
             "an inconclusive test is not repeated at once"
         );
+    }
+
+    #[test]
+    fn an_unproven_test_never_turns_a_model_named_for_pictures_into_a_blind_one() {
+        fn busy(chat: &Value) -> (u16, String) {
+            match picture_code_in(chat) {
+                Some(_) => (
+                    503,
+                    "content safety screening is temporarily unavailable".to_string(),
+                ),
+                None => ok("Fine.".to_string()),
+            }
+        }
+        for (slug, answer) in [
+            ("wrong-vl", guesses_wrong as fn(&Value) -> (u16, String)),
+            ("busy-vl", busy),
+        ] {
+            let server = lab(answer, None);
+            let store = store_with(vec![silent_model(slug, "Sight", server.port, json!({}))]);
+            assert_eq!(picture_turn(&store).unwrap().text, "Fine.", "{slug}");
+            let sent = server.chats.lock().unwrap().last().unwrap().to_string();
+            assert!(sent.contains("image_url"), "{slug}");
+            let key = format!("{slug}:{slug}");
+            let state = crate::api::models_view(&store);
+            assert!(state["sight"].get(&key).is_none(), "{slug}");
+        }
     }
 
     #[test]
