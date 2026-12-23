@@ -380,7 +380,7 @@ export function AccountSettings({
                         : undefined
                     }
                     onOpenSkills={() => {
-                      onSection(uiText('common.skills'));
+                      onSection('Skills');
                       setSkillImport((count) => count + 1);
                     }}
                   />
