@@ -274,6 +274,13 @@ pub fn mark_read_private(store: &Store, thread: &str, turn_id: &str) {
     stamp_chat(store, thread, "privateFirstAt", Some("privateLastAt"));
 }
 
+pub fn mark_delegated_result(store: &Store, thread: &str, owner_folder: bool) {
+    stamp_chat(store, thread, "outsideAt", None);
+    if owner_folder {
+        stamp_chat(store, thread, "privateFirstAt", Some("privateLastAt"));
+    }
+}
+
 fn stamp_chat(store: &Store, thread: &str, first: &str, last: Option<&str>) {
     let meta = chat::thread_meta(store, thread);
     let since = text(&meta, "chatRestartedAt");

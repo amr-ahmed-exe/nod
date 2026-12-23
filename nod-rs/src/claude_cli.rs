@@ -1,13 +1,13 @@
+use crate::runtime::process::{self, Capture, kill_tree};
 use crate::util::{derived_uuid, sha256_hex, try_random_base64url};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const MINIMUM_VERSION: [u32; 3] = [2, 1, 280];
@@ -432,7 +432,7 @@ fn find_node(near: &Path) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-fn invocation(command: &Path) -> (PathBuf, Vec<OsString>) {
+pub(crate) fn invocation(command: &Path) -> (PathBuf, Vec<OsString>) {
     let is_batch = command
         .extension()
         .and_then(OsStr::to_str)
@@ -510,94 +510,10 @@ fn spawn_cli(
     cwd: Option<&Path>,
     stdin: bool,
 ) -> Result<Child, CliError> {
-    let (file, prefix) = invocation(command);
-    let mut process = Command::new(file);
-    process
-        .args(prefix)
-        .args(args)
-        .env_clear()
-        .envs(env.iter().map(|(name, value)| (name, value)))
-        .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(cwd) = cwd {
-        process.current_dir(cwd);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        process.creation_flags(0x0800_0000);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        process.process_group(0);
-    }
-    process
-        .spawn()
+    let (file, mut full) = invocation(command);
+    full.extend(args.iter().map(OsString::from));
+    process::spawn(&file, &full, env, cwd, stdin)
         .map_err(|error| CliError::failed(format!("Claude Code could not start: {error}")))
-}
-
-fn kill_tree(child: &mut Child) {
-    let pid = child.id();
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill")
-            .args(["/pid", &pid.to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(0x0800_0000)
-            .status();
-    }
-    #[cfg(unix)]
-    {
-        let _ = Command::new("kill")
-            .args(["-KILL", "--", &format!("-{pid}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-struct Capture {
-    buffer: Arc<Mutex<Vec<u8>>>,
-    handle: JoinHandle<()>,
-}
-
-impl Capture {
-    fn start(mut reader: impl Read + Send + 'static, cap: usize) -> Self {
-        let buffer = Arc::new(Mutex::new(Vec::new()));
-        let shared = Arc::clone(&buffer);
-        let handle = std::thread::spawn(move || {
-            let mut chunk = [0_u8; 8192];
-            while let Ok(read) = reader.read(&mut chunk) {
-                if read == 0 {
-                    break;
-                }
-                let mut held = shared.lock().unwrap_or_else(|p| p.into_inner());
-                held.extend_from_slice(&chunk[..read]);
-                if held.len() > cap {
-                    let excess = held.len() - cap;
-                    held.drain(..excess);
-                }
-            }
-        });
-        Self { buffer, handle }
-    }
-
-    fn text(self) -> String {
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while !self.handle.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let held = self.buffer.lock().unwrap_or_else(|p| p.into_inner());
-        String::from_utf8_lossy(&held).into_owned()
-    }
 }
 
 struct Finished {
@@ -615,31 +531,22 @@ fn run_capped(
     cancel: Option<&AtomicBool>,
 ) -> Result<Finished, CliError> {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut child = spawn_cli(command, &args, env, None, false)?;
-    let stdout = Capture::start(child.stdout.take().expect("piped stdout"), cap);
-    let stderr = Capture::start(child.stderr.take().expect("piped stderr"), cap);
-    let started = Instant::now();
-    let mut canceled = false;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) | Err(_) => break,
-            Ok(None) => {}
-        }
-        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
-            canceled = true;
-            kill_tree(&mut child);
-            break;
-        }
-        if started.elapsed() >= timeout {
-            kill_tree(&mut child);
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    let child = spawn_cli(command, &args, env, None, false)?;
+    let ran = process::run_capped(
+        child,
+        process::Watch {
+            input: None,
+            limit: timeout,
+            cap,
+            contain: false,
+            stopped: &|| cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)),
+        },
+    )
+    .map_err(|error| CliError::failed(format!("Claude Code could not be watched: {error}")))?;
     Ok(Finished {
-        stdout: stdout.text(),
-        stderr: stderr.text(),
-        canceled,
+        canceled: matches!(ran.ended, process::Ended::Stopped),
+        stdout: ran.stdout,
+        stderr: ran.stderr,
     })
 }
 
@@ -1690,8 +1597,7 @@ fn exit_error(shared: &Shared, native: &Mutex<Option<String>>, stderr: &Capture)
     if let Some(message) = native.lock().unwrap_or_else(|p| p.into_inner()).clone() {
         return message;
     }
-    let held = stderr.buffer.lock().unwrap_or_else(|p| p.into_inner());
-    let text = String::from_utf8_lossy(&held);
+    let text = stderr.so_far();
     let trimmed = text.trim();
     if trimmed.is_empty() {
         "Claude Code exited before sending the request.".to_string()

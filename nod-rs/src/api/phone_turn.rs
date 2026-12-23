@@ -5,13 +5,19 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 static PROVIDERS: [(&str, &str); 2] = [("telegram", "Telegram"), ("whatsapp", "WhatsApp")];
-const NOT_OFFERED: [&str; 4] = ["workspace_bash", "workspace_job", "chrome", "sign_in"];
+const NOT_OFFERED: [&str; 5] = [
+    "workspace_bash",
+    "workspace_job",
+    "chrome",
+    "sign_in",
+    super::cli_delegate::NAME,
+];
 
 pub(super) const LOCAL_APP_REFUSED: &str = "This connected app runs on the owner's own computer or network, so it is not available in a phone chat, or in work started from one. It did not run. Tell the owner to open Nod for it.";
 
 pub(super) const UPLOAD_REFUSED: &str = "Uploading a file to a page is not offered in a message from a phone chat. Tell the owner to open Nod for it.";
 
-pub(super) const NOTE: &str = "\n\n[Nod: this request comes from the owner's phone chat. It is the same conversation as in the Nod app. Commands in the private computer, the owner's local files, the owner's own Chrome, signing in with a saved login, handing the browser to the owner, uploading a file to a page, connecting an app and any connected app whose server runs on the owner's own computer or network are not available from a phone. When the owner needs one of them, say plainly that they need to open Nod for it. Keep replies short and in plain text, and never write a link to a Nod page.]";
+pub(super) const NOTE: &str = "\n\n[Nod: this request comes from the owner's phone chat. It is the same conversation as in the Nod app. Commands in the private computer, the owner's local files, the owner's own Chrome, delegating a job to a tool on the computer, signing in with a saved login, handing the browser to the owner, uploading a file to a page, connecting an app and any connected app whose server runs on the owner's own computer or network are not available from a phone. When the owner needs one of them, say plainly that they need to open Nod for it. Keep replies short and in plain text, and never write a link to a Nod page.]";
 
 fn entry(channel: &str) -> Option<&'static (&'static str, &'static str)> {
     let name = channel.split(':').next().unwrap_or_default();

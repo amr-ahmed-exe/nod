@@ -243,5 +243,9 @@
   "onboarding.notify.on": "Notifications are on.",
   "onboarding.notify.silent": "No sound.",
   "onboarding.notify.keep_tab": "Keep this tab open.",
-  "onboarding.notify.change_later": "Change it anytime in Settings."
+  "onboarding.notify.change_later": "Change it anytime in Settings.",
+  "clitools.label": "Delegate jobs to tools on this computer",
+  "clitools.description": "Let Nod hand a job to an AI tool installed on this computer, such as OpenCode or Antigravity, when you ask in chat. A card shows the exact job before each run. The job is sent to that tool's own service, and the tool works with its own permissions.",
+  "clitools.found": "{name}: found at",
+  "clitools.missing": "{name}: not installed"
 }

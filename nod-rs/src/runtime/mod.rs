@@ -9,6 +9,7 @@ pub mod health;
 pub mod mode;
 pub mod outbound;
 pub mod platform;
+pub mod process;
 pub mod registries;
 pub mod state;
 pub mod storage;

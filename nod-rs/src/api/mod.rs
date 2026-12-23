@@ -24,6 +24,7 @@ pub mod chrome_browser;
 mod chrome_redact;
 pub mod chrome_tool;
 pub mod claude_plan;
+pub mod cli_delegate;
 mod compaction;
 pub mod computer_use;
 mod delegation;
@@ -220,6 +221,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| browser::handle(ctx))
         .or_else(|| computer_use::handle(ctx))
         .or_else(|| chrome_browser::handle(ctx))
+        .or_else(|| cli_delegate::handle(ctx))
         .or_else(|| local_files::handle(ctx))
         .or_else(|| schedules::handle(ctx))
         .or_else(|| tasks::handle(ctx))
