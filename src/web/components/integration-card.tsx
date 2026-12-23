@@ -21,18 +21,22 @@ export function IntegrationCard({
   className?: string;
 }) {
   return (
-    <article dir="auto" className={`integration-card ${className}`} aria-labelledby={id}>
+    <article className={`integration-card ${className}`} aria-labelledby={id}>
       <div className="integration-card-logo">{logo}</div>
       <div className="integration-card-copy">
         <div className="integration-card-heading">
           <Tooltip content={name}>
-            <h3 id={id}>{name}</h3>
+            <h3 id={id} dir="auto">
+              {name}
+            </h3>
           </Tooltip>
           {badge}
         </div>
         {description && (
           <Tooltip content={description}>
-            <p className="integration-card-description">{description}</p>
+            <p className="integration-card-description" dir="auto">
+              {description}
+            </p>
           </Tooltip>
         )}
         {detail && <div className="integration-card-detail">{detail}</div>}

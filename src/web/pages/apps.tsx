@@ -898,7 +898,7 @@ export function Apps({
                 <IntegrationCard
                   id="app-connection-help"
                   className="app-connection-help"
-                  name="Connect another tool"
+                  name={uiText('apps.connect_other')}
                   logo={<MessageCircle aria-hidden="true" />}
                   description={uiText('apps.tell_nod')}
                   actions={

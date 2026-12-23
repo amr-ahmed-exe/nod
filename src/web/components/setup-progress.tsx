@@ -83,7 +83,11 @@ export function SetupProgress({
           >
             <h1>{title}</h1>
             {description && <p>{description}</p>}
-            {error && <p data-analytics-private>{error}</p>}
+            {error && (
+              <p dir="auto" data-analytics-private>
+                {error}
+              </p>
+            )}
           </div>
           {line && <p className="setup-progress-meta">{line}</p>}
         </div>

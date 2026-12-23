@@ -2921,5 +2921,6 @@
   "clitools.label": "Delegate jobs to tools on this computer",
   "clitools.description": "Let Nod hand a job to an AI tool installed on this computer, such as OpenCode or Antigravity, when you ask in chat. A card shows the exact job before each run. The job is sent to that tool's own service, and the tool works with its own permissions.",
   "clitools.found": "{name}: found at",
-  "clitools.missing": "{name}: not installed"
+  "clitools.missing": "{name}: not installed",
+  "apps.connect_other": "Connect another tool"
 }
