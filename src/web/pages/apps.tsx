@@ -40,6 +40,7 @@ import {
   Notice,
   SearchField,
 } from '../components/ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function accountLabel(account: Connection) {
   const identity = connectionIdentity(account);
@@ -57,7 +58,7 @@ function categoryKey(value: string) {
 
 function categoryLabel(value: string) {
   const label = value.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
-  if (label === 'model context protocol') return 'MCP servers';
+  if (label === 'model context protocol') return uiText('apps.mcp_servers');
   return `${label.charAt(0).toLocaleUpperCase()}${label.slice(1)}`.replace(
     /\b(ai|api|crm|erp|hr|it|llm|mcp|pdf|seo|sms|sql|ui|url|ux)\b/gi,
     (word) => word.toUpperCase(),
@@ -75,6 +76,7 @@ export function Apps({
   configuration?: Configuration;
   onAsk(text: string): void;
 }) {
+  useInterfaceLanguage();
   const {
     data: connections,
     error: loadError,
@@ -225,8 +227,8 @@ export function Apps({
     if (outcome !== 'connected' && outcome !== 'continued')
       setError(
         outcome === 'cancelled'
-          ? 'Connection cancelled. Try again.'
-          : 'The app could not connect. Try again.',
+          ? uiText('apps.connection_cancelled')
+          : uiText('apps.connect_failed'),
       );
     url.searchParams.delete('connection');
     url.searchParams.delete('service');
@@ -382,8 +384,8 @@ export function Apps({
     try {
       if (popup) {
         popup.opener = null;
-        popup.document.title = 'Connect to Nod';
-        popup.document.body.textContent = 'Preparing secure sign-in…';
+        popup.document.title = uiText('apps.connect_to_nod');
+        popup.document.body.textContent = uiText('apps.preparing_sign_in');
       }
     } catch {}
     request.signal.addEventListener('abort', () => popup?.close(), { once: true });
@@ -426,7 +428,7 @@ export function Apps({
           signal: request.signal,
         },
       );
-      if (request.signal.aborted) throw new DOMException('Cancelled.', 'AbortError');
+      if (request.signal.aborted) throw new DOMException(uiText('apps.cancelled'), 'AbortError');
       const url = connectionUrl(result.url, window.location.origin);
       const proposal = new URL(url);
       if (
@@ -441,7 +443,7 @@ export function Apps({
             proposal.searchParams.get('connect')!,
           )
         )
-          throw new Error('The app sign-in could not be opened. Try again.');
+          throw new Error(uiText('apps.sign_in_open_failed'));
         popup?.close();
         completion.transfer(proposal.searchParams.get('connect')!);
         window.history.pushState(null, '', `${proposal.pathname}${proposal.search}`);
@@ -452,7 +454,7 @@ export function Apps({
         return;
       }
       if (result.attempt !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(result.attempt))
-        throw new Error('The app sign-in could not be opened. Try again.');
+        throw new Error(uiText('apps.sign_in_open_failed'));
       const pending = { ...context, url, attempt: result.attempt };
       flushSync(() => setSignIn(pending));
       let opened = false;
@@ -463,7 +465,7 @@ export function Apps({
         popup.location.href = url;
         opened = true;
       }
-      if (request.signal.aborted) throw new DOMException('Cancelled.', 'AbortError');
+      if (request.signal.aborted) throw new DOMException(uiText('apps.cancelled'), 'AbortError');
       setSignIn((current) =>
         !request.signal.aborted &&
         current?.url === pending.url &&
@@ -581,9 +583,9 @@ export function Apps({
               description={service.description}
               badge={
                 service.status === 'not_configured' && (
-                  <Tooltip content="Sign-in unavailable">
+                  <Tooltip content={uiText('apps.sign_in_unavailable')}>
                     <span className="app-card-attention">
-                      <AlertCircle size={14} aria-label="Sign-in unavailable" />
+                      <AlertCircle size={14} aria-label={uiText('apps.sign_in_unavailable')} />
                     </span>
                   </Tooltip>
                 )
@@ -596,8 +598,17 @@ export function Apps({
                     className="app-manage"
                     data-manage-service={key}
                     data-pointer-restored={pointerRestoredService === key || undefined}
-                    aria-label={`Manage ${service.name} accounts (${accounts.length})${issue ? ', sign-in required' : ''}`}
-                    title={`${accounts.length} ${accounts.length === 1 ? 'account' : 'accounts'}${issue ? ' · Sign-in required' : ''} · Manage accounts`}
+                    aria-label={uiText(
+                      issue ? 'apps.manage_label_sign_in' : 'apps.manage_label',
+                      { name: service.name, count: accounts.length },
+                    )}
+                    title={[
+                      uiText('apps.account_count', { count: accounts.length }),
+                      issue && uiText('apps.sign_in_required'),
+                      uiText('apps.manage_accounts'),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                     onKeyDown={() => setPointerRestoredService(null)}
                     onBlur={() => setPointerRestoredService(null)}
                     onClick={(event) => {
@@ -620,7 +631,7 @@ export function Apps({
                     size="sm"
                     className="app-connect"
                     data-connect-service={key}
-                    aria-label={`Connect ${service.name}`}
+                    aria-label={uiText('common.connect', { name: service.name })}
                     aria-busy={busy === `connect:${service.slug}`}
                     disabled={service.status === 'not_configured' || locked}
                     onClick={() =>
@@ -629,7 +640,7 @@ export function Apps({
                         : void connect(service, 'apps')
                     }
                   >
-                    {busy === `connect:${service.slug}` ? 'Opening…' : 'Connect'}
+                    {busy === `connect:${service.slug}` ? uiText('common.opening') : uiText('common.connect_2')}
                   </Button>
                 )
               }
@@ -646,8 +657,8 @@ export function Apps({
           className="page-header-search"
           inputRef={appSearch}
           type="search"
-          aria-label="Search apps"
-          placeholder="Search apps"
+          aria-label={uiText('apps.search')}
+          placeholder={uiText('apps.search')}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -664,9 +675,7 @@ export function Apps({
           size="sm"
           onClick={(event) => openManualMcp(event.currentTarget)}
         >
-          <Plus size={16} aria-hidden="true" />
-          Connect MCP
-        </Button>
+          <Plus size={16} aria-hidden="true" />{uiText('apps.connect_mcp')}</Button>
       </PageHeader>
       <div className="content-page secondary-page apps-page" ref={page}>
         <div className="sr-only" role="status" aria-live="polite">
@@ -675,7 +684,7 @@ export function Apps({
         {configuration && <SetupNotice configuration={configuration} />}
         {connectedApp && (
           <Notice kind="success" onDismiss={() => setConnectedApp('')}>
-            {connectedApp} connected.
+            {uiText('apps.connected_notice', { name: connectedApp })}
             <div className="notice-actions">
               <Button
                 variant="outline"
@@ -684,9 +693,7 @@ export function Apps({
                   captureAnalytics('app_connection_chat_requested');
                   navigate('/');
                 }}
-              >
-                Open chat
-              </Button>
+              >{uiText('apps.open_chat')}</Button>
             </div>
           </Notice>
         )}
@@ -695,15 +702,13 @@ export function Apps({
           <Notice>
             {loadError}{' '}
             {!connections && (
-              <Button variant="ghost" size="sm" disabled={loading} onClick={() => void refresh()}>
-                Retry
-              </Button>
+              <Button variant="ghost" size="sm" disabled={loading} onClick={() => void refresh()}>{uiText('common.retry')}</Button>
             )}
           </Notice>
         )}
         {!connections ? (
           loading ? (
-            <Loading label="Checking apps…" />
+            <Loading label={uiText('apps.checking')} />
           ) : null
         ) : (
           <>
@@ -712,11 +717,11 @@ export function Apps({
                 id={tabsId}
                 panelId={`${tabsId}-panel`}
                 className="apps-views"
-                label="App views"
+                label={uiText('apps.views')}
                 value={view}
                 items={[
-                  { value: 'all', label: 'All', count: groups.length },
-                  { value: 'connected', label: 'Connected', count: connectedCount },
+                  { value: 'all', label: uiText('common.all'), count: groups.length },
+                  { value: 'connected', label: uiText('common.connected_2'), count: connectedCount },
                 ]}
                 onValueChange={(value) => {
                   selectView(value);
@@ -725,18 +730,18 @@ export function Apps({
               />
               <SearchPicker
                 multiple
-                triggerLabel="Categories"
+                triggerLabel={uiText('apps.categories')}
                 icon={<ListFilter size={16} aria-hidden="true" />}
                 className="app-category-trigger"
                 value={selectedCategories}
                 options={categories.map((value) => ({ value, label: categoryLabel(value) }))}
                 labels={{
-                  choose: 'Filter by categories',
-                  search: 'Search categories',
-                  placeholder: 'Search categories',
-                  clear: 'Clear category search',
-                  list: 'App categories',
-                  empty: 'No matching categories.',
+                  choose: uiText('apps.filter_categories'),
+                  search: uiText('apps.search_categories'),
+                  placeholder: uiText('apps.search_categories'),
+                  clear: uiText('apps.clear_category_search'),
+                  list: uiText('apps.app_categories'),
+                  empty: uiText('apps.no_categories'),
                 }}
                 onChange={(values) => {
                   setSelectedCategories(values);
@@ -745,23 +750,21 @@ export function Apps({
               />
             </div>
             {selectedCategories.length > 0 && (
-              <div className="app-category-filters" aria-label="Selected categories">
+              <div className="app-category-filters" aria-label={uiText('apps.selected_categories')}>
                 {selectedCategories.map((name) => (
                   <Button
                     key={name}
                     variant="secondary"
                     size="sm"
                     className="app-category-chip"
-                    aria-label={`Remove ${categoryLabel(name)} filter`}
+                    aria-label={uiText('apps.remove_filter', { value1: categoryLabel(name) })}
                     onClick={() => toggleCategory(name)}
                   >
                     <span>{categoryLabel(name)}</span>
                     <X size={14} aria-hidden="true" />
                   </Button>
                 ))}
-                <Button variant="ghost" size="sm" onClick={clearCategories}>
-                  Clear all
-                </Button>
+                <Button variant="ghost" size="sm" onClick={clearCategories}>{uiText('common.clear_3')}</Button>
               </div>
             )}
             <div
@@ -772,16 +775,13 @@ export function Apps({
               tabIndex={0}
             >
               {view === 'all' && catalogError && (
-                <Notice>
-                  More apps could not be loaded. {catalogError}{' '}
+                <Notice>{uiText('apps.more_failed')}{' '}{catalogError}{' '}
                   <Button
                     variant="ghost"
                     size="sm"
                     disabled={catalogLoading || catalogRefreshing}
                     onClick={() => void refreshCatalog()}
-                  >
-                    Retry
-                  </Button>
+                  >{uiText('common.retry')}</Button>
                 </Notice>
               )}
               {view === 'connected' && connected.length > 0 && cards(connected)}
@@ -794,11 +794,11 @@ export function Apps({
                 </>
               )}
               {view === 'all' && catalogLoading && filtered.every(hasCurrentAccount) && (
-                <Loading label="Loading more apps…" />
+                <Loading label={uiText('apps.loading_more')} />
               )}
               {view === 'all' && !filtered.length && unavailable.length > 0 && (
                 <section className="apps-group" aria-labelledby="apps-unavailable">
-                  <h2 id="apps-unavailable">Not available</h2>
+                  <h2 id="apps-unavailable">{uiText('common.not')}</h2>
                   <div className="app-grid app-catalog-grid">
                     {unavailable.map((app) => (
                       <IntegrationCard
@@ -816,11 +816,9 @@ export function Apps({
                                 variant="outline"
                                 size="sm"
                                 className="app-connect"
-                                aria-label={`${app.name} is not available`}
+                                aria-label={uiText('apps.not_available', { name: app.name })}
                                 disabled
-                              >
-                                Not available
-                              </Button>
+                              >{uiText('common.not')}</Button>
                             </span>
                           </Tooltip>
                         }
@@ -834,18 +832,18 @@ export function Apps({
                   <h2>
                     {hasFilters
                       ? view === 'connected'
-                        ? 'No connected apps found'
-                        : 'No apps found'
+                        ? uiText('apps.no_connected_found')
+                        : uiText('apps.none_found')
                       : view === 'connected'
-                        ? 'No connected apps yet'
-                        : 'No apps available'}
+                        ? uiText('apps.none_connected')
+                        : uiText('apps.none_available')}
                   </h2>
                   <p>
                     {hasFilters
-                      ? 'Try a different search or clear your filters.'
+                      ? uiText('apps.try_other_search')
                       : view === 'connected'
-                        ? 'Connect your first app to use it with Nod.'
-                        : 'Reload the catalog to check for available apps.'}
+                        ? uiText('apps.connect_first')
+                        : uiText('apps.reload_catalog')}
                   </p>
                   <Button
                     variant="outline"
@@ -867,13 +865,13 @@ export function Apps({
                   >
                     {hasFilters
                       ? selectedCategories.length
-                        ? 'Clear filters'
-                        : 'Clear search'
+                        ? uiText('common.clear_2')
+                        : uiText('common.clear')
                       : view === 'connected'
-                        ? 'Browse apps'
+                        ? uiText('apps.browse')
                         : catalogRefreshing
-                          ? 'Reloading…'
-                          : 'Reload apps'}
+                          ? uiText('apps.reloading')
+                          : uiText('apps.reload')}
                   </Button>
                 </div>
               )}
@@ -883,7 +881,7 @@ export function Apps({
                   className="app-connection-help"
                   name="Connect another tool"
                   logo={<MessageCircle aria-hidden="true" />}
-                  description="Tell Nod what you use and get help setting it up."
+                  description={uiText('apps.tell_nod')}
                   actions={
                     <Button
                       variant="outline"
@@ -891,13 +889,11 @@ export function Apps({
                       onClick={() =>
                         onAsk(
                           query.trim()
-                            ? `Help me connect ${query.trim()}. Guide me through setting it up.`
-                            : 'Help me connect a tool. Ask me which tool I want to connect, then guide me through setting it up.',
+                            ? uiText('apps.ask_connect', { value1: query.trim() })
+                            : uiText('apps.ask_connect_any'),
                         )
                       }
-                    >
-                      Ask Nod
-                    </Button>
+                    >{uiText('apps.ask_nod')}</Button>
                   }
                 />
               )}
@@ -913,12 +909,8 @@ export function Apps({
               <span className="app-connect-logo" aria-hidden="true">
                 <img src="/logos/whatsapp.svg" alt="" width={36} height={36} />
               </span>
-              <DialogTitle>Chat with Nod on WhatsApp?</DialogTitle>
-              <DialogDescription>
-                To message Nod from your own WhatsApp, link it in Channels. Here you can instead
-                connect a WhatsApp Business account, so Nod can send messages from that business. It
-                needs a Meta Business account.
-              </DialogDescription>
+              <DialogTitle>{uiText('apps.whatsapp_title')}</DialogTitle>
+              <DialogDescription>{uiText('apps.whatsapp_body')}</DialogDescription>
             </div>
             <div className="app-connect-actions">
               <Button
@@ -928,9 +920,7 @@ export function Apps({
                   setChannelChoice(null);
                   if (connection) void connect(connection, 'apps');
                 }}
-              >
-                Connect a Business account
-              </Button>
+              >{uiText('apps.connect_business')}</Button>
               <Button
                 onClick={() => {
                   analyticsForCurrentSession()('app_connect_clicked', {
@@ -940,9 +930,7 @@ export function Apps({
                   setChannelChoice(null);
                   navigate('/channels?connect=whatsapp');
                 }}
-              >
-                Open Channels
-              </Button>
+              >{uiText('apps.open_channels')}</Button>
             </div>
           </DialogContent>
         </Dialog>
