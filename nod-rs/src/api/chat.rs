@@ -1173,6 +1173,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
     if clear {
         stop_work(ctx.store, ctx.live.as_ref(), &thread);
         compaction::forget(ctx.store, &thread);
+        crate::opencode::forget(ctx.store, &thread);
         set_thread_meta(
             ctx.store,
             &thread,
@@ -5659,6 +5660,7 @@ fn reset(ctx: &Ctx) -> Reply {
     let room = room_for_ctx(ctx, false);
     let previous = room.thread_id.clone();
     stop_work(ctx.store, ctx.live.as_ref(), &previous);
+    crate::opencode::forget(ctx.store, &previous);
     set_thread_meta(ctx.store, &previous, json!({ "archivedAt": iso_now() }));
     interactions::supersede_thread(ctx.store, ctx.owner, &previous, None);
     let thread = new_thread(ctx.store);
@@ -7747,6 +7749,9 @@ mod tests {
                 .unwrap();
         };
         task_result("old-task-result", "2026-01-01T00:00:01.000Z");
+        let _program = crate::opencode::test_support::fake();
+        let copy = json!({ "threadId": "thread-clear", "sessionId": "ses_old", "gone": false });
+        store.put("opencode_sessions", "ses_old", &copy).unwrap();
         let reply = crate::api::dispatch(&Ctx {
             method: "POST",
             path: "/api/messages",
@@ -7765,6 +7770,8 @@ mod tests {
             "{:?}",
             store.pairs("threads")
         );
+        let copy = store.get("opencode_sessions", "ses_old");
+        assert!(copy.is_none_or(|copy| copy["gone"] == json!(true)));
 
         let state = crate::api::dispatch(&Ctx {
             method: "GET",

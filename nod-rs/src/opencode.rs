@@ -16,8 +16,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Mutex, MutexGuard, Once, TryLockError};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard, Once, TryLockError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const PROVIDER: &str = "opencode-cli";
 pub const DEFAULT_MODEL: &str = "opencode/deepseek-v4.1-flash-free";
@@ -40,7 +40,9 @@ const RETRY_GRACE: Duration = Duration::from_secs(20);
 const CANCEL_LIMIT: Duration = Duration::from_secs(5);
 const IDLE_LIMIT: Duration = Duration::from_secs(5 * 60);
 const LIST_LIMIT: Duration = Duration::from_secs(90);
-const LIST_CAP: usize = 4 * 1024 * 1024;
+const ADMIN_LIMIT: Duration = Duration::from_secs(60);
+const OUTPUT_CAP: usize = 32 * 1024 * 1024;
+const RESULT_LIMIT: usize = 1024 * 1024;
 const REASON_CHARS: usize = 1_500;
 const FIXED_ENVIRONMENT: &[(&str, &str)] = &[
     ("OPENCODE_DISABLE_AUTOUPDATE", "1"),
@@ -126,8 +128,12 @@ fn setup() -> Result<Setup, String> {
         program,
         first_args,
         environment,
-        data: crate::db::data_directory().join("opencode-chat"),
+        data: data_folder(),
     })
+}
+
+fn data_folder() -> PathBuf {
+    crate::db::data_directory().join("opencode-chat")
 }
 
 pub fn available() -> bool {
@@ -155,6 +161,7 @@ fn config() -> Value {
         "formatter": false,
         "enabled_providers": ["opencode"],
         "experimental": { "mcp_timeout": (mcp::CALL_WAIT.as_secs() + 30) * 1000 },
+        "tool_output": { "max_lines": RESULT_LIMIT, "max_bytes": RESULT_LIMIT },
         "default_agent": "nod",
         "agent": {
             "title": off, "build": off, "plan": off, "general": off, "explore": off,
@@ -162,7 +169,6 @@ fn config() -> Value {
         },
         "permission": {
             "*": "deny",
-            "read": "allow",
             "external_directory": "deny",
             "nod_*": "allow"
         }
@@ -203,32 +209,106 @@ fn folder(setup: &Setup, name: &str) -> Result<PathBuf, String> {
     Ok(folder)
 }
 
-pub fn models() -> Result<Vec<(ModelChoiceMeta, bool)>, String> {
-    let setup = setup()?;
-    let password = secret()?;
+fn invoke(
+    setup: &Setup,
+    password: &str,
+    command: &[&str],
+    limit: Duration,
+) -> std::io::Result<process::Ran> {
     let mut args = setup.first_args.clone();
-    args.extend(["models", "--verbose", "--pure"].map(OsString::from));
-    let could_not = |error: std::io::Error| format!("OpenCode could not start: {error}");
+    args.extend(command.iter().map(OsString::from));
+    let cwd = folder(setup, "models").map_err(std::io::Error::other)?;
     let child = process::spawn(
         &setup.program,
         &args,
-        &environment(&setup, &password),
-        Some(&folder(&setup, "models")?),
+        &environment(setup, password),
+        Some(&cwd),
         false,
-    )
-    .map_err(could_not)?;
-    let ran = process::run_capped(
+    )?;
+    process::run_capped(
         child,
         Watch {
             input: None,
-            limit: LIST_LIMIT,
-            cap: LIST_CAP,
+            limit,
+            cap: OUTPUT_CAP,
             contain: true,
             spare_children: false,
             stopped: &|| false,
         },
     )
-    .map_err(could_not)?;
+}
+
+fn succeeded(ran: &process::Ran) -> bool {
+    matches!(ran.ended, Ended::Exited(Some(status)) if status.success())
+}
+
+fn sweep(store: &Store, setup: &Setup) {
+    for id in session::gone(store) {
+        let Ok(password) = secret() else {
+            return;
+        };
+        let command = ["session", "delete", id.as_str(), "--pure"];
+        match invoke(setup, &password, &command, ADMIN_LIMIT) {
+            Ok(ran) if succeeded(&ran) || ran.stderr.contains("Session not found") => {
+                session::erase(store, &id);
+            }
+            Ok(ran) => eprintln!(
+                "Could not delete OpenCode's copy of a chat: {}",
+                clean(&ran.stderr, &[&password])
+            ),
+            Err(error) => eprintln!("Could not delete OpenCode's copy of a chat: {error}"),
+        }
+    }
+}
+
+fn between_turns(job: impl FnOnce(&mut Option<Program>) + Send + 'static) {
+    std::thread::spawn(move || {
+        let mut held = PROGRAM
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        job(&mut held);
+    });
+}
+
+pub fn forget(store: &Arc<Store>, thread: &str) {
+    if !session::forget(store, Some(thread)) {
+        return;
+    }
+    let Ok(setup) = setup() else {
+        return;
+    };
+    let store = Arc::clone(store);
+    between_turns(move |_| sweep(&store, &setup));
+}
+
+pub fn remove(store: &Arc<Store>) {
+    close();
+    session::forget(store, None);
+    let data = setup()
+        .map_or_else(|_| data_folder(), |setup| setup.data)
+        .join("data");
+    let store = Arc::clone(store);
+    between_turns(move |held| {
+        *held = None;
+        match std::fs::remove_dir_all(&data) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                eprintln!("Could not delete OpenCode's copy of the chats: {error}");
+            }
+            _ => {
+                for id in session::gone(&store) {
+                    session::erase(&store, &id);
+                }
+            }
+        }
+    });
+}
+
+pub fn models() -> Result<Vec<(ModelChoiceMeta, bool)>, String> {
+    let setup = setup()?;
+    let password = secret()?;
+    let command = ["models", "--verbose", "--pure"];
+    let ran = invoke(&setup, &password, &command, LIST_LIMIT)
+        .map_err(|error| format!("OpenCode could not start: {error}"))?;
     let said = || clean(&ran.stderr, &[&password]);
     match ran.ended {
         Ended::Exited(Some(status)) if status.success() => {}
@@ -343,7 +423,7 @@ fn identity(setup: &Setup) -> String {
     )
 }
 
-pub fn close() {
+fn close() {
     CLOSE_WANTED.store(true, Ordering::SeqCst);
     if let Ok(mut held) = PROGRAM.try_lock() {
         *held = None;
@@ -561,6 +641,7 @@ struct Heard {
     calls: usize,
     cost: Option<f64>,
     refused: Option<String>,
+    used_tools: bool,
     first: Option<Instant>,
     tools: Duration,
 }
@@ -579,6 +660,7 @@ fn hear<E: FnMut(StreamEvent<'_>)>(heard: &mut Heard, update: &Value, on_event: 
             heard.thinking.push_str(chunk);
             on_event(StreamEvent::Thinking(chunk));
         }
+        Some("tool_call") => heard.used_tools = true,
         Some("usage_update") => {
             if let Some(amount) = update["cost"]["amount"].as_f64() {
                 heard.cost = Some(amount);
@@ -615,6 +697,49 @@ fn answer_permission(program: &mut Program, message: &Value, heard: &mut Heard) 
         None => json!({ "outcome": "cancelled" }),
     };
     let _ = program.client.respond(id, json!({ "outcome": outcome }));
+}
+
+fn count_steps(setup: &Setup, session: &str, since_ms: u64, usage: &mut RoundUsage) {
+    let Ok(password) = secret() else {
+        return;
+    };
+    let command = ["export", session, "--sanitize", "--pure"];
+    let exported = invoke(setup, &password, &command, ADMIN_LIMIT)
+        .ok()
+        .filter(succeeded)
+        .and_then(|ran| serde_json::from_str::<Value>(&ran.stdout).ok());
+    let Some(exported) = exported else {
+        eprintln!("OpenCode did not report the token numbers of every step of this answer.");
+        return;
+    };
+    let steps: Vec<&Value> = exported["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|message| &message["info"])
+        .filter(|info| {
+            info["role"] == json!("assistant")
+                && info["time"]["created"].as_u64().unwrap_or(0) >= since_ms
+        })
+        .collect();
+    let sum = |pointer: &str| -> u64 {
+        steps
+            .iter()
+            .filter_map(|info| info.pointer(pointer).and_then(Value::as_u64))
+            .sum()
+    };
+    let input = sum("/tokens/input");
+    let output = sum("/tokens/output") + sum("/tokens/reasoning");
+    let cache_read = sum("/tokens/cache/read");
+    let cache_write = sum("/tokens/cache/write");
+    if input + output + cache_read + cache_write == 0 {
+        return;
+    }
+    usage.calls = steps.len() as u64;
+    usage.input = input;
+    usage.output = output;
+    usage.cache_read = cache_read;
+    usage.cache_write = cache_write;
 }
 
 fn refused_call(reason: &str) -> ToolExecResult {
@@ -696,6 +821,7 @@ where
         return Err(Failure::new("OpenCode could not start."));
     };
     program.client.drain();
+    sweep(chat.store, &setup);
     let outcome = converse(
         program, &setup, chat, turn, on_event, on_tool, stopped, usage,
     );
@@ -769,11 +895,15 @@ where
                 .as_str()
                 .ok_or_else(|| Failure::new("OpenCode opened a chat without an id."))?
                 .to_string();
+            session::opened(chat.store, chat.thread, &session);
             (session, result)
         }
     };
     choose(program, &session, &opened, turn.model, turn.effort, stopped)?;
     let asked_at = crate::util::iso_now();
+    let asked_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64);
     let answered_at = saved
         .as_ref()
         .filter(|_| resumed)
@@ -801,6 +931,7 @@ where
         calls: 0,
         cost: None,
         refused: None,
+        used_tools: false,
         first: None,
         tools: Duration::ZERO,
     };
@@ -816,17 +947,22 @@ where
     usage.tool_ms = heard.tools.as_millis() as u64;
     let total = heard.cost.unwrap_or(spent_before);
     usage.billed = Some((total - spent_before).max(0.0));
+    if let Ok(result) = &result {
+        let count = |key: &str| result["usage"][key].as_u64().unwrap_or(0);
+        usage.input = count("inputTokens");
+        usage.output = count("outputTokens") + count("thoughtTokens");
+        usage.cache_read = count("cachedReadTokens");
+        usage.cache_write = count("cachedWriteTokens");
+    }
+    if result.is_err() || heard.used_tools || heard.calls > 0 {
+        count_steps(setup, &session, asked_ms, usage);
+    }
     let failed = |mut failure: Failure| {
         failure.acted = heard.calls > 0;
         failure.emitted = !heard.text.is_empty();
         failure
     };
     let result = result.map_err(failed)?;
-    let count = |key: &str| result["usage"][key].as_u64().unwrap_or(0);
-    usage.input = count("inputTokens");
-    usage.output = count("outputTokens") + count("thoughtTokens");
-    usage.cache_read = count("cachedReadTokens");
-    usage.cache_write = count("cachedWriteTokens");
     if let Some((_, current)) = turn.history.last() {
         session::save(
             chat.store,
@@ -839,12 +975,7 @@ where
             },
         );
     }
-    let failed = |message: String| {
-        let mut failure = Failure::new(message);
-        failure.acted = heard.calls > 0;
-        failure.emitted = !heard.text.is_empty();
-        failure
-    };
+    let failed = |message: String| failed(Failure::new(message));
     match result["stopReason"].as_str() {
         Some("end_turn" | "max_tokens" | "max_turn_requests") => {}
         Some(reason) => {
@@ -1009,6 +1140,12 @@ const post = async (body, headers) => {
   return { status: response.status, body: text.startsWith('{') ? JSON.parse(text) : {} };
 };
 const authorized = () => ({ Authorization: server.headers[0].value });
+if (process.argv[2] === 'export') process.exit(1);
+if (process.argv[2] === 'session') {
+  fs.mkdirSync(process.env.XDG_DATA_HOME, { recursive: true });
+  fs.appendFileSync(path.join(process.env.XDG_DATA_HOME, 'deleted'), process.argv[4] + '\n');
+  process.exit(0);
+}
 const options = [{ id: 'model', currentValue: 'opencode/one', options: [{ value: 'opencode/one' }, { value: 'opencode/two' }] }];
 
 async function prompt(blocks) {
@@ -1267,6 +1404,33 @@ mod tests {
     }
 
     #[test]
+    fn a_cleared_chat_or_a_removed_connection_takes_the_programs_copy_with_it() {
+        let fake = fake();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let wait = |done: &dyn Fn() -> bool| {
+            let began = Instant::now();
+            while !done() {
+                assert!(began.elapsed() < Duration::from_secs(20), "still there");
+                std::thread::sleep(POLL);
+            }
+        };
+        said(&store, "hello");
+        let id = store.all("opencode_sessions")[0]["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        forget(&store, "chat");
+        wait(&|| store.all("opencode_sessions").is_empty());
+        let deleted = std::fs::read_to_string(fake.folder.join("data/data/deleted")).unwrap();
+        assert_eq!(deleted.trim(), id);
+
+        said(&store, "again");
+        remove(&store);
+        wait(&|| store.all("opencode_sessions").is_empty());
+        assert!(!fake.folder.join("data/data").exists());
+    }
+
+    #[test]
     fn stop_cancels_the_answer_and_ends_a_program_that_ignores_it() {
         let _fake = fake();
         let store = Store::open_in_memory().unwrap();
@@ -1309,6 +1473,14 @@ mod tests {
             serde_json::from_str(report["env"]["OPENCODE_CONFIG_CONTENT"].as_str().unwrap())
                 .unwrap();
         assert_eq!(config["permission"]["*"], json!("deny"));
+        let allowed: Vec<&String> = config["permission"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(_, rule)| *rule == "allow")
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(allowed, ["nod_*"]);
         let password = report["env"]["OPENCODE_SERVER_PASSWORD"].as_str().unwrap();
         assert!(password.len() >= 24);
 

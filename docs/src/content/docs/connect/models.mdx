@@ -268,7 +268,9 @@ Turning it on sends no message to any model. Remove the connection to turn it of
 ### How it is kept in bounds
 
 - Every browser step runs as it does for any other model: the same checks and [approval](/trust/approvals/) cards, **Stop**, outside-content marking and usage records. A step that needs a card doesn't run until you allow it.
-- OpenCode's own shell, file edits, web and helper tools are turned off. It works in an empty folder of its own, and a permission request from it is refused.
+- All of OpenCode's own tools are turned off, including reading files. It works in an empty folder of its own, and a permission request from it is refused.
+- The program keeps its own copy of each chat it answered. Clearing the chat with `/clear` or starting a new one deletes that copy, and removing the connection deletes all of them. See [where it is kept](/trust/security-model/#opencode-chat-copy).
+- Usage records count every step of a reply. When a reply stops or fails, the numbers the service never reported, such as those of a step cut off midway, are missing.
 - It starts with a cleared environment and its own data, settings and cache folders inside Nod's data folder. Your own OpenCode sessions and settings are not read or changed. On first use the program downloads parts it needs, more than 100 MB, into those folders. The first reply can take a few minutes while it does.
 - Nod reaches the free models only through the program. It never calls their address itself or reads OpenCode's keys.
 - Nod gives it a short instruction of its own, not Nod's full instructions. Each chat keeps one OpenCode session, so a new message sends only what is new. A new session gets the recent part of that chat, unless the chat has read private data.

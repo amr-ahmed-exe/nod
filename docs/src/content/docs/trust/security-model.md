@@ -78,6 +78,12 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - The model never writes code for it. Nod runs one fixed script and passes each step as checked data.
 - The first visit to each site and every change wait on a card. Page text is outside and private content, and passwords, codes and cards are removed.
 
+### OpenCode chat copy
+
+- With [OpenCode as the chat model](/connect/models/#chat-with-opencode), the program keeps its own copy of the messages it was sent and answered, in `opencode-chat` inside Nod's data folder.
+- `/clear` and a new chat delete that chat's copy through the program. Its database can keep the freed bytes until it reuses them. If the program can't delete it, Nod tries again before the next OpenCode reply.
+- Removing the OpenCode connection deletes the program's whole data folder there. **Remove all data** and uninstalling delete it with the rest of Nod's data.
+
 ### Tools on your computer
 
 - [Delegating a job](/connect/delegate-tools/) is off until you turn it on. It is offered only in work you start in chat in the Windows desktop app, never to a schedule, a task, a chat app message or another bot.
