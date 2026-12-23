@@ -249,9 +249,5 @@
   "onboarding.notify.on": "الإشعارات شغّالة.",
   "onboarding.notify.silent": "من غير صوت.",
   "onboarding.notify.keep_tab": "خلّي التاب ده مفتوح.",
-  "onboarding.notify.change_later": "تقدر تغيّره في أي وقت من الإعدادات.",
-  "clitools.label": "إدي شغلانات لأدوات على الكمبيوتر ده",
-  "clitools.description": "خلّي Nod يدّي شغلانة لأداة ذكاء اصطناعي متسطبة على الكمبيوتر، زي OpenCode أو Antigravity، لما تطلب ده في الشات. قبل كل تشغيل هيظهرلك كارت بالمهمة بالظبط. المهمة بتتبعت لخدمة الأداة دي، والأداة بتشتغل بصلاحياتها هي.",
-  "clitools.found": "{name}: موجود في",
-  "clitools.missing": "{name}: مش متسطب"
+  "onboarding.notify.change_later": "تقدر تغيّره في أي وقت من الإعدادات."
 }

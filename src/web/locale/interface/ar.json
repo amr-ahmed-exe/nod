@@ -3037,5 +3037,9 @@
   "startup.preparing_database": "جارٍ إعداد قاعدة البيانات…",
   "startup.preparing_workspace": "جارٍ إعداد مساحة العمل…",
   "startup.preparing_browser": "جارٍ إعداد المتصفح…",
-  "startup.starting_computer": "جارٍ تشغيل الكمبيوتر الخاص بك…"
+  "startup.starting_computer": "جارٍ تشغيل الكمبيوتر الخاص بك…",
+  "clitools.label": "تفويض المهام إلى أدوات على هذا الكمبيوتر",
+  "clitools.description": "اسمح لـ Nod بتفويض مهمة إلى أداة ذكاء اصطناعي مثبّتة على هذا الكمبيوتر، مثل OpenCode أو Antigravity، عندما تطلب ذلك في المحادثة. تعرض بطاقة المهمة بنصها قبل كل تشغيل. تُرسل المهمة إلى خدمة الأداة نفسها، وتعمل الأداة بأذوناتها الخاصة.",
+  "clitools.found": "{name}: موجودة في",
+  "clitools.missing": "{name}: غير مثبّتة"
 }
