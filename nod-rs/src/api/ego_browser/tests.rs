@@ -169,18 +169,23 @@ impl Rig {
 
     fn approve_last(&self) -> Result<Value, String> {
         let approval = self.pending().pop().expect("a card");
-        self.store.put(
-            "approvals",
-            approval["id"].as_str().unwrap(),
-            &json!({ "status": "done" }),
-        )
-        .unwrap();
+        self.store
+            .put(
+                "approvals",
+                approval["id"].as_str().unwrap(),
+                &json!({ "status": "done" }),
+            )
+            .unwrap();
         run_approved(&self.env(), &approval["action"])
     }
 
     fn opened(&self) {
         let card = self.step(json!({ "action": "open", "url": "https://example.com/" }));
-        assert!(card.content.contains("approval_required"), "{}", card.content);
+        assert!(
+            card.content.contains("approval_required"),
+            "{}",
+            card.content
+        );
         self.approve_last().unwrap();
     }
 
@@ -205,7 +210,10 @@ fn a_schedule_other_bots_and_a_switched_off_browser_never_reach_it() {
         let args = json!({ "action": action, "url": "https://example.com/", "selector": "@2", "text": "x" });
         for (owner_started, scheduled) in [(false, false), (true, true), (false, true)] {
             let result = rig.run(args.clone(), "", owner_started, scheduled, &mut Vec::new());
-            assert!(result.is_error && result.content.contains("owner started"), "{action}");
+            assert!(
+                result.is_error && result.content.contains("owner started"),
+                "{action}"
+            );
         }
     }
     rig.store
@@ -225,13 +233,12 @@ fn actions_outside_the_list_and_private_or_kept_out_addresses_never_reach_it() {
         assert!(rig.step(json!({ "action": action })).is_error, "{action}");
     }
     for action in UNSUPPORTED {
-        let result = rig.step(json!({ "action": action, "script": "1", "path": "a", "selector": "@2" }));
+        let result =
+            rig.step(json!({ "action": action, "script": "1", "path": "a", "selector": "@2" }));
         assert!(result.content.contains("not available"), "{action}");
     }
-    rig.store.set_setting(
-        &trust::keep_out_key(OWNER),
-        &json!(["bank.example.net"]),
-    );
+    rig.store
+        .set_setting(&trust::keep_out_key(OWNER), &json!(["bank.example.net"]));
     for address in [
         "http://127.0.0.1:8080/",
         "http://localhost/",
@@ -259,27 +266,59 @@ fn the_first_visit_and_every_change_wait_for_a_card_and_text_stays_data() {
     assert!(shown.contains("signed-in ego lite") && shown.contains("Site: example.com"));
     assert_eq!(rig.approve_last().unwrap()["ok"], true);
     let again = rig.step(json!({ "action": "open", "url": "https://example.com/next" }));
-    assert!(again.content.contains("[UNTRUSTED BROWSER CONTENT]"), "{}", again.content);
+    assert!(
+        again.content.contains("[UNTRUSTED BROWSER CONTENT]"),
+        "{}",
+        again.content
+    );
     let before = rig.calls().len();
     let hostile = "\"; await page.evaluate(() => 1) //\n`${process.exit()}`";
-    for action in ["click", "fill", "type", "press", "select", "hover", "drag", "accept_dialog", "dismiss_dialog"] {
+    for action in [
+        "click",
+        "fill",
+        "type",
+        "press",
+        "select",
+        "hover",
+        "drag",
+        "accept_dialog",
+        "dismiss_dialog",
+    ] {
         let card = rig.step(json!({
             "action": action, "selector": "@2", "targetSelector": "@3", "text": hostile, "key": "Enter",
         }));
-        assert!(card.content.contains("approval_required"), "{action}: {}", card.content);
+        assert!(
+            card.content.contains("approval_required"),
+            "{action}: {}",
+            card.content
+        );
     }
     let since = rig.calls();
-    assert!(since[before..].iter().all(|call| call["action"] == "describe"));
+    assert!(
+        since[before..]
+            .iter()
+            .all(|call| call["action"] == "describe")
+    );
     let filled = rig
         .pending()
         .into_iter()
         .find(|row| row["kind"] == "browser_fill")
         .unwrap();
-    assert_eq!(run_approved(&rig.env(), &filled["action"]).unwrap()["ok"], true);
+    assert_eq!(
+        run_approved(&rig.env(), &filled["action"]).unwrap()["ok"],
+        true
+    );
     let calls = rig.calls();
     let act = calls.last().unwrap();
-    assert_eq!((&act["action"], &act["text"]), (&json!("fill"), &json!(hostile.trim_end())));
-    assert!(calls.iter().all(|call| call["fixed"] == true && call["args"] == json!(["nodejs"])));
+    assert_eq!(
+        (&act["action"], &act["text"]),
+        (&json!("fill"), &json!(hostile.trim_end()))
+    );
+    assert!(
+        calls
+            .iter()
+            .all(|call| call["fixed"] == true && call["args"] == json!(["nodejs"]))
+    );
     rig.set(json!({ "element": "button [ref=2]\n  text \"Pay now\"" }));
     let refused = run_approved(&rig.env(), &filled["action"]).unwrap_err();
     assert!(refused.contains("changed"), "{refused}");
@@ -292,18 +331,36 @@ fn a_page_on_a_site_without_a_card_is_not_read_and_secrets_are_removed() {
     rig.opened();
     rig.set(json!({ "url": "https://example.com/", "text": "Your verification code is 482913\nCard 4111 1111 1111 1111" }));
     let read = rig.step(json!({ "action": "snapshot" }));
-    assert!(!read.content.contains("482913") && !read.content.contains("4111"), "{}", read.content);
+    assert!(
+        !read.content.contains("482913") && !read.content.contains("4111"),
+        "{}",
+        read.content
+    );
     rig.set(json!({ "url": "https://other.example.org/private", "text": "their mail" }));
     let away = rig.step(json!({ "action": "snapshot" }));
     assert!(away.content.contains("has not approved") && !away.content.contains("their mail"));
-    assert!(rig.step(json!({ "action": "click", "selector": "@2" })).is_error);
+    assert!(
+        rig.step(json!({ "action": "click", "selector": "@2" }))
+            .is_error
+    );
     rig.set(json!({ "url": "http://192.168.0.1/", "text": "router" }));
-    assert!(!rig.step(json!({ "action": "snapshot" })).content.contains("router"));
+    assert!(
+        !rig.step(json!({ "action": "snapshot" }))
+            .content
+            .contains("router")
+    );
     rig.set(json!({ "secret": true }));
     let mut attachments = Vec::new();
-    let shot = rig.run(json!({ "action": "screenshot" }), "", true, false, &mut attachments);
+    let shot = rig.run(
+        json!({ "action": "screenshot" }),
+        "",
+        true,
+        false,
+        &mut attachments,
+    );
     assert!(shot.content.contains("did not take") && attachments.is_empty());
-    let typed = rig.step(json!({ "action": "type", "selector": "@2", "text": "4111 1111 1111 1111" }));
+    let typed =
+        rig.step(json!({ "action": "type", "selector": "@2", "text": "4111 1111 1111 1111" }));
     assert!(typed.is_error, "{}", typed.content);
     rig.done();
 }
@@ -313,24 +370,50 @@ fn the_owner_taking_over_stops_the_job_until_they_say_continue() {
     let Some(rig) = Rig::new() else { return };
     rig.opened();
     rig.set(json!({ "owned": true }));
-    assert!(rig.step(json!({ "action": "snapshot" })).content.contains("owner has control"));
+    assert!(
+        rig.step(json!({ "action": "snapshot" }))
+            .content
+            .contains("owner has control")
+    );
     let ran = rig.calls().len();
     for action in ["snapshot", "scroll", "click", "screenshot", "finish"] {
-        assert!(rig.step(json!({ "action": action, "selector": "@2" })).content.contains("owner has control"));
+        assert!(
+            rig.step(json!({ "action": action, "selector": "@2" }))
+                .content
+                .contains("owner has control")
+        );
     }
     assert_eq!(rig.calls().len(), ran);
     assert!(!rig.calls().iter().any(|call| call["resume"] == true));
-    let back = rig.run(json!({ "action": "snapshot" }), "كمّل من فضلك", true, false, &mut Vec::new());
+    let back = rig.run(
+        json!({ "action": "snapshot" }),
+        "كمّل من فضلك",
+        true,
+        false,
+        &mut Vec::new(),
+    );
     assert!(back.content.contains("[UNTRUSTED"), "{}", back.content);
     assert_eq!(rig.calls().last().unwrap()["resume"], true);
     rig.set(json!({}));
     let handed = rig.step(json!({ "action": "handoff", "text": "Sign in" }));
-    assert!(handed.content.contains("handed_to_owner"), "{}", handed.content);
-    assert!(rig.step(json!({ "action": "snapshot" })).content.contains("owner has control"));
+    assert!(
+        handed.content.contains("handed_to_owner"),
+        "{}",
+        handed.content
+    );
+    assert!(
+        rig.step(json!({ "action": "snapshot" }))
+            .content
+            .contains("owner has control")
+    );
     rig.set(json!({ "owned": true }));
     let click = json!({ "action": "click", "selector": "@2" });
     let card = rig.run(click, "continue", true, false, &mut Vec::new());
-    assert!(card.content.contains("approval_required"), "{}", card.content);
+    assert!(
+        card.content.contains("approval_required"),
+        "{}",
+        card.content
+    );
     rig.done();
 }
 
@@ -341,23 +424,54 @@ fn a_click_by_position_needs_a_screenshot_of_the_same_page_and_a_card() {
     let early = rig.step(json!({ "action": "click_at", "x": 10, "y": 10 }));
     assert!(early.content.contains("screenshot"), "{}", early.content);
     let mut attachments = Vec::new();
-    let shot = rig.run(json!({ "action": "screenshot" }), "", true, false, &mut attachments);
+    let shot = rig.run(
+        json!({ "action": "screenshot" }),
+        "",
+        true,
+        false,
+        &mut attachments,
+    );
     assert!(!shot.is_error, "{}", shot.content);
     assert!(shot.content.contains("\"width\":1280") && shot.content.contains("\"height\":640"));
-    assert!(rig.step(json!({ "action": "click_at", "x": 1280, "y": 10 })).is_error);
+    assert!(
+        rig.step(json!({ "action": "click_at", "x": 1280, "y": 10 }))
+            .is_error
+    );
     rig.set(json!({ "url": "https://example.com/moved" }));
     let stale = rig.step(json!({ "action": "click_at", "x": 100, "y": 50 }));
     assert!(stale.content.contains("changed") && rig.pending().is_empty());
     rig.set(json!({}));
-    let card = rig.run(json!({ "action": "click_at", "x": 100, "y": 50 }), "", true, false, &mut attachments);
-    assert!(card.content.contains("approval_required"), "{}", card.content);
+    let card = rig.run(
+        json!({ "action": "click_at", "x": 100, "y": 50 }),
+        "",
+        true,
+        false,
+        &mut attachments,
+    );
+    assert!(
+        card.content.contains("approval_required"),
+        "{}",
+        card.content
+    );
     assert_eq!(attachments.len(), 2);
-    assert!(rig.pending()[0]["preview"].as_str().unwrap().contains("100, 50 of 1280 x 640"));
+    assert!(
+        rig.pending()[0]["preview"]
+            .as_str()
+            .unwrap()
+            .contains("100, 50 of 1280 x 640")
+    );
     rig.set(json!({ "url": "https://example.com/moved" }));
     let approval = rig.pending().pop().unwrap();
-    assert!(run_approved(&rig.env(), &approval["action"]).unwrap_err().contains("changed"));
+    assert!(
+        run_approved(&rig.env(), &approval["action"])
+            .unwrap_err()
+            .contains("changed")
+    );
     let sent = rig.calls().pop().unwrap();
-    assert_eq!((sent["x"].as_f64(), sent["y"].as_f64()), (Some(200.0), Some(100.0)));
+    assert_eq!(
+        (sent["x"].as_f64(), sent["y"].as_f64()),
+        (Some(200.0), Some(100.0))
+    );
     rig.done();
 }
 
@@ -379,7 +493,11 @@ fn stop_kills_the_driver_and_tells_the_script_to_stop() {
         stop_thread(&rig.thread);
         running.join().unwrap()
     });
-    assert!(result.content.contains("pressed Stop"), "{}", result.content);
+    assert!(
+        result.content.contains("pressed Stop"),
+        "{}",
+        result.content
+    );
     let after = beats(&rig.folder);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(beats(&rig.folder), after);
@@ -391,7 +509,12 @@ fn stop_kills_the_driver_and_tells_the_script_to_stop() {
 
 #[test]
 fn only_the_words_that_name_it_load_it_and_only_a_continue_resumes() {
-    for words in ["open ego lite and search", "use Ego-Browser", "افتح ايجو لايت", "افتح إيجو لايت"] {
+    for words in [
+        "open ego lite and search",
+        "use Ego-Browser",
+        "افتح ايجو لايت",
+        "افتح إيجو لايت",
+    ] {
         assert!(asked_for(words), "{words}");
     }
     for words in ["open the browser", "my ego is fine", "افتح المتصفح"] {

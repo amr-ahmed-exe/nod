@@ -874,7 +874,7 @@ process.stdin.on('end', () => {
                 limit: Duration::from_secs(3),
                 cap: OUTPUT_CAP,
                 contain: true,
-            spare_children: false,
+                spare_children: false,
                 stopped: &|| false,
             },
         )

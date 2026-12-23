@@ -96,8 +96,9 @@ impl Ego {
         job["stop"] = json!(stop_file.display().to_string());
         let mut args = self.leading.clone();
         args.push(OsString::from("nodejs"));
-        let could_not =
-            |error: std::io::Error| Failure::Failed(format!("ego-browser could not start: {error}"));
+        let could_not = |error: std::io::Error| {
+            Failure::Failed(format!("ego-browser could not start: {error}"))
+        };
         let child = process::spawn(&self.program, &args, &self.environment, None, true)
             .map_err(could_not)?;
         let ran = process::run_capped(

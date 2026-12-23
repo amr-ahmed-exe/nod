@@ -27,7 +27,8 @@ const TITLE_CHARS: usize = 120;
 const PICTURE_BYTES: u64 = 16 * 1024 * 1024;
 const NOT_ON: &str = "The owner's ego lite browser is off or not installed. The owner can turn it on in Settings, Computer use, in the desktop app on Windows.";
 const HELD: &str = "The owner has control of the ego lite window, so Nod stopped and did nothing. Tell the owner in one line and end the turn. Nod continues only after they say continue.";
-const OPEN_FIRST: &str = "There is no open ego lite page for this job. Call open with a public address first.";
+const OPEN_FIRST: &str =
+    "There is no open ego lite page for this job. Call open with a public address first.";
 const CHANGED: &str = "The page changed since Nod looked at it, so nothing was done. Read the page again, then ask again.";
 const SECRET: &str = "This control or page has a password, code or card field. Nod does not use or photograph it. Hand the step to the owner with handoff.";
 const NO_PICTURE: &str = "This page shows a password, code or card, so Nod did not take or keep a picture of it. Use snapshot to read it.";
@@ -173,8 +174,9 @@ impl Missed {
         match self {
             Missed::Refused(error) => tool_failure(error),
             Missed::Uncertain(error) => ToolExecResult {
-                content: json!({ "ok": false, "uncertain": true, "retryable": false, "error": error })
-                    .to_string(),
+                content:
+                    json!({ "ok": false, "uncertain": true, "retryable": false, "error": error })
+                        .to_string(),
                 is_error: true,
             },
         }
@@ -272,9 +274,8 @@ fn allowed_page(env: &Env, thread: &str, raw: &str) -> Result<url::Url, String> 
 
 fn shown_text(found: &Value, address: &url::Url) -> String {
     let text = value_text(found, "text");
-    let hint = found["secret"] == json!(true)
-        || sign_in_address(address.as_str())
-        || mentions_code(&text);
+    let hint =
+        found["secret"] == json!(true) || sign_in_address(address.as_str()) || mentions_code(&text);
     let mut shown = screen_page(&text, hint);
     if let Some(dialog) = found["dialog"].as_str() {
         shown = format!("A page dialog is open: {}", screen(dialog));
@@ -300,11 +301,7 @@ fn landed(env: &Env, thread: &str, found: &Value) -> Result<Value, ToolExecResul
 }
 
 fn element_line(element: &str) -> String {
-    let flat = element
-        .lines()
-        .map(str::trim)
-        .collect::<Vec<_>>()
-        .join(" ");
+    let flat = element.lines().map(str::trim).collect::<Vec<_>>().join(" ");
     screen_control(&browser::page_words(&flat), mentions_code(&flat))
         .chars()
         .take(ELEMENT_CHARS)
@@ -347,7 +344,9 @@ fn point(args: &Value, key: &str, side: u32) -> Result<f64, String> {
         .and_then(Value::as_f64)
         .filter(|value| value.is_finite() && *value >= 0.0 && *value < f64::from(side))
         .ok_or_else(|| {
-            format!("click_at needs x and y in picture pixels; {key} must be from 0 to below {side}.")
+            format!(
+                "click_at needs x and y in picture pixels; {key} must be from 0 to below {side}."
+            )
         })
 }
 
@@ -377,7 +376,7 @@ fn marked(png: &[u8], x: f64, y: f64) -> Result<Vec<u8>, String> {
         for dx in -24_i64..=24 {
             let distance = ((dx * dx + dy * dy) as f64).sqrt();
             let ring = (13.0..=17.0).contains(&distance);
-            let cross = (dx.abs() <= 1 || dy.abs() <= 1) && distance <= 24.0 && distance >= 5.0;
+            let cross = (dx.abs() <= 1 || dy.abs() <= 1) && (5.0..=24.0).contains(&distance);
             if !ring && !cross {
                 continue;
             }
@@ -432,12 +431,7 @@ fn click_at(
     Ok(ask(env, thread, "click_at", input, Value::Null))
 }
 
-fn change(
-    env: &Env,
-    thread: &str,
-    input: Value,
-    resume: bool,
-) -> Result<ToolExecResult, Missed> {
+fn change(env: &Env, thread: &str, input: Value, resume: bool) -> Result<ToolExecResult, Missed> {
     if !active(thread) {
         return Err(Missed::Refused(OPEN_FIRST.to_string()));
     }
@@ -500,8 +494,8 @@ fn screenshot(
         Missed::Refused(error) if error == SECRET => Missed::Refused(NO_PICTURE.to_string()),
         other => other,
     })?;
-    let artifact = browser::save_screenshot(env.store, thread, &png, "ego")
-        .map_err(Missed::Refused)?;
+    let artifact =
+        browser::save_screenshot(env.store, thread, &png, "ego").map_err(Missed::Refused)?;
     attachments.push(artifact.clone());
     let place = json!({
         "url": found["url"], "w": found["w"], "h": found["h"], "sx": found["sx"], "sy": found["sy"],
@@ -528,8 +522,11 @@ fn screenshot(
 }
 
 fn read_picture(path: &std::path::Path) -> Result<(Vec<u8>, u32, u32), String> {
-    let failed = |error: &dyn std::fmt::Display| format!("The screenshot could not be read: {error}");
-    let size = std::fs::metadata(path).map_err(|error| failed(&error))?.len();
+    let failed =
+        |error: &dyn std::fmt::Display| format!("The screenshot could not be read: {error}");
+    let size = std::fs::metadata(path)
+        .map_err(|error| failed(&error))?
+        .len();
     if size > PICTURE_BYTES {
         return Err("The screenshot was too large.".to_string());
     }
@@ -573,10 +570,10 @@ pub(super) fn step(
     }
     let env = &turn.env;
     let thread = turn.thread;
-    let address = (action == "open").then(|| {
-        chrome_tool::checked_address(env.store, env.dns, &value_text(args, "url"))
-    });
-    let site_approved = matches!(&address, Some(Ok(address)) if approved(thread, &site_of(address)));
+    let address = (action == "open")
+        .then(|| chrome_tool::checked_address(env.store, env.dns, &value_text(args, "url")));
+    let site_approved =
+        matches!(&address, Some(Ok(address)) if approved(thread, &site_of(address)));
     let gate = trust::ego_step_gate(turn.owner_started, turn.scheduled, action, site_approved);
     if let Gate::Refuse(reason) = &gate {
         return refused(reason.clone());
@@ -601,7 +598,12 @@ pub(super) fn step(
             return refused(OPEN_FIRST);
         }
         let keep = args["keep"] == json!(true);
-        return match drive(env, thread, json!({ "action": "finish", "keep": keep }), resume) {
+        return match drive(
+            env,
+            thread,
+            json!({ "action": "finish", "keep": keep }),
+            resume,
+        ) {
             Ok(_) => {
                 jobs().remove(thread);
                 answered(ToolExecResult {
@@ -656,7 +658,12 @@ pub(super) fn step(
         if gate == Gate::Ask {
             return answered(open_card(env, thread, &address));
         }
-        return match drive(env, thread, json!({ "action": "open", "url": address.as_str() }), resume) {
+        return match drive(
+            env,
+            thread,
+            json!({ "action": "open", "url": address.as_str() }),
+            resume,
+        ) {
             Ok(found) => landed(env, thread, &found).or_else(answered),
             Err(missed) => answered(missed.into_result()),
         };
@@ -668,7 +675,11 @@ pub(super) fn step(
         return refused(OPEN_FIRST);
     }
     let mut fields = input.clone();
-    if action == "wait" && ["text", "url", "load"].iter().all(|key| input.get(key).is_none()) {
+    if action == "wait"
+        && ["text", "url", "load"]
+            .iter()
+            .all(|key| input.get(key).is_none())
+    {
         std::thread::sleep(browser::pause_length(&input).unwrap_or_default());
         fields = json!({ "action": "snapshot" });
     }
@@ -759,10 +770,7 @@ fn run_approved(env: &Env, action: &Value) -> Result<Value, String> {
     let space = value_text(input, "space");
     if name == "open" {
         with_job(&thread, |job| job.space = space.clone());
-    } else if !jobs()
-        .get(&thread)
-        .is_some_and(|job| job.space == space)
-    {
+    } else if !jobs().get(&thread).is_some_and(|job| job.space == space) {
         return Err(JOB_GONE.to_string());
     }
     if jobs().get(&thread).is_some_and(|job| job.held) {
