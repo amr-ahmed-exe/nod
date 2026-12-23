@@ -8,6 +8,7 @@ import { useSettingsDraft } from './settings-drafts';
 import { navigate } from '../lib/navigation';
 import type { ModelConnection } from '../../shared/models';
 import { AlertDialog, Button, DialogContent, DialogTitle, Field, Input, Notice } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function VoiceConnections({
   voices,
@@ -26,6 +27,7 @@ export function VoiceConnections({
   onDirtyChange(dirty: boolean): void;
   disabled?: boolean;
 }) {
+  useInterfaceLanguage();
   const models = useModels();
   const [keyProvider, setKeyProvider] = useState<'elevenlabs' | 'openrouter' | 'openai' | null>(
     null,
@@ -57,9 +59,9 @@ export function VoiceConnections({
     changes: dirty
       ? [
           {
-            label: `${modelProviderNames[provider]} voice connection`,
-            before: 'Not saved',
-            after: 'Connection details entered',
+            label: uiText('voice.voice_connection', { provider: modelProviderNames[provider] }),
+            before: uiText('common.not_saved'),
+            after: uiText('models.connection_details_entered'),
           },
         ]
       : [],
@@ -107,7 +109,7 @@ export function VoiceConnections({
     <div className="voice-connections">
       {!models.data && models.loading && !available ? (
         <p className="field-hint" role="status">
-          Loading connection…
+          {uiText('common.loading_connection')}
         </p>
       ) : (
         (models.data || available) && (
@@ -115,10 +117,10 @@ export function VoiceConnections({
             {!connected && (
               <p className="field-hint">
                 {provider === 'elevenlabs'
-                  ? 'Connect your ElevenLabs account to use its voices.'
+                  ? uiText('voice.connect_your_elevenlabs_account_to')
                   : provider === 'openrouter'
-                    ? 'ElevenLabs and more, using your OpenRouter credits.'
-                    : 'Connect with an OpenAI API key. Separate from a ChatGPT plan.'}
+                    ? uiText('voice.elevenlabs_and_more_using_your')
+                    : uiText('voice.connect_with_an_openai_api')}
               </p>
             )}
             {connected && keyProvider !== provider && (
@@ -126,8 +128,12 @@ export function VoiceConnections({
                 <p className="voice-connection-status">
                   {available && <Check size={14} aria-hidden="true" />}
                   {available
-                    ? `Uses your ${modelProviderNames[provider]} connection`
-                    : `No voices are available from your ${modelProviderNames[provider]} connection.`}
+                    ? uiText('voice.uses_your_connection', {
+                        provider: modelProviderNames[provider],
+                      })
+                    : uiText('voice.no_voices_are_available_from', {
+                        provider: modelProviderNames[provider],
+                      })}
                 </p>
                 {provider === 'elevenlabs' && (
                   <div className="voice-connect-actions">
@@ -137,7 +143,7 @@ export function VoiceConnections({
                       target="_blank"
                       rel="noreferrer"
                     >
-                      Browse voices <ExternalLink size={13} />
+                      {uiText('common.browse_voices')} <ExternalLink size={13} />
                     </a>
                     <Button
                       type="button"
@@ -155,7 +161,7 @@ export function VoiceConnections({
                         size={14}
                         className={refreshing ? 'voice-preview-loading' : undefined}
                       />
-                      Refresh voices
+                      {uiText('common.refresh_voices')}
                     </Button>
                   </div>
                 )}
@@ -170,7 +176,7 @@ export function VoiceConnections({
                   disabled={disabled || busy || Boolean(key.trim())}
                   onClick={() => addKey(provider)}
                 >
-                  {connected ? 'Add API key' : 'Connect'}
+                  {connected ? uiText('voice.add_api_key') : uiText('common.connect_2')}
                 </Button>
               </div>
             )}
@@ -181,21 +187,21 @@ export function VoiceConnections({
                     <span className="voice-connection-identity" data-analytics-private>
                       <span>
                         {connection.managed
-                          ? 'Set up on this device'
+                          ? uiText('voice.set_up_on_this_device')
                           : connection.method === 'oauth'
                             ? connection.label
                             : connection.keyEnding
-                              ? `Key …${connection.keyEnding}`
-                              : 'Saved key'}
+                              ? uiText('common.key', { keyEnding: connection.keyEnding })
+                              : uiText('common.saved_key')}
                       </span>
                       <small>
                         {connection.status === 'reconnect'
-                          ? 'Reconnect to continue'
+                          ? uiText('voice.reconnect_to_continue')
                           : connection.status === 'loading'
-                            ? 'Loading connection…'
+                            ? uiText('common.loading_connection')
                             : connection.id === selectedConnection?.id
-                              ? 'Selected model connection'
-                              : 'Connected'}
+                              ? uiText('voice.selected_model_connection')
+                              : uiText('common.connected_2')}
                       </small>
                     </span>
                     {!connection.managed && (
@@ -207,7 +213,7 @@ export function VoiceConnections({
                           disabled={disabled || busy || Boolean(key.trim())}
                           onClick={() => setDisconnecting(connection)}
                         >
-                          Disconnect
+                          {uiText('common.disconnect')}
                         </Button>
                       </div>
                     )}
@@ -216,10 +222,11 @@ export function VoiceConnections({
                 {ambiguous && (
                   <p className="field-hint">
                     {provider === 'elevenlabs' ? (
-                      'Keep one ElevenLabs connection to use its voices.'
+                      uiText('voice.keep_one_elevenlabs_connection_to')
                     ) : (
                       <>
-                        Choose a {modelProviderNames[provider]} model connection in{' '}
+                        {uiText('common.choose_a')} {modelProviderNames[provider]}{' '}
+                        {uiText('voice.model_connection_in')}{' '}
                         <a
                           href="/settings/models"
                           onClick={(event) => {
@@ -235,9 +242,9 @@ export function VoiceConnections({
                             navigate('/settings/models');
                           }}
                         >
-                          Models
+                          {uiText('common.models')}
                         </a>
-                        , or disconnect extra accounts.
+                        {uiText('voice.or_disconnect_extra_accounts')}
                       </>
                     )}
                   </p>
@@ -252,7 +259,7 @@ export function VoiceConnections({
                   void saveKey();
                 }}
               >
-                <Field label={`${modelProviderNames[provider]} API key`}>
+                <Field label={uiText('voice.api_key', { provider: modelProviderNames[provider] })}>
                   <Input
                     type="password"
                     data-analytics-private
@@ -269,14 +276,11 @@ export function VoiceConnections({
                 </Field>
                 <ModelKeyHelp provider={provider} />
                 {provider === 'elevenlabs' && (
-                  <p className="field-hint">
-                    Allow Text to Speech, Speech to Text and Voices read. You can set a credit
-                    limit.
-                  </p>
+                  <p className="field-hint">{uiText('voice.allow_text_to_speech_speech')}</p>
                 )}
                 <div className="voice-connect-actions">
                   <Button type="submit" size="sm" disabled={disabled || busy || !key.trim()}>
-                    {models.busy ? 'Connecting…' : 'Connect'}
+                    {models.busy ? uiText('common.connecting') : uiText('common.connect_2')}
                   </Button>
                   <Button
                     type="button"
@@ -289,7 +293,7 @@ export function VoiceConnections({
                       models.setError('');
                     }}
                   >
-                    Cancel
+                    {uiText('common.cancel')}
                   </Button>
                 </div>
               </form>
@@ -311,7 +315,7 @@ export function VoiceConnections({
                 void models.refresh();
               }}
             >
-              Try again
+              {uiText('common.try_again')}
             </Button>
           )}
         </Notice>
@@ -323,10 +327,10 @@ export function VoiceConnections({
         }}
       >
         <DialogContent>
-          <DialogTitle>Disconnect {modelProviderNames[provider]}?</DialogTitle>
-          <p className="field-hint">
-            Voices and models using this connection will need another account.
-          </p>
+          <DialogTitle>
+            {uiText('common.disconnect_2', { provider: modelProviderNames[provider] })}
+          </DialogTitle>
+          <p className="field-hint">{uiText('voice.voices_and_models_using_this')}</p>
           {models.error && <Notice>{models.error}</Notice>}
           <div className="dialog-actions">
             <Button
@@ -335,7 +339,7 @@ export function VoiceConnections({
               disabled={models.busy}
               onClick={() => setDisconnecting(null)}
             >
-              Cancel
+              {uiText('common.cancel')}
             </Button>
             <Button
               type="button"
@@ -353,7 +357,7 @@ export function VoiceConnections({
                   });
               }}
             >
-              Disconnect
+              {uiText('common.disconnect')}
             </Button>
           </div>
         </DialogContent>

@@ -29,6 +29,7 @@ import {
   Toggle,
   ToggleGroup,
 } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 interface SpeechSettings {
   transcription: boolean;
@@ -43,6 +44,7 @@ interface SpeechSettings {
 }
 
 export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): void }) {
+  useInterfaceLanguage();
   const {
     data,
     error: loadError,
@@ -286,7 +288,7 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
       player.onended = stop;
       player.onerror = () => {
         stop();
-        setError('The voice preview could not play. Try again.');
+        setError(uiText('voice.the_voice_preview_could_not'));
       };
       document.querySelectorAll('audio').forEach((element) => element.pause());
       await player.play();
@@ -308,24 +310,24 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
     return {
       id: provider,
       action: voices.some((voice) => voiceProvider(voice) === provider)
-        ? 'Manage'
+        ? uiText('common.manage_2')
         : connections.some((item) => item.status === 'reconnect')
-          ? 'Reconnect'
+          ? uiText('common.reconnect')
           : connections.length
-            ? 'Review'
-            : 'Connect',
+            ? uiText('common.review')
+            : uiText('common.connect_2'),
     };
   });
   const access = recorder.microphoneAccess && permission !== 'denied';
   const microphoneHelp = !recorder.supported
-    ? 'Microphone recording is unavailable in this browser.'
+    ? uiText('voice.microphone_recording_is_unavailable_in')
     : permission === 'denied'
-      ? 'Allow access in your browser or device settings.'
+      ? uiText('voice.allow_access_in_your_browser')
       : recorder.microphoneFailure;
   return (
     <section className="account-region voice-settings">
       <SettingRow
-        label="Microphone"
+        label={uiText('common.microphone_2')}
         labelId={`${id}-microphone`}
         description={microphoneHelp || undefined}
         descriptionRole={recorder.microphoneFailure ? 'alert' : undefined}
@@ -338,19 +340,19 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
               value={recorder.microphoneId}
               onChange={recorder.selectMicrophone}
               options={[
-                { value: '', label: 'System default' },
+                { value: '', label: uiText('common.system_default') },
                 ...recorder.microphones.map((device, index) => ({
                   value: device.deviceId,
-                  label: device.label || `Microphone ${index + 1}`,
+                  label: device.label || uiText('common.microphone', { index: index + 1 }),
                 })),
               ]}
               labels={{
-                choose: 'Choose microphone',
-                search: 'Search microphones',
-                placeholder: 'Search microphones',
-                clear: 'Clear microphone search',
-                list: 'Microphones',
-                empty: 'No microphones found.',
+                choose: uiText('common.choose_microphone'),
+                search: uiText('common.search_microphones'),
+                placeholder: uiText('common.search_microphones'),
+                clear: uiText('voice.clear_microphone_search'),
+                list: uiText('common.microphones'),
+                empty: uiText('voice.no_microphones_found'),
               }}
             />
           ) : (
@@ -367,10 +369,11 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
               }
             >
               {recorder.discovering ? (
-                'Waiting for permission…'
+                uiText('voice.waiting_for_permission')
               ) : (
                 <>
-                  Allow access<span className="sr-only"> to the microphone</span>
+                  {uiText('common.allow_access')}
+                  <span className="sr-only"> {uiText('voice.to_the_microphone')}</span>
                 </>
               )}
             </Button>
@@ -380,11 +383,11 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
       {data ? (
         <>
           <SettingRow
-            label="Voice"
+            label={uiText('common.voice')}
             labelId={`${id}-voice`}
             description={
               data.speechVoice && !selectedVoice
-                ? 'Your saved voice is unavailable. Check its connection or choose another voice.'
+                ? uiText('voice.your_saved_voice_is_unavailable')
                 : undefined
             }
             descriptionRole="status"
@@ -439,8 +442,10 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
           {!pickerOpen && (preparing || data.local?.state === 'downloading') && (
             <p className="field-hint" role="status">
               {(data.local?.progress ?? 0) >= 100
-                ? 'Preparing free voices…'
-                : `Downloading free voices · ${Math.round(data.local?.progress ?? 0)}%`}
+                ? uiText('voice.preparing_free_voices')
+                : uiText('voice.downloading_free_voices', {
+                    progress: Math.round(data.local?.progress ?? 0),
+                  })}
               {preparing && (
                 <Button
                   type="button"
@@ -448,16 +453,16 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
                   size="sm"
                   onClick={() => prepareRequest.current?.abort()}
                 >
-                  Cancel
+                  {uiText('common.cancel')}
                 </Button>
               )}
             </p>
           )}
           <SettingRow
             className="voice-spoken-row"
-            label="Spoken replies"
+            label={uiText('common.spoken_replies')}
             labelId={`${id}-replies`}
-            description="When Nod reads its replies aloud."
+            description={uiText('voice.when_nod_reads_its_replies')}
           >
             <ToggleGroup
               className="voice-reply-options"
@@ -470,10 +475,10 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
             >
               {(
                 [
-                  ['auto', 'Auto'],
-                  ['voice', 'After audio'],
-                  ['always', 'Always'],
-                  ['never', 'Off'],
+                  ['auto', uiText('common.auto')],
+                  ['voice', uiText('common.after_audio')],
+                  ['always', uiText('common.always')],
+                  ['never', uiText('common.off')],
                 ] as const
               ).map(([value, label]) => (
                 <Toggle key={value} value={value}>
@@ -484,7 +489,7 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
           </SettingRow>
         </>
       ) : (
-        !loadError && <p className="field-hint">Loading voices…</p>
+        !loadError && <p className="field-hint">{uiText('common.loading_voices')}</p>
       )}
       {!pickerOpen &&
         (loadError || error || catalogError || data?.voicesError || preparationError) && (
@@ -498,7 +503,7 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
                 disabled={refreshing || catalogRefreshing}
                 onClick={() => void (loadError ? refresh() : refreshVoices())}
               >
-                Try again
+                {uiText('common.try_again')}
               </Button>
             )}
           </Notice>
@@ -523,7 +528,7 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
       >
         <DialogContent className="voice-connection-dialog" finalFocus={false}>
           <DialogTitle>
-            {connection ? voiceProviderNames[connection] : 'Voice connection'}
+            {connection ? voiceProviderNames[connection] : uiText('common.voice_connection')}
           </DialogTitle>
           {connection && (
             <VoiceConnections
@@ -550,11 +555,11 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
       </Dialog>
       <AlertDialog open={discardConnection} onOpenChange={setDiscardConnection}>
         <DialogContent>
-          <DialogTitle>Discard connection details?</DialogTitle>
-          <p className="field-hint">These details haven’t been saved.</p>
+          <DialogTitle>{uiText('models.discard_connection_details')}</DialogTitle>
+          <p className="field-hint">{uiText('models.these_details_havent_been_saved')}</p>
           <div className="dialog-actions">
             <Button type="button" variant="secondary" onClick={() => setDiscardConnection(false)}>
-              Keep editing
+              {uiText('common.keep_editing')}
             </Button>
             <Button
               type="button"
@@ -563,23 +568,23 @@ export function VoiceSettings({ onBusyChange }: { onBusyChange(busy: boolean): v
                 setConnection(null);
               }}
             >
-              Discard
+              {uiText('common.discard')}
             </Button>
           </div>
         </DialogContent>
       </AlertDialog>
       <Dialog open={permissionHelp} onOpenChange={setPermissionHelp}>
         <DialogContent aria-describedby={`${id}-permission-help`}>
-          <DialogTitle>Microphone access</DialogTitle>
+          <DialogTitle>{uiText('common.microphone_access')}</DialogTitle>
           <p id={`${id}-permission-help`} className="field-hint">
             {desktopSettingsAvailable()
               ? /Mac/.test(navigator.platform)
-                ? 'Allow Nod in System Settings → Privacy & Security → Microphone.'
-                : 'Allow microphone access for Nod in your device’s privacy settings.'
-              : 'Allow Microphone in this site’s browser permissions, then return here.'}
+                ? uiText('voice.allow_nod_in_system_settings')
+                : uiText('voice.allow_microphone_access_for_nod')
+              : uiText('voice.allow_microphone_in_this_sites')}
           </p>
           <div className="dialog-actions">
-            <Button onClick={() => setPermissionHelp(false)}>Done</Button>
+            <Button onClick={() => setPermissionHelp(false)}>{uiText('common.done')}</Button>
           </div>
         </DialogContent>
       </Dialog>
