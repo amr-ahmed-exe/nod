@@ -1164,7 +1164,7 @@ async function prompt(blocks) {
     return process.exit(3);
   }
   if (word === 'limited') {
-    const line = `level=ERROR message="stream error" providerID=opencode session.id=${session} error.error="AI_APICallError: Rate limit exceeded ${process.env.OPENCODE_SERVER_PASSWORD}"\n`;
+    const line = `timestamp=2026-01-01T00:00:00.000Z level=ERROR run=0 message="stream error" providerID=opencode modelID=m session.id=${session} small=false agent=nod mode=primary error.error="AI_APICallError: Free usage limit reached. Free models work in OpenCode ${process.env.OPENCODE_SERVER_PASSWORD}"\n`;
     return process.stderr.write(line + line);
   }
   if (word === 'env') {
@@ -1485,7 +1485,10 @@ mod tests {
         assert!(password.len() >= 24);
 
         let limited = said(&store, "limited");
-        assert!(limited.contains("Rate limit exceeded"), "{limited}");
+        assert!(
+            limited.contains("answered: Free usage limit reached."),
+            "{limited}"
+        );
         assert!(!limited.contains(password), "{limited}");
 
         let crashed = said(&store, "crash");
