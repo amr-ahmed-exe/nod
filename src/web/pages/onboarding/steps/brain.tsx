@@ -40,6 +40,7 @@ import {
   keySettingsReady,
   localServerAddress,
   modelReady,
+  usableConnections,
   modelSelection,
   noKeySettings,
   offersModelSignIn,
@@ -112,7 +113,7 @@ function useConnect() {
   const data = models.data;
   const connections = data?.connections ?? [];
   const selected = connections.find((item) => item.id === data?.selection?.connectionId);
-  const usable = connections.filter((item) => item.status !== 'reconnect');
+  const usable = usableConnections(connections);
   const shown = another
     ? undefined
     : (usable.find((item) => item.id === fresh) ??

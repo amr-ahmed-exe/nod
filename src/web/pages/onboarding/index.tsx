@@ -84,15 +84,9 @@ export function Onboarding({
     const nativePreferences =
       desktop && url.searchParams.get('preferences') === 'required' && !replay;
     const welcomed = desktop && url.searchParams.get('welcome') === 'complete' && !replay;
-    if (replay) {
-      clearStored();
-      url.searchParams.delete('replay');
-    }
-    if (welcomed) url.searchParams.delete('welcome');
-    if (nativePreferences) url.searchParams.delete('preferences');
-    if (replay || welcomed || nativePreferences)
-      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
-    const stored = readStep<{ owner: string; step: string; version?: number }>();
+    const stored = replay
+      ? undefined
+      : readStep<{ owner: string; step: string; version?: number }>();
     const savedStep = stored?.step;
     const step: SetupStep = nativePreferences
       ? 'preferences'
@@ -113,6 +107,15 @@ export function Onboarding({
     };
   });
   const { arrived } = position;
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const oneTime = ['replay', 'welcome', 'preferences'].filter((name) =>
+      url.searchParams.has(name),
+    );
+    if (!oneTime.length) return;
+    for (const name of oneTime) url.searchParams.delete(name);
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  }, []);
   const [askNotifications, setAskNotifications] = useState(() => notificationsOff(user.id));
   const step = position.step;
   const index = step === 'preferences' ? onboardingSteps.length : onboardingSteps.indexOf(step);

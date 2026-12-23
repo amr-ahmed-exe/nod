@@ -1234,6 +1234,9 @@ impl RuntimeManager {
                 || self.cancelled.load(Ordering::SeqCst),
             );
             if let Err(first_err) = dl_attempt {
+                if self.cancelled.load(Ordering::SeqCst) {
+                    return Err(first_err);
+                }
                 self.log_line(&format!(
                     "Initial runtime download failed ({}); refreshing latest Windows release descriptor.",
                     first_err.message

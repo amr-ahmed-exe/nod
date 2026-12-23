@@ -188,14 +188,16 @@ pub fn find_manifest(paths: &RuntimePaths) -> Result<Option<RuntimeManifest>, Ru
             return load_manifest(&path).map(Some);
         }
     }
-    let Some(root) = paths.assets_root() else {
-        return Ok(None);
-    };
-    let path = root.join("manifest.json");
-    if !path.is_file() {
-        return Ok(None);
+    let mut first_error = None;
+    for root in paths.assets_roots() {
+        match load_manifest(&root.join("manifest.json")) {
+            Ok(manifest) => return Ok(Some(manifest)),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
     }
-    load_manifest(&path).map(Some)
+    first_error.map_or(Ok(None), Err)
 }
 
 fn parse_images(object: &serde_json::Map<String, Value>) -> Result<Vec<ImageAsset>, RuntimeError> {
@@ -1634,6 +1636,42 @@ mod tests {
             computer
         );
         assert_eq!(expansion_directory(None, image, source, computer), source);
+    }
+
+    #[test]
+    fn a_manifest_that_cannot_be_read_does_not_hide_the_next_one() {
+        let root =
+            std::env::temp_dir().join(format!("nod-manifest-roots-{}", storage::random_suffix(8)));
+        let paths = RuntimePaths {
+            data_dir: root.join("data"),
+            control_root: root.join("desktop-runtime"),
+            ..RuntimePaths::discover()
+        };
+        let stale = paths.import_assets_root();
+        let good = paths.data_dir.join("windows-runtime");
+        fs::create_dir_all(&stale).unwrap();
+        fs::create_dir_all(&good).unwrap();
+        fs::write(
+            stale.join("manifest.json"),
+            r#"{"version":1,"platform":"win32-x64"}"#,
+        )
+        .unwrap();
+        let image = |name: &str, digest: &str| json!({"name": name, "reference": format!("nod-{name}:test"), "id": format!("sha256:{}", digest.repeat(64)), "sha256": digest.repeat(64), "size": 100u64});
+        fs::write(
+            good.join("manifest.json"),
+            json!({
+                "version": 1,
+                "platform": "win32-x64",
+                "transportMode": "wsl",
+                "guestSha256": "7".repeat(64),
+                "images": [image("workspace", "a"), image("browser", "c")]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let found = find_manifest(&paths).unwrap().unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(found.root, good);
     }
 
     #[test]

@@ -122,6 +122,10 @@ export function useModels() {
   };
 }
 
+export function usableConnections(connections: readonly ModelConnection[]) {
+  return connections.filter((connection) => !connection.demo && connection.status !== 'reconnect');
+}
+
 export function modelReady(models: ModelsResponse | null | undefined) {
   return !!models?.connections.some(
     (connection) =>

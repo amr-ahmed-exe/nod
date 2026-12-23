@@ -4507,7 +4507,12 @@ where
                     tool_notes.push(format!("Shared \"{shown}\""));
                     live.broadcast(&json!({ "type": "refresh" }));
                     crate::llm::ToolExecResult {
-                        content: json!({ "ok": true, "artifact": view }).to_string(),
+                        content: json!({
+                            "ok": true,
+                            "artifact": view,
+                            "note": "The owner sees the file attached to your reply. Do not write a link to it."
+                        })
+                        .to_string(),
                         is_error: false,
                     }
                 }
