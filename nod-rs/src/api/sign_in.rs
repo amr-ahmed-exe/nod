@@ -795,14 +795,14 @@ mod tests {
             .unwrap();
         let fields = approval["action"]["cardFields"].to_string();
         assert!(
-            fields.contains("الموقع") && fields.contains("الحساب المحفوظ"),
+            fields.contains("الموقع") && fields.contains("بيانات الدخول المحفوظة"),
             "{fields}"
         );
         assert!(
             approval["summary"]
                 .as_str()
                 .unwrap()
-                .contains("Nod بيطلب إذنك")
+                .contains("يطلب Nod إذنك")
         );
         assert!(approval["summary"].as_str().unwrap().contains("github.com"));
         let card = super::super::approvals::card_view(&rig.store, &approval);

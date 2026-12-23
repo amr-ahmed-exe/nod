@@ -622,7 +622,7 @@ fn a_delegation_line_follows_the_language_of_the_tagged_message() {
     assert_eq!(sent.status, 200, "{:?}", sent.body);
     let thread = rig.main_thread();
     let said = assistant_texts(&rig, &thread);
-    assert_eq!(said, vec!["الطلب ده دلوقتي مع Scout.".to_string()]);
+    assert_eq!(said, vec!["يعمل Scout على هذا الطلب.".to_string()]);
     let starter = rig
         .store
         .get("messages", &text(&rig.tasks()[0], "messageId"))
