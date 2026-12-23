@@ -26,15 +26,22 @@ import { Automation, automationPath } from './jobs-automation';
 import { Helper, helperPath } from './jobs-helper';
 import { Postings, refreshPostings, Sources } from './jobs-postings';
 import './jobs.css';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type View =
   'postings' | 'companies' | 'cvs' | 'profile' | 'automation' | 'templates' | 'sources' | 'helper';
 type Message = { kind: 'info' | 'success' | 'error'; text: string } | null;
 
 const checklist: Record<JobSetup['items'][number]['key'], string> = {
-  cv: 'Add your CV. Nod converts it and drafts your profile.',
-  profile: 'Profile drafted from your main CV',
-  templates: 'Message templates saved',
+  get cv() {
+    return uiText('jobs.add_cv_hint');
+  },
+  get profile() {
+    return uiText('jobs.profile_drafted');
+  },
+  get templates() {
+    return uiText('jobs.templates_saved');
+  },
 };
 
 const send = <T,>(path: string, method: string, body?: unknown) =>
@@ -61,35 +68,60 @@ const lines = (value: string) =>
     .filter(Boolean);
 
 const placeholderLabels: Record<(typeof jobPlaceholders)[number], string> = {
-  greeting: 'Greeting',
-  first_name: 'First name',
-  company: 'Company',
-  programme: 'Programme',
-  track: 'Track',
-  role: 'Role',
-  my_name: 'My name',
-  my_intro: 'My intro',
+  get greeting() {
+    return uiText('jobs.greeting');
+  },
+  get first_name() {
+    return uiText('jobs.first_name');
+  },
+  get company() {
+    return uiText('jobs.company');
+  },
+  get programme() {
+    return uiText('jobs.programme');
+  },
+  get track() {
+    return uiText('jobs.track');
+  },
+  get role() {
+    return uiText('jobs.role');
+  },
+  get my_name() {
+    return uiText('jobs.my_name');
+  },
+  get my_intro() {
+    return uiText('jobs.my_intro');
+  },
 };
 
 const greetingFields = [
-  { key: 'morning', label: 'Morning greeting' },
-  { key: 'afternoon', label: 'Afternoon greeting' },
-  { key: 'evening', label: 'Evening greeting' },
-  { key: 'default', label: 'Any time' },
+  { key: 'morning', get label() {
+    return uiText('jobs.morning');
+  } },
+  { key: 'afternoon', get label() {
+    return uiText('jobs.afternoon');
+  } },
+  { key: 'evening', get label() {
+    return uiText('jobs.evening');
+  } },
+  { key: 'default', get label() {
+    return uiText('jobs.any_time');
+  } },
 ] as const;
 
 function Checklist({ setup }: { setup: JobSetup }) {
+  useInterfaceLanguage();
   if (setup.items.every((item) => item.done)) return null;
   return (
     <section className="jobs-checklist" aria-labelledby="jobs-checklist-title">
-      <h2 id="jobs-checklist-title">Get started</h2>
+      <h2 id="jobs-checklist-title">{uiText('jobs.get_started')}</h2>
       <ul>
         {setup.items.map((item) => (
           <li key={item.key} data-done={item.done}>
             {item.done ? (
-              <CircleCheck size={16} aria-label="Done" />
+              <CircleCheck size={16} aria-label={uiText('common.done')} />
             ) : (
-              <Circle size={16} aria-label="To do" />
+              <Circle size={16} aria-label={uiText('jobs.to_do')} />
             )}
             {checklist[item.key]}
           </li>
@@ -108,6 +140,7 @@ function History<T>({
   describe(entry: JobRevision<T>): string;
   onRestore(entry: JobRevision<T>): Promise<void>;
 }) {
+  useInterfaceLanguage();
   const format = useDateFormat();
   const [entries, setEntries] = useState<JobRevision<T>[] | null>(null);
   const [error, setError] = useState('');
@@ -122,15 +155,14 @@ function History<T>({
       active = false;
     };
   }, [path]);
-  if (error) return <Notice>Could not load earlier versions. {error}</Notice>;
-  if (!entries) return <Loading label="Loading earlier versions…" />;
-  if (!entries.length) return <p className="muted">No earlier versions yet.</p>;
+  if (error) return <Notice>{uiText('jobs.versions_failed')}{' '}{error}</Notice>;
+  if (!entries) return <Loading label={uiText('jobs.loading_versions')} />;
+  if (!entries.length) return <p className="muted">{uiText('jobs.no_versions')}</p>;
   return (
     <ol className="jobs-history" role="list">
       {entries.map((entry, index) => (
         <li key={entry.id}>
-          <span>
-            Version {entry.revision} · {entry.actor === 'owner' ? 'you' : 'Nod'} ·{' '}
+          <span>{uiText('jobs.version')}{' '}{entry.revision} · {entry.actor === 'owner' ? 'you' : 'Nod'} ·{' '}
             <time dateTime={entry.createdAt}>{formatDateTime(entry.createdAt, format)}</time> ·{' '}
             {describe(entry)}
           </span>
@@ -151,7 +183,7 @@ function History<T>({
                 }
               }}
             >
-              {busy === entry.id ? 'Restoring…' : 'Restore'}
+              {busy === entry.id ? uiText('jobs.restoring') : uiText('common.restore')}
             </Button>
           )}
         </li>
@@ -161,6 +193,7 @@ function History<T>({
 }
 
 function CvCard({ cv }: { cv: JobCv }) {
+  useInterfaceLanguage();
   const format = useDateFormat();
   const [editing, setEditing] = useState<{ base: number; label: string; markdown: string } | null>(
     null,
@@ -186,9 +219,9 @@ function CvCard({ cv }: { cv: JobCv }) {
   const start = () => setEditing({ base: cv.revision, label: cv.label, markdown: cv.markdown });
   const reconvert = () =>
     act(async () => {
-      if (!cv.file) throw new Error('This CV has no file to convert.');
+      if (!cv.file) throw new Error(uiText('jobs.no_file'));
       const response = await apiResponse(cv.file.url);
-      if (!response.ok) throw new Error('The CV file could not be read.');
+      if (!response.ok) throw new Error(uiText('jobs.cv_unreadable'));
       const blob = await response.blob();
       const sourceText = await extractCvText(
         new File([blob], cv.file.name, { type: cv.file.mimeType }),
@@ -199,9 +232,9 @@ function CvCard({ cv }: { cv: JobCv }) {
     <article className="saved-plan jobs-cv">
       <div className="saved-plan-title">
         <h2>{cv.label}</h2>
-        {cv.isMain && <span className="jobs-badge jobs-badge-main">Main</span>}
+        {cv.isMain && <span className="jobs-badge jobs-badge-main">{uiText('jobs.main')}</span>}
         <span className="jobs-badge">
-          {cv.converting ? 'Converting' : cv.status === 'ready' ? 'Ready' : 'Not converted'}
+          {cv.converting ? uiText('jobs.converting') : cv.status === 'ready' ? uiText('jobs.ready') : uiText('jobs.not_converted')}
         </span>
       </div>
       <p className="jobs-meta">
@@ -210,7 +243,7 @@ function CvCard({ cv }: { cv: JobCv }) {
             {cv.file.name}
           </a>
         ) : (
-          'File unavailable'
+          uiText('common.file_3')
         )}
         {cv.pdf && cv.pdf.id !== cv.file?.id && (
           <>
@@ -220,7 +253,7 @@ function CvCard({ cv }: { cv: JobCv }) {
             </a>
           </>
         )}
-        {' · Updated '}
+        {uiText('jobs.updated')}
         <time dateTime={cv.updatedAt}>{formatDateTime(cv.updatedAt, format)}</time>
       </p>
       {editing ? (
@@ -241,26 +274,23 @@ function CvCard({ cv }: { cv: JobCv }) {
           }}
         >
           {cv.revision !== editing.base && (
-            <Notice kind="info">
-              A newer version of this CV&apos;s text was saved while you were editing.{' '}
+            <Notice kind="info">{uiText('jobs.newer_text')}{' '}
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
                 onClick={() => setEditing({ ...editing, base: cv.revision, markdown: cv.markdown })}
-              >
-                Load the newer version
-              </Button>
+              >{uiText('jobs.load_newer')}</Button>
             </Notice>
           )}
-          <Field label="Name">
+          <Field label={uiText('common.name')}>
             <Input
               value={editing.label}
               maxLength={80}
               onChange={(event) => setEditing({ ...editing, label: event.target.value })}
             />
           </Field>
-          <Field label="CV text" hint="Markdown. Nod uses this text for scoring and messages.">
+          <Field label={uiText('jobs.cv_text')} hint={uiText('jobs.cv_markdown')}>
             <textarea
               className="input jobs-markdown"
               dir="auto"
@@ -270,11 +300,9 @@ function CvCard({ cv }: { cv: JobCv }) {
           </Field>
           <div className="jobs-actions">
             <Button type="submit" size="sm" disabled={busy || !editing.label.trim()}>
-              {busy ? 'Saving…' : 'Save'}
+              {busy ? uiText('common.saving') : uiText('common.save_2')}
             </Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(null)}>
-              Cancel
-            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(null)}>{uiText('common.cancel')}</Button>
           </div>
         </form>
       ) : (
@@ -285,25 +313,17 @@ function CvCard({ cv }: { cv: JobCv }) {
               variant="secondary"
               disabled={busy}
               onClick={() => void act(() => post(`/api/jobs/cvs/${cv.id}/main`))}
-            >
-              Mark as main
-            </Button>
+            >{uiText('jobs.make_main')}</Button>
           )}
-          <Button size="sm" variant="ghost" onClick={start}>
-            Edit
-          </Button>
+          <Button size="sm" variant="ghost" onClick={start}>{uiText('common.edit_5')}</Button>
           <Button
             size="sm"
             variant="ghost"
             aria-expanded={history}
             onClick={() => setHistory(!history)}
-          >
-            History
-          </Button>
+          >{uiText('jobs.history')}</Button>
           {cv.status === 'converting' && !cv.converting && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void reconvert()}>
-              Convert again
-            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void reconvert()}>{uiText('jobs.convert_again')}</Button>
           )}
           {confirming ? (
             <>
@@ -320,21 +340,15 @@ function CvCard({ cv }: { cv: JobCv }) {
                 }
               >
                 {confirming === 'archive'
-                  ? 'Archive this CV'
-                  : 'Delete this CV and its PDF; the copy in the chat stays'}
+                  ? uiText('jobs.archive_cv')
+                  : uiText('jobs.delete_cv')}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
-                Keep
-              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>{uiText('common.keep_2')}</Button>
             </>
           ) : (
             <>
-              <Button size="sm" variant="ghost" onClick={() => setConfirming('archive')}>
-                Archive
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirming('delete')}>
-                Delete
-              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirming('archive')}>{uiText('common.archive')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirming('delete')}>{uiText('common.delete')}</Button>
             </>
           )}
         </div>
@@ -343,7 +357,7 @@ function CvCard({ cv }: { cv: JobCv }) {
         <History<{ markdown: string }>
           key={cv.revision}
           path={`/api/jobs/cvs/${cv.id}/revisions`}
-          describe={(entry) => `${entry.data.markdown.length} characters`}
+          describe={(entry) => uiText('jobs.characters', { count: entry.data.markdown.length })}
           onRestore={async (entry) => {
             await post(`/api/jobs/cvs/${cv.id}/revisions/${entry.id}/restore`);
             refreshAll();
@@ -357,6 +371,7 @@ function CvCard({ cv }: { cv: JobCv }) {
 }
 
 function Cvs() {
+  useInterfaceLanguage();
   const cvs = usePageData<JobCv[]>('/api/jobs/cvs');
   const input = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -378,11 +393,11 @@ function Cvs() {
         result.conversion === 'started'
           ? {
               kind: 'info',
-              text: `Nod is converting ${result.cv.label} now. It will show as ready when the conversion finishes.`,
+              text: uiText('jobs.converting_now', { label: result.cv.label }),
             }
           : {
               kind: 'error',
-              text: `The CV is saved, but its conversion didn't start: ${result.conversion}`,
+              text: uiText('jobs.saved_not_converted', { conversion: result.conversion }),
             },
       );
       refreshAll();
@@ -396,7 +411,7 @@ function Cvs() {
   return (
     <div className="jobs-panel">
       <div className="jobs-toolbar">
-        <p>PDF or Word. The main CV is the one Nod sends and scores against.</p>
+        <p>{uiText('jobs.pdf_or_word')}</p>
         <input
           ref={input}
           type="file"
@@ -408,14 +423,14 @@ function Cvs() {
           }}
         />
         <Button size="sm" disabled={uploading} onClick={() => input.current?.click()}>
-          {uploading ? 'Uploading…' : 'Add a CV'}
+          {uploading ? uiText('common.uploading') : uiText('jobs.add_cv')}
         </Button>
       </div>
       {message && <Notice kind={message.kind}>{message.text}</Notice>}
       {cvs.error ? (
-        <Notice>Could not load your CVs. {cvs.error}</Notice>
+        <Notice>{uiText('jobs.cvs_failed')}{' '}{cvs.error}</Notice>
       ) : !cvs.data ? (
-        <Loading label="Loading CVs…" />
+        <Loading label={uiText('jobs.loading_cvs')} />
       ) : cvs.data.length ? (
         <div className="saved-plan-list">
           {cvs.data.map((cv) => (
@@ -423,7 +438,7 @@ function Cvs() {
           ))}
         </div>
       ) : (
-        <p className="muted">No CVs yet.</p>
+        <p className="muted">{uiText('jobs.no_cvs')}</p>
       )}
     </div>
   );
@@ -547,14 +562,15 @@ const profileRevision = (view: JobProfileView) => view.revision;
 const profileDraft = (view: JobProfileView) => toForm(view.profile);
 
 function Profile() {
+  useInterfaceLanguage();
   const data = usePageData<JobProfileView>('/api/jobs/profile');
   const { state, stale, edit, reset, replace } = useDraft(data.data, profileRevision, profileDraft);
   const [saving, setSaving] = useState(false);
   const [history, setHistory] = useState(false);
   const [message, setMessage] = useState<Message>(null);
   const [otherLanguage, setOtherLanguage] = useState(false);
-  if (data.error) return <Notice>Could not load your profile. {data.error}</Notice>;
-  if (!state || !data.data) return <Loading label="Loading profile…" />;
+  if (data.error) return <Notice>{uiText('jobs.profile_failed')}{' '}{data.error}</Notice>;
+  if (!state || !data.data) return <Loading label={uiText('jobs.loading_profile')} />;
   const form = state.value;
   const customLanguage =
     otherLanguage ||
@@ -594,7 +610,7 @@ function Profile() {
             profile: fromForm(form, data.data!.profile.applyLimits),
             revision: state.base,
           });
-          setMessage({ kind: 'success', text: 'Profile saved.' });
+          setMessage({ kind: 'success', text: uiText('jobs.profile_saved') });
           await pageDataCache.refresh('/api/jobs/profile', true);
           replace(saved);
           refreshAll();
@@ -605,81 +621,68 @@ function Profile() {
         }
       }}
     >
-      <p className="muted">
-        Nod drafts this from your main CV. Change anything here; nothing on this tab is required.
-      </p>
+      <p className="muted">{uiText('jobs.profile_hint')}</p>
       {stale && (
-        <Notice kind="info">
-          The profile changed since you opened it.{' '}
-          <Button type="button" size="sm" variant="ghost" onClick={reset}>
-            Load the newer version
-          </Button>
+        <Notice kind="info">{uiText('jobs.profile_changed')}{' '}
+          <Button type="button" size="sm" variant="ghost" onClick={reset}>{uiText('jobs.load_newer')}</Button>
         </Notice>
       )}
-      {field('name', 'Name in messages')}
-      {field('intro', 'Introduction', {
-        hint: 'One line, as you’d introduce yourself.',
+      {field('name', uiText('jobs.message_name'))}
+      {field('intro', uiText('jobs.introduction'), {
+        hint: uiText('jobs.one_line'),
         area: true,
       })}
-      {field('location', 'Location')}
-      {field('targetRoles', 'Target roles', { hint: 'One per line.', area: true })}
-      {field('regions', 'Regions', { hint: 'One per line.', area: true })}
-      {field('languages', 'Languages you speak', { hint: 'One per line.', area: true })}
-      <Field label="Message language" hint="Used when no country rule below matches.">
+      {field('location', uiText('jobs.location'))}
+      {field('targetRoles', uiText('jobs.target_roles'), { hint: uiText('jobs.one_per_line'), area: true })}
+      {field('regions', uiText('common.regions'), { hint: uiText('jobs.one_per_line'), area: true })}
+      {field('languages', uiText('jobs.languages'), { hint: uiText('jobs.one_per_line'), area: true })}
+      <Field label={uiText('jobs.message_language')} hint={uiText('jobs.message_language_hint')}>
         {languageSelect(form.languageDefault, customLanguage, [], (tag) => {
           setOtherLanguage(tag === null);
           if (tag !== null) edit({ ...form, languageDefault: tag });
         })}
       </Field>
       {customLanguage &&
-        field('languageDefault', 'Language tag', { hint: 'Such as en, fr or pt-BR.' })}
-      {field('byCountry', 'Language by country', {
-        hint: 'One per line, such as XX = fr-XX, with the company’s two-letter country code.',
+        field('languageDefault', uiText('jobs.language_tag'), { hint: uiText('jobs.tag_example') })}
+      {field('byCountry', uiText('jobs.language_by_country'), {
+        hint: uiText('jobs.country_hint'),
         area: true,
       })}
-      {field('programmes', 'Programmes and tracks', {
-        hint: 'One per line: programme: track, track.',
+      {field('programmes', uiText('jobs.programmes'), {
+        hint: uiText('jobs.programmes_hint'),
         area: true,
       })}
-      {field('workAuthorization', 'Work authorization')}
-      {field('links', 'Links', { hint: 'One per line: label: https://…', area: true })}
+      {field('workAuthorization', uiText('jobs.work_authorization'))}
+      {field('links', uiText('jobs.links'), { hint: uiText('jobs.links_hint'), area: true })}
       <div className="jobs-numbers">
-        {field('daily', 'Invites a day', { type: 'number' })}
-        {field('weekly', 'Invites a week', { type: 'number' })}
-        {field('noAcceptDays', 'No luck after days without an accept', { type: 'number' })}
-        {field('noReplyDays', 'No luck after days without a reply', { type: 'number' })}
-        {field('followUpDays', 'Follow up after days without a reply', { type: 'number' })}
-        {field('waveSize', 'People in a wave', { type: 'number' })}
-        {field('waveMax', 'People a company, at most', { type: 'number' })}
+        {field('daily', uiText('jobs.invites_day'), { type: 'number' })}
+        {field('weekly', uiText('jobs.invites_week'), { type: 'number' })}
+        {field('noAcceptDays', uiText('jobs.no_accept_days'), { type: 'number' })}
+        {field('noReplyDays', uiText('jobs.no_reply_days'), { type: 'number' })}
+        {field('followUpDays', uiText('jobs.follow_up_days'), { type: 'number' })}
+        {field('waveSize', uiText('jobs.wave_size'), { type: 'number' })}
+        {field('waveMax', uiText('jobs.per_company'), { type: 'number' })}
       </div>
-      <p className="field-hint">
-        Nod suggests inviting a company's people in waves. The next wave opens once everyone in the
-        earlier ones had their chance; it stops at the first referral, and a company counts as no
-        luck only once the most people were invited and none of them helped.
-      </p>
+      <p className="field-hint">{uiText('jobs.waves_explained')}</p>
       {message && <Notice kind={message.kind}>{message.text}</Notice>}
       <div className="jobs-actions">
         <Button type="submit" size="sm" disabled={saving}>
-          {saving ? 'Saving…' : 'Save profile'}
+          {saving ? uiText('common.saving') : uiText('jobs.save_profile')}
         </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={reset}>
-          Undo changes
-        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={reset}>{uiText('jobs.undo_changes')}</Button>
         <Button
           type="button"
           size="sm"
           variant="ghost"
           aria-expanded={history}
           onClick={() => setHistory(!history)}
-        >
-          History
-        </Button>
+        >{uiText('jobs.history')}</Button>
       </div>
       {history && (
         <History<{ profile: JobProfile }>
           key={data.data.revision}
           path="/api/jobs/profile/revisions"
-          describe={(entry) => entry.data.profile.name || 'no name'}
+          describe={(entry) => entry.data.profile.name || uiText('jobs.no_name')}
           onRestore={async (entry) => {
             const restored = await post<JobProfileView>(
               `/api/jobs/profile/revisions/${entry.id}/restore`,
@@ -715,6 +718,7 @@ const savedTemplate = ({ language, body, greetings }: TemplateDraft): JobTemplat
 });
 
 function Templates() {
+  useInterfaceLanguage();
   const data = usePageData<JobTemplatesView>('/api/jobs/templates');
   const { state, stale, edit, reset, replace } = useDraft(
     data.data,
@@ -724,8 +728,8 @@ function Templates() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<Message>(null);
   const areas = useRef<Array<HTMLTextAreaElement | null>>([]);
-  if (data.error) return <Notice>Could not load your templates. {data.error}</Notice>;
-  if (!state || !data.data) return <Loading label="Loading templates…" />;
+  if (data.error) return <Notice>{uiText('jobs.templates_failed')}{' '}{data.error}</Notice>;
+  if (!state || !data.data) return <Loading label={uiText('jobs.loading_templates')} />;
   const list = state.value;
   const change = (index: number, value: Partial<TemplateDraft>) =>
     edit(list.map((entry, position) => (position === index ? { ...entry, ...value } : entry)));
@@ -753,7 +757,7 @@ function Templates() {
             templates: list.map(savedTemplate),
             revision: state.base,
           });
-          setMessage({ kind: 'success', text: 'Templates saved.' });
+          setMessage({ kind: 'success', text: uiText('jobs.templates_saved_short') });
           await pageDataCache.refresh('/api/jobs/templates', true);
           replace(saved);
           refreshAll();
@@ -764,16 +768,11 @@ function Templates() {
         }
       }}
     >
-      <p className="muted">
-        Referral messages, one per language. Nod fills the fields in braces for each person.
-        {data.data.examples && ' These are examples until you save your own.'}
+      <p className="muted">{uiText('jobs.templates_intro')}{data.data.examples && uiText('jobs.examples')}
       </p>
       {stale && (
-        <Notice kind="info">
-          The templates changed since you opened them.{' '}
-          <Button type="button" size="sm" variant="ghost" onClick={reset}>
-            Load the newer version
-          </Button>
+        <Notice kind="info">{uiText('jobs.templates_changed')}{' '}
+          <Button type="button" size="sm" variant="ghost" onClick={reset}>{uiText('jobs.load_newer')}</Button>
         </Notice>
       )}
       {list.map((entry, index) => {
@@ -785,13 +784,13 @@ function Templates() {
         return (
           <fieldset key={index} className="saved-plan jobs-template">
             <div className="jobs-numbers">
-              <Field label="Language">
+              <Field label={uiText('jobs.language')}>
                 {languageSelect(entry.language, entry.custom, taken, (tag) =>
                   change(index, tag === null ? { custom: true } : { language: tag, custom: false }),
                 )}
               </Field>
               {entry.custom && (
-                <Field label="Language tag" hint="Such as en, fr or pt-BR.">
+                <Field label={uiText('jobs.language_tag')} hint={uiText('jobs.tag_example')}>
                   <Input
                     value={entry.language}
                     onChange={(event) => change(index, { language: event.target.value })}
@@ -814,12 +813,8 @@ function Templates() {
                 </Field>
               ))}
             </div>
-            <p className="field-hint">
-              In your time zone, Nod uses the morning greeting from 5:00 to 11:59, the afternoon one
-              from 12:00 to 16:59 and the evening one from 17:00 to 4:59, and Any time when that one
-              is empty.
-            </p>
-            <Field label="Message">
+            <p className="field-hint">{uiText('jobs.greeting_times')}</p>
+            <Field label={uiText('jobs.message')}>
               <textarea
                 ref={(element) => {
                   areas.current[index] = element;
@@ -830,13 +825,13 @@ function Templates() {
                 onChange={(event) => change(index, { body: event.target.value })}
               />
             </Field>
-            <div className="jobs-chips" role="group" aria-label="Insert a field">
+            <div className="jobs-chips" role="group" aria-label={uiText('jobs.insert_field')}>
               {jobPlaceholders.map((name) => (
                 <button
                   key={name}
                   type="button"
                   className="jobs-chip"
-                  title={`Insert {${name}}`}
+                  title={uiText('jobs.insert', { name })}
                   onClick={() => insert(index, name)}
                 >
                   {placeholderLabels[name]}
@@ -844,10 +839,7 @@ function Templates() {
               ))}
             </div>
             {unknown.length > 0 && (
-              <Notice>
-                Nod can&apos;t fill {unknown.map((name) => `{${name}}`).join(', ')}. Use the fields
-                above.
-              </Notice>
+              <Notice>{uiText('jobs.cannot_fill')}{' '}{unknown.map((name) => `{${name}}`).join(', ')}{uiText('jobs.use_fields_above')}</Notice>
             )}
             <div className="jobs-actions">
               <Button
@@ -855,9 +847,7 @@ function Templates() {
                 size="sm"
                 variant="ghost"
                 onClick={() => edit(list.filter((_, position) => position !== index))}
-              >
-                Remove
-              </Button>
+              >{uiText('common.remove_4')}</Button>
             </div>
           </fieldset>
         );
@@ -865,22 +855,21 @@ function Templates() {
       {message && <Notice kind={message.kind}>{message.text}</Notice>}
       <div className="jobs-actions">
         <Button type="submit" size="sm" disabled={saving}>
-          {saving ? 'Saving…' : 'Save templates'}
+          {saving ? uiText('common.saving') : uiText('jobs.save_templates')}
         </Button>
         <Button
           type="button"
           size="sm"
           variant="ghost"
           onClick={() => edit([...list, { language: '', body: '', greetings: {}, custom: false }])}
-        >
-          Add a language
-        </Button>
+        >{uiText('jobs.add_language')}</Button>
       </div>
     </form>
   );
 }
 
 export function Jobs() {
+  useInterfaceLanguage();
   const tabsId = useId();
   const [chosen, setView] = useState<View | null>(null);
   const setup = usePageData<JobSetup>('/api/jobs/setup');
@@ -903,18 +892,18 @@ export function Jobs() {
       <Tabs
         id={tabsId}
         panelId={`${tabsId}-panel`}
-        label="Job search views"
+        label={uiText('jobs.views')}
         className="jobs-views"
         value={view}
         items={[
-          { value: 'postings', label: 'Postings' },
-          { value: 'companies', label: 'Companies' },
+          { value: 'postings', label: uiText('jobs.postings') },
+          { value: 'companies', label: uiText('jobs.companies') },
           { value: 'cvs', label: 'CVs', count: cvs.data?.length },
-          { value: 'profile', label: 'Profile' },
-          { value: 'automation', label: 'Automation' },
-          { value: 'templates', label: 'Templates' },
-          { value: 'sources', label: 'Sources' },
-          { value: 'helper', label: 'Helper' },
+          { value: 'profile', label: uiText('jobs.profile') },
+          { value: 'automation', label: uiText('jobs.automation') },
+          { value: 'templates', label: uiText('jobs.templates') },
+          { value: 'sources', label: uiText('jobs.sources') },
+          { value: 'helper', label: uiText('common.helper') },
         ]}
         onValueChange={setView}
       />

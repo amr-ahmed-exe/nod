@@ -1,4 +1,5 @@
-export const languageOptions = [
+
+import { uiText } from '../lib/chat-language';export const languageOptions = [
   'en',
   'ar',
   'ar-EG',
@@ -41,7 +42,7 @@ export function languageSelect(
     >
       {!custom && !languageOptions.includes(value) && (
         <option value={value} disabled>
-          {value ? languageName(value) : 'Choose a language'}
+          {value ? languageName(value) : uiText('jobs.choose_language')}
         </option>
       )}
       {languageOptions.map((tag) => (
@@ -49,7 +50,7 @@ export function languageSelect(
           {languageName(tag)}
         </option>
       ))}
-      <option value="other">Other language…</option>
+      <option value="other">{uiText('jobs.other_language')}</option>
     </select>
   );
 }
