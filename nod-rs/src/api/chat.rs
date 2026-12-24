@@ -4197,7 +4197,6 @@ where
         kept_tools.extend(["browser".to_string(), "browser_run".to_string()]);
     }
     let program_chat = ego_owner
-        && bot_id == bots::MAIN_BOT_ID
         && super::browser_handoff::in_app_turn(store, turn_id)
         && !bots::is_room_thread(store, thread);
     if program_chat && uses_program(store, primary_override, backups_override) {
@@ -5223,8 +5222,30 @@ where
         owner_started && !is_schedule_run && !task_session,
         owner_prompt,
     );
+    let persona = acting_bot
+        .as_ref()
+        .filter(|bot| text(bot, "role") != "main")
+        .map(|bot| {
+            format!(
+                "[In this chat you are the owner's bot {}. The owner's instructions for it:\n{}]",
+                text(bot, "name"),
+                text(bot, "instructions")
+            )
+        })
+        .unwrap_or_default();
     let program_step = |step: &super::opencode_step::Step<'_>| {
         let stopped = || halted(store, turn_id);
+        let needs = match step.tool {
+            "webfetch" | "websearch" => "web_fetch",
+            "todowrite" => "",
+            _ => "local_files_read",
+        };
+        if acting_bot
+            .as_ref()
+            .is_some_and(|bot| !needs.is_empty() && !bots::tool_allowed(bot, needs))
+        {
+            return super::opencode_step::Verdict::Refused;
+        }
         let decided = super::opencode_step::decide(
             &super::opencode_step::Turn {
                 store,
@@ -5255,6 +5276,7 @@ where
         step: &program_step,
         result: &program_result,
         bridge: &program_folder,
+        note: &persona,
     });
     let mut on_calls = |calls: &[crate::llm::ToolCallRequest]| {
         tool_guard.begin_batch();
@@ -9420,6 +9442,27 @@ mod tests {
             .map(|done| done.outcome.text)
         };
         let folder = "mkdir made-by-command";
+        for (bot, skills) in [("reader", json!(["memory"])), ("coder", json!([]))] {
+            store
+                .put(
+                    "bots",
+                    bot,
+                    &json!({ "id": bot, "role": "secondary", "name": bot, "instructions": "Be brief.", "skills": skills, "threadId": format!("{bot}-chat") }),
+                )
+                .unwrap();
+        }
+        let said = run(
+            "reading",
+            "reader-chat",
+            "reader",
+            true,
+            false,
+            "",
+            folder,
+        )
+        .unwrap();
+        assert!(said.contains("outside this bot's skills list"), "{said}");
+        assert!(!made());
         for (turn, thread, bot, owner_started, schedule, channel) in [
             (
                 "scheduled",
@@ -9438,7 +9481,6 @@ mod tests {
                 false,
                 "telegram",
             ),
-            ("other-bot", "program-chat", "another-bot", true, false, ""),
         ] {
             let refused = run(turn, thread, bot, owner_started, schedule, channel, folder)
                 .err()
@@ -9462,6 +9504,17 @@ mod tests {
         .unwrap();
         assert!(said.contains("created"), "{said}");
         assert!(made() && store.all("approvals").is_empty());
+        let said = run(
+            "coding",
+            "coder-chat",
+            "coder",
+            true,
+            false,
+            "",
+            "mkdir made-by-bot",
+        )
+        .unwrap();
+        assert!(said.contains("created"), "{said}");
         assert!(!crate::api::turn_state::chat_read_private(
             &store,
             "program-chat"
