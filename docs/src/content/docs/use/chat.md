@@ -295,7 +295,7 @@ A phone, and any window narrower than 760 pixels, works like a messaging app. Ea
 - Approval and choice cards appear in the chat. There is no browser panel: a handoff shows in the chat, and so does [Take over the browser](/use/browser/) when the chat has a page open.
 - The message box is one line high with the attach, microphone and send buttons beside it. It grows as you type, up to about six lines, and then scrolls.
 - **Settings** is a list of sections, each with a short summary, from **General** to **Devices**, **Usage** and **Vault**. Select one to open it full screen with its name at the top. Back returns to the list, and Back from the list returns to the screen you opened Settings from.
-- The bar at the bottom has **Chats**, **Artifacts**, **Apps** and **More**. **More** opens **Scheduled**, **Channels**, **Jobs**, **Settings** and **Report a bug**. The bar hides inside a chat so the message box has the whole bottom of the screen.
+- The bar at the bottom has **Chats**, **Artifacts**, **Apps** and **More**. **More** opens **Scheduled**, **Channels**, **Jobs**, **Settings** and **Report bug**. The bar hides inside a chat so the message box has the whole bottom of the screen.
 - Changing screens with the bar or Back asks first if you have unsaved edits in **Jobs** or **Settings**.
 - In Arabic the screens read from right to left, and the back arrow points to the right.
 
