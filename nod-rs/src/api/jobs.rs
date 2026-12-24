@@ -1,6 +1,6 @@
 use super::job_openings::{self, OpeningInputs};
-use super::{job_companies, job_postings};
 use super::{Ctx, Reply, preferences_state, text};
+use super::{job_companies, job_postings};
 use crate::db::Store;
 use crate::util::{iso_now, parse_iso, uuid};
 use chrono::{Duration, TimeZone, Timelike, Utc};
@@ -5908,7 +5908,11 @@ mod tests {
     fn a_search_reaches_every_posting_and_the_counts_match_it() {
         let search = Search::new(json!([]), "Hello");
         for index in 0..6 {
-            let title = if index % 2 == 0 { "Data Analyst" } else { "Nurse" };
+            let title = if index % 2 == 0 {
+                "Data Analyst"
+            } else {
+                "Nurse"
+            };
             let id = search.job("c", title, f64::from(index), "full");
             search.set("job_postings", &id, "location", json!("Zedland"));
         }
@@ -5930,7 +5934,11 @@ mod tests {
             assert_eq!(reply.status, 200, "{:?}", reply.body);
             reply.body
         };
-        let found = read(&[("search", "ANALYST  zedland"), ("minScore", "2"), ("limit", "1")]);
+        let found = read(&[
+            ("search", "ANALYST  zedland"),
+            ("minScore", "2"),
+            ("limit", "1"),
+        ]);
         assert_eq!(found["total"], json!(2));
         assert_eq!(found["counts"]["new"], json!(2));
         assert_eq!(found["postings"].as_array().unwrap().len(), 1);
@@ -5954,7 +5962,10 @@ mod tests {
         let post = |id: &str, what: &str, body: Value| {
             search.request("POST", &format!("/api/jobs/companies/{id}/{what}"), body)
         };
-        assert_eq!(post(&keep, "apart", json!({ "name": "Never Saved" })).status, 404);
+        assert_eq!(
+            post(&keep, "apart", json!({ "name": "Never Saved" })).status,
+            404
+        );
         assert_eq!(post(&keep, "apart", json!({ "name": renamed })).status, 200);
         let other = join(renamed);
         assert_ne!(other, keep);
@@ -5974,7 +5985,12 @@ mod tests {
         assert_eq!(merged.status, 200, "{:?}", merged.body);
         assert_eq!(merged.body["people"][0]["id"], json!(person));
         assert_eq!(merged.body["postings"][0]["id"], json!(posting));
-        assert!(merged.body["aliases"].as_array().unwrap().contains(&json!("Second Example")));
+        assert!(
+            merged.body["aliases"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("Second Example"))
+        );
         assert!(search.store.get("job_companies", &second).is_none());
         assert_eq!(join("Second Example"), keep);
     }
@@ -5993,7 +6009,10 @@ mod tests {
         let (person, company) = search.invite("sam", "Gone Example");
         let posting = text(&search.store.all("job_postings")[0], "id");
         search.pick(&company, json!({ "postingId": posting }));
-        assert_eq!(search.person(&company, &person)["opening"]["choice"]["postingId"], json!(posting));
+        assert_eq!(
+            search.person(&company, &person)["opening"]["choice"]["postingId"],
+            json!(posting)
+        );
         let delete = |kind: &str, id: &str| {
             search.request("DELETE", &format!("/api/jobs/{kind}/{id}"), Value::Null)
         };
@@ -6003,13 +6022,24 @@ mod tests {
         let left = search.store.all("job_people").remove(0);
         assert!(!left.to_string().contains(&posting), "{left}");
         assert!(!search.company(&company).to_string().contains(&posting));
-        for url in ["https://jobs.example.test/analyst", "https://other.example.test/analyst-2"] {
+        for url in [
+            "https://jobs.example.test/analyst",
+            "https://other.example.test/analyst-2",
+        ] {
             let again = import(&search, url);
-            assert_eq!((again["new"].clone(), again["deletedByOwner"].clone()), (json!(0), json!(1)));
+            assert_eq!(
+                (again["new"].clone(), again["deletedByOwner"].clone()),
+                (json!(0), json!(1))
+            );
         }
 
         search.set("job_companies", &company, "applySessionId", json!("chat"));
-        search.set("job_companies", &company, "applyStartedAt", json!(iso_now()));
+        search.set(
+            "job_companies",
+            &company,
+            "applyStartedAt",
+            json!(iso_now()),
+        );
         assert_eq!(delete("companies", &company).status, 409);
         search.set("job_companies", &company, "applySessionId", Value::Null);
         search.set("job_people", &person, "owner", json!("other"));
@@ -6031,7 +6061,10 @@ mod tests {
         }
         assert_eq!(super::invite_counts(&search.store, crate::api::OWNER), sent);
         assert_eq!(sent, (1, 1));
-        assert_eq!(import(&search, "https://jobs.example.test/analyst")["new"], json!(0));
+        assert_eq!(
+            import(&search, "https://jobs.example.test/analyst")["new"],
+            json!(0)
+        );
     }
 
     #[test]
@@ -6059,7 +6092,12 @@ mod tests {
         ] {
             assert_eq!(add(body).status, 400);
         }
-        search.set("job_companies", &text(&added.body, "companyId"), "owner", json!("other"));
+        search.set(
+            "job_companies",
+            &text(&added.body, "companyId"),
+            "owner",
+            json!("other"),
+        );
         let foreign = add(json!({
             "profileUrl": "https://www.linkedin.com/in/kim-example",
             "companyId": added.body["companyId"]

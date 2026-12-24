@@ -1,6 +1,6 @@
 use super::job_openings;
-use super::{job_companies, jobs};
 use super::{Ctx, Reply, text};
+use super::{job_companies, jobs};
 use crate::db::Store;
 use crate::runtime::RuntimeManager;
 use crate::server::{Live, constant_time_eq};

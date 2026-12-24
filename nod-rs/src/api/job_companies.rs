@@ -8,7 +8,10 @@ const MOST_ORIGINS: usize = 50;
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     let rest = ctx.path.strip_prefix("/api/jobs/companies/")?;
-    match (ctx.method, rest.split('/').collect::<Vec<&str>>().as_slice()) {
+    match (
+        ctx.method,
+        rest.split('/').collect::<Vec<&str>>().as_slice(),
+    ) {
         ("POST", [id, "merge"]) => Some(change(ctx, id, "from", merge)),
         ("POST", [id, "apart"]) => Some(change(ctx, id, "name", keep_apart)),
         _ => None,
@@ -126,7 +129,9 @@ pub(super) fn add_alias(store: &Store, owner: &str, id: &str, name: &str) -> Res
     if key.is_empty()
         || companies.iter().any(|other| text(other, "key") == key)
         || alias_keys(&company).contains(&key)
-        || list(&company, "apart").iter().any(|other| other.as_str() == Some(&key))
+        || list(&company, "apart")
+            .iter()
+            .any(|other| other.as_str() == Some(&key))
     {
         return Ok(());
     }
@@ -205,7 +210,9 @@ fn merge(store: &Store, owner: &str, mut keep: Value, from: &str) -> Result<(), 
         let moved = format!("apply-auto-{id}");
         event["id"] = json!(moved);
         event["sourceRef"] = json!(id);
-        store.put_once("job_events", &moved, &event).map_err(failed)?;
+        store
+            .put_once("job_events", &moved, &event)
+            .map_err(failed)?;
         store.try_delete("job_events", &started).map_err(failed)?;
     }
     let mut taken: Vec<&str> = Vec::new();

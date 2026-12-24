@@ -8,7 +8,10 @@ use std::collections::HashSet;
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     let rest = ctx.path.strip_prefix("/api/jobs/")?;
-    match (ctx.method, rest.split('/').collect::<Vec<&str>>().as_slice()) {
+    match (
+        ctx.method,
+        rest.split('/').collect::<Vec<&str>>().as_slice(),
+    ) {
         ("POST", ["people"]) => Some(add_person(ctx)),
         ("DELETE", [kind @ ("people" | "companies" | "postings"), id]) => {
             Some(delete(ctx, kind, id))
@@ -55,7 +58,12 @@ fn ids(docs: &[Value]) -> HashSet<String> {
     docs.iter().map(|doc| text(doc, "id")).collect()
 }
 
-fn unlink_events(store: &Store, owner: &str, key: &str, ids: &HashSet<String>) -> Result<(), String> {
+fn unlink_events(
+    store: &Store,
+    owner: &str,
+    key: &str,
+    ids: &HashSet<String>,
+) -> Result<(), String> {
     for mut event in jobs::owned_docs(store, "job_events", owner) {
         if !ids.contains(&text(&event, key)) {
             continue;
@@ -87,8 +95,8 @@ fn remove_people(store: &Store, owner: &str, people: &[Value]) -> Result<(), Str
             .and_then(chrono::DateTime::from_timestamp_millis)
             .filter(|invited| *invited > week)
         {
-            let event = sha256_hex(format!("{owner}\ndeleted_invite\n{id}").as_bytes())[..40]
-                .to_string();
+            let event =
+                sha256_hex(format!("{owner}\ndeleted_invite\n{id}").as_bytes())[..40].to_string();
             store.put_once(
                 "job_events",
                 &event,

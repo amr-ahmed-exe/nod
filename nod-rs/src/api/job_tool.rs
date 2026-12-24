@@ -865,14 +865,8 @@ fn import_web(ctx: &ToolCtx, args: &Value) -> Result<Value, String> {
         return Err("import takes at most 200 postings at a time.".to_string());
     }
     let prepared = described(ctx, job_import::web_rows(rows))?;
-    let report = job_sources::import_links(
-        ctx.store,
-        OWNER,
-        "web",
-        "web",
-        &prepared,
-        ctx.owner_started,
-    );
+    let report =
+        job_sources::import_links(ctx.store, OWNER, "web", "web", &prepared, ctx.owner_started);
     ctx.live.notify("jobs");
     Ok(report.to_value(SHOWN))
 }
@@ -1799,8 +1793,15 @@ mod tests {
     #[test]
     fn page_reads_refuse_private_addresses_unless_a_test_allows_loopback() {
         let store = Store::open_in_memory().expect("store");
-        let error = scan_careers(&store, "owner", "http://127.0.0.1:9/jobs", "Acme", false, true)
-            .expect_err("loopback is refused");
+        let error = scan_careers(
+            &store,
+            "owner",
+            "http://127.0.0.1:9/jobs",
+            "Acme",
+            false,
+            true,
+        )
+        .expect_err("loopback is refused");
         assert!(error.contains("Nod could not read"), "{error}");
         let error = scan_careers(&store, "owner", "file:///etc/passwd", "Acme", false, true)
             .expect_err("only http and https");

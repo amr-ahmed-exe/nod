@@ -490,14 +490,15 @@ pub(super) fn scan_location_filter(regions: &[String], home: &str) -> Value {
     let own: HashSet<&str> = COUNTRIES
         .iter()
         .filter(|(code, _, cities)| {
-            typed.contains(code) || named.iter().any(|place| {
-                country(place).is_some_and(|found| found.0 == *code)
-                    || cities.iter().any(|city| fold(city) == *place)
-                    || AREAS.iter().any(|(labels, list)| {
-                        labels.iter().any(|label| fold(label) == *place)
-                            && list.split(' ').any(|listed| listed == *code)
-                    })
-            })
+            typed.contains(code)
+                || named.iter().any(|place| {
+                    country(place).is_some_and(|found| found.0 == *code)
+                        || cities.iter().any(|city| fold(city) == *place)
+                        || AREAS.iter().any(|(labels, list)| {
+                            labels.iter().any(|label| fold(label) == *place)
+                                && list.split(' ').any(|listed| listed == *code)
+                        })
+                })
         })
         .map(|(code, _, _)| *code)
         .collect();
@@ -719,14 +720,17 @@ mod tests {
             ("Oman", "Muscat"),
         ] {
             let typed = arabic[name][0].clone();
-            assert!(scan_places(&[typed.clone()], "").contains(&city.to_string()), "{name}");
+            assert!(
+                scan_places(std::slice::from_ref(&typed), "").contains(&city.to_string()),
+                "{name}"
+            );
             let filter = scan_location_filter(&[typed], "");
             assert!(!passes(&filter, "Remote - Brazil"), "{name}");
             assert!(passes(&filter, &format!("Remote - {city}")), "{name}");
         }
         let amman = arabic["Oman as a region"][0].clone();
         let muscat = "Muscat".to_string();
-        assert!(scan_places(&[amman.clone()], "").contains(&muscat));
+        assert!(scan_places(std::slice::from_ref(&amman), "").contains(&muscat));
         assert!(!scan_places(&[], &amman).contains(&muscat));
     }
 
