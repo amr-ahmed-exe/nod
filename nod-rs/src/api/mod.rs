@@ -62,6 +62,7 @@ pub mod model_sight;
 pub mod onboarding;
 pub mod onboarding_ideas;
 pub mod onboarding_offer;
+pub mod opencode_step;
 pub mod owner_language;
 pub mod pages;
 pub mod payments;

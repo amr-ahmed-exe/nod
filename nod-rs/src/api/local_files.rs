@@ -148,6 +148,8 @@ const EXPORT_LIMIT: usize = 3;
 const TRASH_LIMIT: usize = 200;
 const LIST_LIMIT: usize = 500;
 const MAX_PATH_CHARS: usize = 4_096;
+const SEARCHED_ENTRIES: usize = 20_000;
+const WINDOWS_METADATA: [&str; 2] = ["desktop.ini", "thumbs.db"];
 const KEEP_OUT_LIMIT: usize = 100;
 const ROOT_NAMES: [&str; 3] = ["Desktop", "Documents", "Downloads"];
 const OUTSIDE_ROOTS: &str = "That path is outside Desktop, Documents and Downloads.";
@@ -330,6 +332,175 @@ fn secret_under_root(path: &Path, roots: &[PathBuf]) -> bool {
                     _ => false,
                 })
     })
+}
+
+pub(super) enum ProgramPath {
+    Own,
+    Allowed(String),
+    Outside(String),
+    Refused,
+}
+
+pub(super) fn program_path(store: &crate::db::Store, own: &Path, requested: &str) -> ProgramPath {
+    classify_for_program(
+        &program_roots(store),
+        &closed_to_programs(store),
+        own,
+        requested,
+    )
+}
+
+fn classify_for_program(
+    roots: &[PathBuf],
+    closed: &[PathBuf],
+    own: &Path,
+    requested: &str,
+) -> ProgramPath {
+    let Some(real) = real_target(own, requested) else {
+        return ProgramPath::Refused;
+    };
+    if inside(&real, &canonical_or(own)) {
+        return ProgramPath::Own;
+    }
+    let root = roots.iter().find(|root| inside(&real, root));
+    let below = root.map_or(0, |root| root.components().count());
+    let secret = real.components().skip(below).any(|component| {
+        matches!(component, Component::Normal(name) if name.to_str().is_some_and(is_secret_component))
+    }) || real
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_secret_name);
+    if secret || closed.iter().any(|closed| inside(&real, closed)) {
+        return ProgramPath::Refused;
+    }
+    if root.is_some() {
+        ProgramPath::Allowed(shown_path(&real))
+    } else {
+        ProgramPath::Outside(shown_path(&real))
+    }
+}
+
+fn program_roots(store: &crate::db::Store) -> Vec<PathBuf> {
+    if tool_available(store) {
+        allowed_roots()
+    } else {
+        Vec::new()
+    }
+}
+
+pub(super) fn program_folders(store: &crate::db::Store) -> Vec<String> {
+    program_roots(store)
+        .iter()
+        .map(|root| shown_path(root))
+        .collect()
+}
+
+pub(super) fn program_search(store: &crate::db::Store, folder: &str) -> Option<bool> {
+    search_for_program(&closed_to_programs(store), folder)
+}
+
+fn search_for_program(closed: &[PathBuf], folder: &str) -> Option<bool> {
+    let folder = Path::new(folder).canonicalize().ok()?;
+    if closed.iter().any(|closed| inside(closed, &folder)) {
+        return None;
+    }
+    let mut pending = if folder.is_dir() {
+        vec![folder]
+    } else {
+        Vec::new()
+    };
+    let mut seen = 0;
+    while let Some(next) = pending.pop() {
+        let Ok(entries) = fs::read_dir(next) else {
+            return Some(true);
+        };
+        for entry in entries {
+            seen += 1;
+            let Ok((entry, kind)) =
+                entry.and_then(|entry| entry.file_type().map(|kind| (entry, kind)))
+            else {
+                return Some(true);
+            };
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if seen > SEARCHED_ENTRIES
+                || kind.is_symlink()
+                || (is_secret_name(&name) && !WINDOWS_METADATA.contains(&name.as_str()))
+            {
+                return Some(true);
+            }
+            if kind.is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Some(false)
+}
+
+fn closed_to_programs(store: &crate::db::Store) -> Vec<PathBuf> {
+    let home = home_directory().unwrap_or_default();
+    kept_out_paths(store, crate::api::OWNER)
+        .into_iter()
+        .map(|value| canonical_or(&expand_home(&home, &value)))
+        .chain([canonical_or(&store.directory)])
+        .collect()
+}
+
+fn real_target(own: &Path, requested: &str) -> Option<PathBuf> {
+    if requested.is_empty()
+        || requested.starts_with('~')
+        || requested.chars().count() > MAX_PATH_CHARS
+        || requested.contains('\0')
+    {
+        return None;
+    }
+    let path = Path::new(requested);
+    for component in path.components() {
+        match component {
+            Component::ParentDir => return None,
+            Component::Normal(name) => {
+                let name = name.to_str()?;
+                if name.contains(':') || name.ends_with('.') || name.ends_with(' ') {
+                    return None;
+                }
+            }
+            Component::Prefix(prefix) => {
+                if !matches!(
+                    prefix.kind(),
+                    std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+                ) {
+                    return None;
+                }
+            }
+            Component::RootDir | Component::CurDir => {}
+        }
+    }
+    let rooted = path.has_root() || matches!(path.components().next(), Some(Component::Prefix(_)));
+    if rooted && !path.is_absolute() {
+        return None;
+    }
+    let joined = own.join(path);
+    let mut base = joined.as_path();
+    let mut missing = Vec::new();
+    loop {
+        match base.canonicalize() {
+            Ok(real) => {
+                return Some(
+                    missing
+                        .iter()
+                        .rev()
+                        .fold(real, |path: PathBuf, name| path.join(name)),
+                );
+            }
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && fs::symlink_metadata(base).is_err() =>
+            {
+                missing.push(base.file_name()?);
+                base = base.parent()?;
+            }
+            Err(_) => return None,
+        }
+    }
 }
 
 pub(crate) fn home_directory() -> Option<PathBuf> {
@@ -3415,6 +3586,77 @@ mod tests {
         assert!(text.chars().count() <= READ_CHARS);
         assert!(value["truncated"].as_bool().unwrap());
         assert!(value["totalLines"].as_u64().unwrap() > value["returnedLines"].as_u64().unwrap());
+    }
+
+    #[test]
+    fn another_program_reads_only_what_the_owner_opened_without_a_card() {
+        let base = std::env::temp_dir().join(format!("nod-program-{}", uuid()));
+        let folder = |name: &str| {
+            let path = base.join(name);
+            fs::create_dir_all(&path).unwrap();
+            path.canonicalize().unwrap()
+        };
+        let (root, outside, own) = (folder("root"), folder("outside"), folder("own"));
+        let (clean, kept) = (folder("root/clean"), folder("root/kept"));
+        for file in [
+            root.join("plain.txt"),
+            root.join(".env"),
+            root.join("clean/desktop.ini"),
+            outside.join("far.txt"),
+        ] {
+            fs::write(file, "x").unwrap();
+        }
+        let link = base.join("root").join("link");
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(base.join("outside"))
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let (roots, closed) = (vec![root.clone()], vec![kept.clone()]);
+        let at = |path: &Path| {
+            let shown = shown_path(path);
+            match classify_for_program(&roots, &closed, &own, &shown) {
+                ProgramPath::Own => "own",
+                ProgramPath::Allowed(_) => "allowed",
+                ProgramPath::Outside(_) => "outside",
+                ProgramPath::Refused => "refused",
+            }
+        };
+        assert_eq!(at(&root.join("plain.txt")), "allowed");
+        assert_eq!(at(&root.join("new.txt")), "allowed");
+        assert_eq!(at(&own.join("notes.txt")), "own");
+        assert_eq!(at(Path::new("notes.txt")), "own");
+        assert_eq!(at(&outside.join("far.txt")), "outside");
+        assert_eq!(
+            at(&base.join("root").join("link").join("far.txt")),
+            "outside"
+        );
+        for refused in [
+            root.join(".env"),
+            kept.join("note.txt"),
+            base.join("root").join("..").join("outside").join("far.txt"),
+            outside.join("id_rsa"),
+            PathBuf::from("~/plain.txt"),
+        ] {
+            assert_eq!(at(&refused), "refused", "{}", refused.display());
+        }
+        let search = |path: &Path| search_for_program(&closed, &shown_path(path));
+        assert_eq!(search(&root), None);
+        assert_eq!(search(&clean), Some(false));
+        fs::write(clean.join("passwords.txt"), "x").unwrap();
+        assert_eq!(search(&clean), Some(true));
+        assert_eq!(search_for_program(&[], &shown_path(&root)), Some(true));
+        #[cfg(windows)]
+        fs::remove_dir(&link).unwrap();
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

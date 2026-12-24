@@ -1818,6 +1818,14 @@ impl Store {
         )
     }
 
+    pub fn expire_approval(&self, id: &str, owner: &str) -> Result<bool, String> {
+        self.execute(
+            "UPDATE docs SET body = body || jsonb_build_object('status', 'expired', 'decidedAt', $3::text), updated_at = $3 WHERE collection = 'approvals' AND id = $1 AND body->>'owner' = $2 AND body->>'status' = 'pending'",
+            &[&id, &owner, &iso_now()],
+        )
+        .map(|updated| updated == 1)
+    }
+
     pub fn expire_pending_approvals_tx(&self, owner: &str, now: &str) -> Result<u64, String> {
         let mut client = self.connect()?;
         let mut transaction = client.transaction().map_err(|error| describe(&error))?;
