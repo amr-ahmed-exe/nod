@@ -21,6 +21,8 @@ mv /opt/nod-assets /opt/nod-assets.previous
 mv /var/lib/nod/update/opt/nod-assets /opt/nod-assets
 ";
 const RESTORE_SCRIPT: &str = "set -eu
+pkill -f 'windows-guest.py image' || true
+pkill -f 'docker load' || true
 if [ -d /opt/nod-assets.previous ]; then
   rm -rf /opt/nod-assets
   mv /opt/nod-assets.previous /opt/nod-assets
@@ -63,17 +65,21 @@ impl RuntimeManager {
         self.cancelled.store(false, Ordering::SeqCst);
         self.set_update_error(None);
         self.updating_images.store(true, Ordering::SeqCst);
-        let result = self.update_images();
-        self.updating_images.store(false, Ordering::SeqCst);
-        if let Err(failure) = result {
+        if let Err(failure) = self.update_images() {
             let redactor = self.redactor();
             let reason = redactor.redact(&format!("{} {}", failure.message, failure.details), 600);
             self.log_line(&format!("The private browser update failed: {reason}"));
-            self.set_update_error(Some(reason.trim().to_string()));
+            let shown = if failure.details.trim().is_empty() {
+                redactor.message(&failure.message)
+            } else {
+                redactor.redact(&failure.details, 300)
+            };
             if let Err(failure) = self.run_prepare_sequence() {
                 self.fail_status(&failure);
             }
+            self.set_update_error(Some(shown.trim().to_string()));
         }
+        self.updating_images.store(false, Ordering::SeqCst);
         self.broadcast_status();
         self.release_setup();
         self.status()
