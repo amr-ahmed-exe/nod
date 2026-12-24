@@ -42,6 +42,7 @@ pub mod file_save;
 pub mod interactions;
 pub mod job_accepts;
 pub mod job_apply;
+pub mod job_companies;
 pub mod job_events;
 pub mod job_helper;
 pub mod job_import;
@@ -261,6 +262,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| onboarding::handle(ctx))
         .or_else(|| job_helper::handle(ctx))
         .or_else(|| job_records::handle(ctx))
+        .or_else(|| job_companies::handle(ctx))
         .or_else(|| jobs::handle(ctx))
         .or_else(|| pages::handle(ctx))
         .or_else(|| payments::handle(ctx))

@@ -21,13 +21,13 @@ import { Tabs } from '../components/tabs';
 import { Button, Loading, Notice } from '../components/ui';
 import { Checkbox } from '../components/check-controls';
 import { usePageData } from '../hooks/use-page-data';
-import { api, errorMessage } from '../lib/api';
+import { api, errorMessage, post } from '../lib/api';
 import { copyContent } from '../lib/clipboard';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { languageName, textDirection } from './jobs-language';
 import { DeleteButton } from './jobs-list';
-import { AddPerson } from './jobs-manage';
+import { AddPerson, MergeCompany } from './jobs-manage';
 import { OpeningSelect, openingHint } from './jobs-opening';
 import { PostingCard } from './jobs-postings';
 import { clearedBy, StatusBack } from './jobs-status-back';
@@ -781,6 +781,20 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
       refresh();
     }
   };
+  const rework = async (change: 'merge' | 'apart', body: object, done: string) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await post<JobCompanyView>(`${path}/${change}`, body);
+      data.update(() => result);
+      setMessage({ kind: 'success', text: done });
+    } catch (cause) {
+      setMessage({ kind: 'error', text: errorMessage(cause) });
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
   const remove = async () => {
     setBusy(true);
     setMessage(null);
@@ -831,6 +845,19 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
           <NoLuckBadge company={company} />
           <ReplyBadges company={company} />
         </div>
+        {company.aliases.map((name) => (
+          <div key={name} className="jobs-actions jobs-alias">
+            <span className="jobs-meta" dir="auto">
+              {uiText('jobs.also_saved_as', { name })}
+            </span>
+            <DeleteButton
+              label={uiText('jobs.not_the_same')}
+              confirm={uiText('jobs.keep_apart', { name })}
+              disabled={busy}
+              onDelete={() => void rework('apart', { name }, uiText('jobs.kept_apart', { name }))}
+            />
+          </div>
+        ))}
         {company.outcome && (
           <p className="jobs-meta">
             {uiText('jobs.last_email', {
@@ -913,6 +940,11 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
               {uiText('jobs.let_nod_decide')}
             </Button>
           )}
+          <MergeCompany
+            company={company}
+            busy={busy}
+            onMerge={(from) => void rework('merge', { from }, uiText('jobs.merged'))}
+          />
           <DeleteButton
             confirm={uiText('jobs.delete_company', { name: company.name })}
             disabled={busy}

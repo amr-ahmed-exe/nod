@@ -1258,21 +1258,9 @@ fn lean(mut person: Value) -> Value {
 
 fn find_company(services: &Services, slug: Option<&str>, name: Option<&str>) -> Option<String> {
     let companies = jobs::owned_docs(services.store, "job_companies", services.owner);
-    if let Some(slug) = slug.filter(|slug| !slug.is_empty())
-        && let Some(found) = companies
-            .iter()
-            .find(|company| text(company, "linkedinSlug") == slug)
-    {
-        return Some(text(found, "id"));
-    }
-    let key = jobs::company_key(name?);
-    if key.is_empty() {
-        return None;
-    }
-    companies
-        .iter()
-        .find(|company| text(company, "key") == key)
-        .map(|company| text(company, "id"))
+    let slug = slug.filter(|slug| !slug.is_empty());
+    slug.and_then(|slug| job_companies::find_page(&companies, slug))
+        .or_else(|| job_companies::find(&companies, name?, slug).map(|(id, _)| id))
 }
 
 fn company(services: &Services, body: &Value) -> Done {
@@ -1458,13 +1446,15 @@ fn invites(services: &Services, helper: &str, body: &Value) -> Done {
     }
     let company_id = match known {
         Some(id) => id,
-        None => super::job_sources::ensure_company(services.store, services.owner, &name)
+        None => job_companies::join(services.store, services.owner, &name, Some(&slug))
             .ok_or_else(|| {
                 bad(format!(
                     "\"{name}\" isn't a company name Nod can use, so the invite wasn't saved."
                 ))
             })?,
     };
+    job_companies::add_alias(services.store, services.owner, &company_id, &name)
+        .map_err(|error| Out::fail(500, error))?;
     let mut company_doc =
         jobs::owned_get(services.store, "job_companies", services.owner, &company_id)
             .ok_or_else(|| Out::fail(404, "Company not found."))?;

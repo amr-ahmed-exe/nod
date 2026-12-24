@@ -72,6 +72,8 @@ The **Companies** tab and the **Postings** tab link each company to its people o
 
 **Delete** on a posting, a person or a company removes it for good, after you confirm. A scan, alert or channel never brings a deleted posting's links back, nor the same job (company, title and place) from another link for 90 days. A person goes with their dates, follow-up, message and any accept waiting with their profile link; an invite of the last week still counts toward your daily and weekly limits, because LinkedIn counts it too. A company goes with its people and postings, and can't be deleted while its apply chat is open.
 
+A company LinkedIn shows as "Example Co, now Something Else", "Example Co, formerly Something Else" or "Example Co (Zedland)" joins plain "Example Co"; the company keeps its first name and lists the others under **Also saved as**. Two companies with different LinkedIn pages stay apart. **Not the same** keeps a listed name apart from then on, and what is already saved stays. When one company is saved twice, open the one to keep, select **Merge** and choose the other: its people, postings and finished apply chat move over. A company with an open apply chat has to be the one you keep.
+
 ## Job mail
 
 Choose the Gmail account linked to your LinkedIn on the **Sources** tab. When you or your **Job mail** schedule ask, Nod reads new mail from LinkedIn, hiring systems and the companies you applied to, using the connected Gmail app as a read:

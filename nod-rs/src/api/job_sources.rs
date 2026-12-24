@@ -600,47 +600,7 @@ pub fn candidate_from(row: &Value, detail: &str) -> Result<Candidate, String> {
 }
 
 pub fn ensure_company(store: &Store, owner: &str, name: &str) -> Option<String> {
-    let name = clean(name, 160);
-    if placeholder_company(&name) {
-        return None;
-    }
-    let key = company_key(&name);
-    if key.is_empty() {
-        return None;
-    }
-    let existing = store
-        .matching_field("job_companies", "key", std::slice::from_ref(&key))
-        .into_iter()
-        .find(|company| {
-            company
-                .get("owner")
-                .and_then(Value::as_str)
-                .is_none_or(|value| value.is_empty() || value == owner)
-        });
-    if let Some(company) = existing {
-        return Some(text(&company, "id"));
-    }
-    let id = uuid();
-    let now = iso_now();
-    store
-        .put(
-            "job_companies",
-            &id,
-            &json!({
-                "id": id,
-                "owner": owner,
-                "name": name,
-                "key": key,
-                "status": "auto",
-                "linkedinSlug": "",
-                "careersUrl": Value::Null,
-                "revision": 0,
-                "createdAt": now,
-                "updatedAt": now
-            }),
-        )
-        .ok()?;
-    Some(id)
+    super::job_companies::join(store, owner, name, None)
 }
 
 pub(super) fn import_guard() -> std::sync::MutexGuard<'static, ()> {

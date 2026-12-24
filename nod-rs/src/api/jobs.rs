@@ -1,5 +1,5 @@
 use super::job_openings::{self, OpeningInputs};
-use super::job_postings;
+use super::{job_companies, job_postings};
 use super::{Ctx, Reply, preferences_state, text};
 use crate::db::Store;
 use crate::util::{iso_now, parse_iso, uuid};
@@ -2026,7 +2026,7 @@ pub(super) fn company_key(name: &str) -> String {
     words.join(" ")
 }
 
-fn short_name(name: &str) -> Option<(String, String)> {
+pub(super) fn short_name(name: &str) -> Option<(String, String)> {
     static SPLIT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i),\s+(?:now|formerly)\s+|\s+\(").expect("short name pattern")
     });
@@ -2036,7 +2036,7 @@ fn short_name(name: &str) -> Option<(String, String)> {
     (!key.is_empty() && key != employer_key(name)).then_some((short, key))
 }
 
-fn employer_key(name: &str) -> String {
+pub(super) fn employer_key(name: &str) -> String {
     if super::job_sources::placeholder_company(name) {
         String::new()
     } else {
@@ -2049,14 +2049,7 @@ pub(super) fn spoken_company(name: &str) -> String {
 }
 
 pub(super) fn company_named(store: &Store, owner: &str, name: &str) -> Option<String> {
-    let companies = owned_docs(store, "job_companies", owner);
-    let find = |key: String| {
-        companies
-            .iter()
-            .find(|company| !key.is_empty() && text(company, "key") == key)
-            .map(|company| text(company, "id"))
-    };
-    find(employer_key(name)).or_else(|| find(short_name(name)?.1))
+    job_companies::find(&owned_docs(store, "job_companies", owner), name, None).map(|(id, _)| id)
 }
 
 fn name_words(key: &str) -> Vec<String> {
@@ -2517,6 +2510,7 @@ fn company_summary(
             "id": id,
             "name": text(company, "name"),
             "linkedinUrl": company.get("linkedinSlug").and_then(Value::as_str).filter(|slug| !slug.is_empty()).map(|slug| format!("https://www.linkedin.com/company/{}/", crate::util::url_encode_component(slug))),
+            "aliases": job_companies::alias_names(company),
             "peopleLink": people_link(company),
             "careersUrl": company.get("careersUrl").cloned().unwrap_or(Value::Null),
             "openPostings": open_postings,
@@ -2601,7 +2595,9 @@ fn summaries(
             };
             text(company, "name").to_lowercase().contains(search)
                 || (!company_key(search).is_empty()
-                    && text(company, "key").contains(&company_key(search)))
+                    && std::iter::once(text(company, "key"))
+                        .chain(job_companies::alias_keys(company))
+                        .any(|key| key.contains(&company_key(search))))
         })
         .map(|company| {
             let company_id = text(&company, "id");
@@ -5874,6 +5870,47 @@ mod tests {
 
     fn about(who: &str, job: &str, company: &str) -> String {
         format!("Hello {who}, about {job} at {company} (Data track).")
+    }
+
+    #[test]
+    fn two_names_of_a_company_join_split_and_merge() {
+        let search = Search::new(json!([]), "Hello {company}");
+        let join = |name: &str| {
+            crate::api::job_sources::ensure_company(&search.store, crate::api::OWNER, name).unwrap()
+        };
+        let keep = join("Alias Example");
+        let renamed = "ALIAS EXAMPLE, now Renamed Example";
+        assert_eq!(join(renamed), keep);
+        assert_eq!(join("Alias Example (Zedland)"), keep);
+        assert_ne!(join("Alias Example Labs"), keep);
+        let found = search.ok("GET", "/api/jobs/companies", Value::Null);
+        assert!(found.is_object());
+        let post = |id: &str, what: &str, body: Value| {
+            search.request("POST", &format!("/api/jobs/companies/{id}/{what}"), body)
+        };
+        assert_eq!(post(&keep, "apart", json!({ "name": "Never Saved" })).status, 404);
+        assert_eq!(post(&keep, "apart", json!({ "name": renamed })).status, 200);
+        let other = join(renamed);
+        assert_ne!(other, keep);
+        assert_eq!(join(renamed), other);
+
+        let (person, second) = search.invite("sam", "Second Example");
+        let posting = search.job(&second, "Analyst", 4.0, "full");
+        search.set("job_companies", &second, "applySessionId", json!("chat"));
+        search.set("job_companies", &second, "applyStartedAt", json!(iso_now()));
+        assert_eq!(post(&keep, "merge", json!({ "from": second })).status, 409);
+        search.set("job_companies", &second, "applySessionId", Value::Null);
+        assert_eq!(post(&keep, "merge", json!({ "from": keep })).status, 400);
+        search.set("job_companies", &second, "owner", json!("other"));
+        assert_eq!(post(&keep, "merge", json!({ "from": second })).status, 404);
+        search.set("job_companies", &second, "owner", json!(crate::api::OWNER));
+        let merged = post(&keep, "merge", json!({ "from": second }));
+        assert_eq!(merged.status, 200, "{:?}", merged.body);
+        assert_eq!(merged.body["people"][0]["id"], json!(person));
+        assert_eq!(merged.body["postings"][0]["id"], json!(posting));
+        assert!(merged.body["aliases"].as_array().unwrap().contains(&json!("Second Example")));
+        assert!(search.store.get("job_companies", &second).is_none());
+        assert_eq!(join("Second Example"), keep);
     }
 
     #[test]

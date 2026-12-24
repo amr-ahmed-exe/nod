@@ -130,3 +130,73 @@ function AddPersonForm({
     </form>
   );
 }
+
+export function MergeCompany({
+  company,
+  busy,
+  onMerge,
+}: {
+  company: { id: string; name: string };
+  busy: boolean;
+  onMerge(from: string): void;
+}) {
+  const [open, setOpen] = useState(false);
+  return open ? (
+    <MergeForm company={company} busy={busy} onMerge={onMerge} onClose={() => setOpen(false)} />
+  ) : (
+    <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(true)}>
+      {uiText('jobs.merge')}
+    </Button>
+  );
+}
+
+function MergeForm({
+  company,
+  busy,
+  onMerge,
+  onClose,
+}: {
+  company: { id: string; name: string };
+  busy: boolean;
+  onMerge(from: string): void;
+  onClose(): void;
+}) {
+  const [from, setFrom] = useState('');
+  const known = usePageData<JobCompaniesView>(everyCompany);
+  const others = (known.data?.companies ?? [])
+    .filter((entry) => entry.id !== company.id)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const other = others.find((entry) => entry.id === from);
+  return (
+    <div className="form-stack jobs-merge">
+      <Field label={uiText('jobs.merge_label')} hint={uiText('jobs.merge_hint')}>
+        <select className="input" value={from} onChange={(event) => setFrom(event.target.value)}>
+          <option value="">{uiText('jobs.choose_company')}</option>
+          {others.map((entry) => (
+            <option key={entry.id} value={entry.id}>
+              {entry.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <div className="jobs-actions">
+        <Button
+          size="sm"
+          variant="destructive"
+          disabled={busy || !other}
+          onClick={() => {
+            onClose();
+            onMerge(from);
+          }}
+        >
+          {other
+            ? uiText('jobs.merge_into', { other: other.name, name: company.name })
+            : uiText('jobs.merge')}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>
+          {uiText('common.cancel')}
+        </Button>
+      </div>
+    </div>
+  );
+}

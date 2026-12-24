@@ -134,6 +134,7 @@ export type JobDraft = {
 export type JobCompany = {
   id: string;
   name: string;
+  aliases: string[];
   linkedinUrl: string | null;
   peopleLink: JobPeopleLink;
   careersUrl: string | null;
