@@ -4239,6 +4239,9 @@ where
             && through_service
             && let Some(notice) = super::apps::service_pause_notice()
         {
+            if is_schedule_run && let Ok(mut unread) = unread_apps.lock() {
+                unread.insert(cid.to_string(), app_unread(&text(&conn, "name"), &notice));
+            }
             return tool_error(notice);
         }
         let workspace = super::app_files::ThreadWorkspace { live, thread };
@@ -5010,6 +5013,15 @@ where
                 super::apps::search_connected_tools(store, super::OWNER, &q, filter, false)
             };
             let mut res = res;
+            if is_schedule_run && let Ok(mut unread) = unread_apps.lock() {
+                match res.get("error").and_then(Value::as_str) {
+                    Some(error) => unread.insert(
+                        "SEARCH_TOOLS".to_string(),
+                        app_unread("The connected apps search", error),
+                    ),
+                    None => unread.remove("SEARCH_TOOLS"),
+                };
+            }
             if limited {
                 super::phone_turn::without_local_apps(store, &mut res);
             }
