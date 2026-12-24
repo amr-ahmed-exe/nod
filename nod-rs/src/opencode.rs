@@ -26,7 +26,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const PROVIDER: &str = "opencode-cli";
 pub const DEFAULT_MODEL: &str = "opencode/deepseek-v4.1-flash-free";
 pub const NOT_HERE: &str = "OpenCode works only in your own chats with Nod and its bots, and in schedules and background tasks, in the Nod desktop app. It cannot run phone chats, group chats, work handed to a bot or Nod's own small jobs. Choose another model for this or add a backup.";
-const UNATTENDED_NOTE: &str = "[This is a scheduled run or a background task, so nobody is there to answer a card. Your own file, search, web and command tools are off: use only nod_browser and nod_browser_run. A step that needs the owner's approval is refused. Say what was not done and why.]";
+const UNATTENDED_NOTE: &str = "[This is a scheduled run or a background task, so nobody is there to answer a card. Your own file, search, web and command tools are off: use only nod_browser and nod_browser_run. A step that needs the owner's approval is refused. Say what was not done and why. If the work needs email, apps, Nod's files or memory, or this computer's files or commands, do not guess or do part of it: answer only NOD_NEEDS_OTHER_TOOLS.]";
+const NEEDS_OTHER_TOOLS: &str = "NOD_NEEDS_OTHER_TOOLS";
 pub const BROWSER_TOOLS: [&str; 2] = ["browser", "browser_run"];
 const ZERO_RETENTION: [&str; 3] = [
     "opencode/deepseek-v4.1-flash-free",
@@ -532,6 +533,10 @@ fn acquire<E: FnMut(StreamEvent<'_>)>(
         }
         std::thread::sleep(POLL);
     }
+}
+
+fn lacks_tools(chat: &Chat<'_>) -> String {
+    crate::api::owner_language::of_thread(chat.store, chat.thread).say("opencode.lacks_tools", &[])
 }
 
 fn ended(program: &Program) -> Failure {
@@ -1265,11 +1270,16 @@ where
         }
         None => return Err(failed("OpenCode gave no reason for ending.".to_string())),
     }
-    if heard.text.trim().is_empty() && heard.calls == 0 {
+    let silent = heard.text.trim().is_empty() && heard.calls == 0;
+    if chat.unattended
+        && (heard.text.contains(NEEDS_OTHER_TOOLS) || (silent && heard.refused.is_some()))
+    {
+        let mut failure = failed(lacks_tools(chat));
+        failure.emitted = false;
+        return Err(failure);
+    }
+    if silent {
         return Err(failed(match &heard.refused {
-            Some(tool) if chat.unattended => format!(
-                "OpenCode asked to use {tool} and gave no answer. Nobody is there to answer a card in scheduled or background work, so Nod refused it."
-            ),
             Some(tool) => format!(
                 "OpenCode asked to use {tool}, which Nod does not allow, and gave no answer."
             ),
@@ -1313,9 +1323,11 @@ where
                 service_words(reason, &[&program.password])
             )))
         } else if heard.asked > turn.most_calls {
-            Some(Failure::new(
-                "OpenCode kept asking for tools Nod does not allow, so Nod stopped it.",
-            ))
+            Some(Failure::new(if chat.unattended {
+                lacks_tools(chat)
+            } else {
+                "OpenCode kept asking for tools Nod does not allow, so Nod stopped it.".to_string()
+            }))
         } else if last_heard.elapsed() >= SILENCE_LIMIT {
             Some(Failure::new(
                 "OpenCode sent nothing for 3 minutes, so Nod stopped it.",
@@ -1513,6 +1525,10 @@ async function prompt(blocks) {
       outcomes.push(name + (JSON.stringify(reply.body).includes('approval_required') ? ':card' : ':open'));
     }
     chunk(outcomes.join(' '));
+    return end('end_turn');
+  }
+  if (word === 'lacking') {
+    chunk('NOD_NEEDS_OTHER_TOOLS');
     return end('end_turn');
   }
   if (word === 'crash') {

@@ -2277,7 +2277,9 @@ fn prefer_idle<E: FnMut(StreamEvent<'_>)>(
         return;
     }
     chain[1..].iter().for_each(warm);
-    let Some(next) = (1..chain.len()).find(|index| !full(&chain[*index])) else {
+    let Some(next) = (1..chain.len())
+        .find(|index| chain[*index].provider != crate::opencode::PROVIDER && !full(&chain[*index]))
+    else {
         return;
     };
     let skip = model_health::Skip {
@@ -2750,6 +2752,15 @@ where
             return Err(crate::opencode::NOT_HERE.to_string());
         }
     }
+    let follows_chat = program.is_some_and(|chat| chat.unattended)
+        && primary_override.is_none_or(Value::is_null)
+        && primary.provider == crate::opencode::PROVIDER;
+    let primary = if follows_chat {
+        chain.sort_by_key(|candidate| candidate.provider == crate::opencode::PROVIDER);
+        chain[0].clone()
+    } else {
+        primary
+    };
 
     let mut errors: Vec<String> = Vec::new();
     let mut route = model_health::Route::default();
