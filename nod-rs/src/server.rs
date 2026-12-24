@@ -353,6 +353,7 @@ impl LocalServer {
 
     pub fn start_scheduler(&self) {
         crate::api::schedules::start_scheduler(Arc::clone(&self.store), Arc::clone(&self.live));
+        crate::api::account::start_catalog_refresh(Arc::clone(&self.store), Arc::clone(&self.live));
     }
 
     pub fn bootstrap_url(&self, next_path: &str) -> String {
