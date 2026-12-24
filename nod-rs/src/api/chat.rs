@@ -6757,11 +6757,8 @@ mod tests {
         handle.join().unwrap().pop().unwrap_or_default()
     }
 
-    fn without_a_connection_service() -> std::sync::MutexGuard<'static, ()> {
-        crate::api::apps::tests::PROXY_TEST_ENV_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    fn without_a_connection_service() -> crate::api::apps::tests::ServiceGuard {
+        crate::api::apps::tests::service_guard()
     }
 
     #[test]

@@ -231,8 +231,11 @@ mod tests {
         Proxy(child, port)
     }
 
-    fn ask(proxy: &Proxy, request: &str) -> String {
-        let mut stream = TcpStream::connect(("127.0.0.1", proxy.1)).unwrap();
+    fn connect(proxy: &Proxy) -> TcpStream {
+        TcpStream::connect(("127.0.0.1", proxy.1)).unwrap()
+    }
+
+    fn ask(mut stream: TcpStream, request: &str) -> String {
         stream
             .set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
@@ -284,11 +287,10 @@ mod tests {
             return;
         };
         let proxy = start(python, &["registry.npmjs.org"]);
-        let held: Vec<TcpStream> = (0..12)
-            .map(|_| TcpStream::connect(("127.0.0.1", proxy.1)).unwrap())
-            .collect();
+        let held: Vec<TcpStream> = (0..12).map(|_| connect(&proxy)).collect();
+        let over = connect(&proxy);
         std::thread::sleep(Duration::from_millis(500));
-        let answer = ask(&proxy, "CONNECT registry.npmjs.org:443 HTTP/1.1\r\n\r\n");
+        let answer = ask(over, "CONNECT registry.npmjs.org:443 HTTP/1.1\r\n\r\n");
         assert!(answer.contains("503"), "{answer}");
         drop(held);
     }
@@ -311,7 +313,7 @@ mod tests {
             "POST https://registry.npmjs.org/ HTTP/1.1\r\n\r\n",
             "CONNECT localhost:443 HTTP/1.1\r\n\r\n",
         ] {
-            let answer = ask(&proxy, request);
+            let answer = ask(connect(&proxy), request);
             assert!(answer.contains("403"), "{request:?} -> {answer}");
         }
     }

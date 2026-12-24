@@ -859,7 +859,8 @@ mod tests {
     #[test]
     fn changes_older_than_the_listed_turns_stay_until_the_chat_is_shortened_past_them() {
         let store = Store::open_in_memory().unwrap();
-        let at = |seconds: i64| iso(now() - chrono::Duration::seconds(seconds));
+        let started = now();
+        let at = |seconds: i64| iso(started - chrono::Duration::seconds(seconds));
         for index in 0..60_i64 {
             let id = format!("turn-{index:02}");
             store
