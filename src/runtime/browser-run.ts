@@ -409,6 +409,10 @@ function buildAction(
       };
     }
     case 'press': {
+      if (typeof args[1] === 'string')
+        throw new Error(
+          "press takes only a key, such as page.press('Enter'), and sends it to the focused control. Click or fill the control first.",
+        );
       const key = asString(args[0], 'key');
       const opts = optObj(args[1]);
       const waitMs = asOptionalNumber(opts.waitMs);

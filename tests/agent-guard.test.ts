@@ -3501,6 +3501,14 @@ test('browser_run executes multi-step scripts with isolation, Trust checks, diff
         }),
       );
       assert.match(lateHandled, /handled later/);
+      const actedBeforeSelectorPress = acted.length;
+      await assert.rejects(
+        call(tools, 'browser_run', {
+          code: `await page.press('#query', 'Enter');`,
+        }),
+        /press takes only a key/,
+      );
+      assert.equal(acted.length, actedBeforeSelectorPress);
       const actedBeforeThrow = acted.length;
       await assert.rejects(
         call(tools, 'browser_run', {
