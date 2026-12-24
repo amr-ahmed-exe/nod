@@ -9,9 +9,15 @@ import {
   watchBrowserNotificationFocus,
 } from '../lib/browser-notifications';
 import { uiText } from '../lib/chat-language';
-import { desktopSettingsAvailable, notifyDesktopReply } from '../lib/desktop';
+import { desktopSettingsAvailable, type DesktopWindow } from '../lib/desktop';
 import { sessionStore } from '../lib/session';
 import { usePageData } from './use-page-data';
+
+function notifyDesktopReply() {
+  void (window as DesktopWindow).nodDesktop
+    ?.notifyReply?.(uiText('settings.nod_has'))
+    .catch(() => {});
+}
 
 export function useBrowserNotifications(ownerId: string, state: AppState | null) {
   const { data: preferences } = usePageData<AccountPreferences>('/api/preferences');
@@ -67,8 +73,7 @@ export function useBrowserNotifications(ownerId: string, state: AppState | null)
     scope.initialized = true;
     while (scope.seen.size > 1000) scope.seen.delete(scope.seen.values().next().value!);
     if (desktopSettingsAvailable()) {
-      if (newest && preferences && !browserNotificationQuietTime(preferences))
-        notifyDesktopReply(uiText('settings.nod_has'));
+      if (newest && preferences && !browserNotificationQuietTime(preferences)) notifyDesktopReply();
       return;
     }
     if (!browserNotificationStatus(ownerId).enabled) scope.pending = undefined;
@@ -113,8 +118,7 @@ export function useBrowserNotifications(ownerId: string, state: AppState | null)
     if (!previous) return;
     if (desktopSettingsAvailable()) {
       const newer = [...latest].some(([botId, at]) => (previous.get(botId) ?? '') < at);
-      if (newer && preferences && !browserNotificationQuietTime(preferences))
-        notifyDesktopReply(uiText('settings.nod_has'));
+      if (newer && preferences && !browserNotificationQuietTime(preferences)) notifyDesktopReply();
       return;
     }
     if (!browserNotificationStatus(ownerId).enabled) return;

@@ -102,7 +102,7 @@ export type DesktopFileResult = { name: string; saved: boolean; note?: string };
 export type DesktopFileSaved =
   { ok: true; key: string; name: string } | { ok: false; message: string };
 
-type DesktopWindow = Window & {
+export type DesktopWindow = Window & {
   nodDesktop?: {
     fileAction?(id: string, action: 'save' | 'open' | 'show'): Promise<DesktopFileResult>;
     onFileSaved?(listener: (saved: DesktopFileSaved) => void): () => void;
@@ -226,10 +226,6 @@ export function desktopSetup() {
 
 export function completeDesktopPreferences() {
   return localRuntime().completePreferences();
-}
-
-export function notifyDesktopReply(body: string) {
-  void (window as DesktopWindow).nodDesktop?.notifyReply?.(body).catch(() => {});
 }
 
 export function desktopSettingsAvailable() {
