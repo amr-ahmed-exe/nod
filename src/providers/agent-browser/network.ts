@@ -2,6 +2,7 @@ import * as dns from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import { createServer, request, type OutgoingHttpHeaders } from 'node:http';
 import { connect, isIP, type LookupFunction, type Socket } from 'node:net';
+import { browserErrorMessage } from '../../shared/browser-errors.ts';
 import { isPublicIpv4Address } from '../../shared/public-address.ts';
 
 export type AddressResolver = (host: string) => Promise<Array<{ address: string; family: number }>>;
@@ -34,6 +35,12 @@ function preferIpv4(addresses: Array<{ address: string; family: number }>) {
   return [...addresses].sort((left, right) => left.family - right.family);
 }
 
+class PrivateAddressError extends Error {
+  constructor() {
+    super('Private network destinations are blocked.');
+  }
+}
+
 async function resolveAddresses(
   hostname: string,
   resolver: AddressResolver,
@@ -46,8 +53,15 @@ async function resolveAddresses(
     !addresses.length ||
     (!privateNetwork && addresses.some((item) => !isPublicAddress(item.address)))
   )
-    throw new Error('Private network destinations are blocked.');
+    throw new PrivateAddressError();
   return preferIpv4(addresses);
+}
+
+export function privateAddress(hostname: string): Promise<boolean> {
+  return resolveAddresses(hostname, systemResolver).then(
+    () => false,
+    (error) => error instanceof PrivateAddressError,
+  );
 }
 
 const connectResolver: AddressResolver = (host) =>
@@ -161,9 +175,13 @@ export function createBrowserProxy(
             outgoing.end();
           });
           incoming.pipe(upstream);
-        } catch {
-          outgoing.writeHead(400);
-          outgoing.end('Invalid browser request.');
+        } catch (error) {
+          outgoing.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+          outgoing.end(
+            error instanceof PrivateAddressError
+              ? browserErrorMessage('browser_address_refused')
+              : 'Invalid browser request.',
+          );
         }
       });
       server.on('connect', async (incoming, socket, head) => {

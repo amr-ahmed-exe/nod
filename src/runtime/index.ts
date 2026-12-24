@@ -95,7 +95,8 @@ export function classifyToolFailure(
   if (browser) {
     if (browser.code === 'browser_click_intercepted') return 'click_intercepted';
     if (browser.code === 'browser_target_changed') return 'page_changed';
-    if (browser.code === 'browser_navigation_failed') return 'navigation_failed';
+    if (browser.code === 'browser_navigation_failed' || browser.code === 'browser_address_refused')
+      return 'navigation_failed';
     if (browser.code === 'browser_action_failed') return 'action_rejected';
     if (browser.code === 'browser_not_open') return 'no_page';
     if (browser.code === 'browser_wait_condition_required') return 'wait_condition';

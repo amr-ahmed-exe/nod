@@ -40,6 +40,7 @@ import {
 } from '../src/web/components/attachment-frame.tsx';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createAgentBrowserComputer } from '../src/providers/agent-browser/index.ts';
+import { browserErrorMessage } from '../src/shared/browser-errors.ts';
 
 async function markup(element: ReturnType<typeof createElement>) {
   const { prelude } = await prerender(element);
@@ -666,6 +667,17 @@ test('the browser proxy refuses private network destinations, including names th
     reply.resume();
     return reply.statusCode;
   };
+  const page = async (proxy: ReturnType<typeof createBrowserProxy>, target: string) => {
+    const { hostname, port: proxyPort } = new URL(await proxy.url());
+    const sent = request({ host: hostname, port: proxyPort, path: target });
+    const response = once(sent, 'response');
+    sent.end();
+    const [reply] = (await response) as [import('node:http').IncomingMessage];
+    reply.setEncoding('utf8');
+    let body = '';
+    for await (const chunk of reply) body += chunk;
+    return body;
+  };
   try {
     for (const target of [
       `http://127.0.0.1:${port}/`,
@@ -680,6 +692,10 @@ test('the browser proxy refuses private network destinations, including names th
       assert.equal(await status(guarded, target), 400, target);
     assert.equal(await status(mixed, 'http://rebind.example/'), 400);
     assert.equal(await status(mixed, 'rebind.example:443'), 400);
+    assert.equal(
+      await page(guarded, 'http://rebind.example/'),
+      browserErrorMessage('browser_address_refused'),
+    );
     assert.equal(reached, 0);
     assert.equal(await status(open, `http://127.0.0.1:${port}/`), 200);
     assert.equal(reached, 1);
@@ -689,6 +705,27 @@ test('the browser proxy refuses private network destinations, including names th
     await open.dispose();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('opening a private address names the rule that refused it and starts no browser', async () => {
+  const profile = await mkdtemp(join(tmpdir(), 'nod-private-address-'));
+  const commands: string[][] = [];
+  const computer = createAgentBrowserComputer({
+    dataRoot: profile,
+    headless: true,
+    run: async (_executable, args) => {
+      commands.push(args);
+      return { exitCode: 1, stdout: '', stderr: '' };
+    },
+  });
+  try {
+    await assert.rejects(computer.act('thread', { action: 'open', url: 'https://127.0.0.1/' }), {
+      code: 'browser_address_refused',
+    });
+    assert.deepEqual(commands, []);
+  } finally {
+    await rm(profile, { recursive: true, force: true });
   }
 });
 

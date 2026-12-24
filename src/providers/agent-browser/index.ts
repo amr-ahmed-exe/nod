@@ -26,7 +26,7 @@ import { isEnterKey } from '../../shared/browser-keys.ts';
 import type { BrowserHandoffInput } from '../../shared/browser-handoff.ts';
 import { threadIdentity } from '../../ports/thread-identity.ts';
 import { runProcess, serviceEnvironment } from '../process.ts';
-import { createBrowserProxy, browserUrl } from './network.ts';
+import { createBrowserProxy, browserUrl, privateAddress } from './network.ts';
 import { credentialFields } from './credentials.ts';
 import { openDevtools } from './devtools.ts';
 import { watchBrowser } from './browser-watch.ts';
@@ -1370,6 +1370,8 @@ export function createAgentBrowserComputer(options: {
       signal?.throwIfAborted();
       if (input.action === 'open') {
         const url = browserUrl(input.url ?? '');
+        if (!privateNetwork && (await privateAddress(url.hostname)))
+          throw new BrowserActionError('browser_address_refused');
         if (state.closing || disposed) throw new BrowserLockedError();
         signal?.throwIfAborted();
         const resumeUrl = new URL(url);

@@ -3,6 +3,8 @@ const browserErrors = {
     'The click was not performed because another element covers the target. Inspect the page again and dismiss the covering dialog or choose another visible control before retrying.',
   browser_navigation_failed:
     'The website did not load successfully. Open another public page or retry navigation later; taking screenshots cannot recover a failed page.',
+  browser_address_refused:
+    'Nod did not open that address: it is private or local, and the browser reaches only public websites. Use a public address.',
   browser_action_failed:
     'The page did not accept that browser action. Take a fresh snapshot and use a current control.',
   browser_dialog_open:
