@@ -67,6 +67,7 @@ pub struct UpdateManager {
     current_version: String,
     state: Mutex<UpdateState>,
     listener: Mutex<Option<StatusListener>>,
+    before_apply: Mutex<Option<Box<dyn Fn() + Send>>>,
     busy: AtomicBool,
     updates_dir: PathBuf,
     signing_key: [u8; 32],
@@ -80,6 +81,7 @@ impl UpdateManager {
             current_version: env!("NOD_DESKTOP_VERSION").to_string(),
             state: Mutex::new(UpdateState::default()),
             listener: Mutex::new(None),
+            before_apply: Mutex::new(None),
             busy: AtomicBool::new(false),
             updates_dir,
             signing_key: update_signing_key(),
@@ -89,6 +91,12 @@ impl UpdateManager {
     pub fn set_listener(&self, cb: StatusListener) {
         if let Ok(mut guard) = self.listener.lock() {
             *guard = Some(cb);
+        }
+    }
+
+    pub fn set_before_apply(&self, action: Box<dyn Fn() + Send>) {
+        if let Ok(mut guard) = self.before_apply.lock() {
+            *guard = Some(action);
         }
     }
 
@@ -241,6 +249,11 @@ impl UpdateManager {
         }
         let current_exe = std::env::current_exe()
             .map_err(|e| format!("Could not resolve current executable: {e}"))?;
+        if let Ok(guard) = self.before_apply.lock()
+            && let Some(action) = guard.as_ref()
+        {
+            action();
+        }
         spawn_self_replace(&current_exe, &staged)
     }
 
@@ -838,6 +851,7 @@ mod tests {
             current_version: "0.1.0".to_string(),
             state: Mutex::new(UpdateState::default()),
             listener: Mutex::new(None),
+            before_apply: Mutex::new(None),
             busy: AtomicBool::new(false),
             updates_dir,
             signing_key: *keys.pk,
@@ -995,6 +1009,7 @@ mod tests {
             current_version: "0.1.0".to_string(),
             state: Mutex::new(UpdateState::default()),
             listener: Mutex::new(None),
+            before_apply: Mutex::new(None),
             busy: AtomicBool::new(false),
             updates_dir,
             signing_key: *keys.pk,
