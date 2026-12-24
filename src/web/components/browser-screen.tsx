@@ -93,14 +93,14 @@ export function BrowserScreen({
             payload?.code === 'browser_not_open'
               ? screenStates.closed
               : message
-              ? () => message
-              : response.status === 423
-                ? screenStates.none
-                : response.status === 404
-                  ? screenStates.missing
-                  : response.ok
-                    ? screenStates.reconnecting
-                    : screenStates.unavailable,
+                ? () => message
+                : response.status === 423
+                  ? screenStates.none
+                  : response.status === 404
+                    ? screenStates.missing
+                    : response.ok
+                      ? screenStates.reconnecting
+                      : screenStates.unavailable,
           );
         } else {
           const bytes = await response.blob();
