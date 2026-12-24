@@ -53,6 +53,7 @@ pub mod jobs;
 pub mod local_files;
 pub mod locale;
 mod mail_hint;
+mod mail_patience;
 pub mod mail_screen;
 mod mail_verdicts;
 pub mod manage_apps;
