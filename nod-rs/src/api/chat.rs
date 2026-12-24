@@ -1183,6 +1183,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
         stop_work(ctx.store, ctx.live.as_ref(), &thread);
         compaction::forget(ctx.store, &thread);
         crate::opencode::forget(ctx.store, &thread);
+        super::ego_browser::forget(&thread);
         set_thread_meta(
             ctx.store,
             &thread,
@@ -8034,6 +8035,7 @@ mod tests {
         let _program = crate::opencode::test_support::fake();
         let copy = json!({ "threadId": "thread-clear", "sessionId": "ses_old", "gone": false });
         store.put("opencode_sessions", "ses_old", &copy).unwrap();
+        crate::api::ego_browser::begin("thread-clear");
         let reply = crate::api::dispatch(&Ctx {
             method: "POST",
             path: "/api/messages",
@@ -8054,6 +8056,7 @@ mod tests {
         );
         let copy = store.get("opencode_sessions", "ses_old");
         assert!(copy.is_none_or(|copy| copy["gone"] == json!(true)));
+        assert!(!crate::api::ego_browser::active("thread-clear"));
 
         let state = crate::api::dispatch(&Ctx {
             method: "GET",
