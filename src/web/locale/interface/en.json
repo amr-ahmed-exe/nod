@@ -685,6 +685,7 @@
   "backup.confirm": "Your chats, memory and settings go back to this backup: {backup}. Nod first saves your current data as one more backup, then restarts. Schedules and proactive work come back paused, and waiting approvals and unsent replies are cancelled, so nothing runs twice.",
   "backup.restart": "Restore and restart",
   "backup.excluded": "Not included: files in Nod’s private computer and website sign-ins in its browser. Saved passwords and keys open only for this Windows account. Backups stay on this computer, so copy the folder elsewhere in case the disk fails. Chats in that copy are not encrypted.",
+  "backup.removed": "Uninstalling Nod and Remove all data delete these backups too. To keep them, copy the folder elsewhere first.",
   "backup.failed": "The last backup failed. {reason}",
   "backup.restored": "Your backup was restored. Schedules and proactive work are paused until you turn them on.",
   "backup.restore_failed": "Restoring did not finish. {reason}",

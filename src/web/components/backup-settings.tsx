@@ -124,6 +124,7 @@ export function BackupSettings() {
         )}
       </div>
       <p className="field-hint">{uiText('backup.excluded')}</p>
+      <p className="field-hint">{uiText('backup.removed')}</p>
       {error && <Notice onDismiss={() => setError('')}>{error}</Notice>}
     </section>
   );
