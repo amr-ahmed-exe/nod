@@ -106,6 +106,10 @@ try {
   const chromiumBin = await docker(['exec', name, 'sh', '-c', 'command -v chromium']);
   assert.match(chromiumBin, /\/chromium$/);
   await docker(['exec', name, '/app/src/providers/container-browser/chromium.sh', '--version']);
+  assert.ok(
+    await docker(['exec', name, 'fc-list', ':lang=ar', 'family']),
+    'The browser image must have a font for Arabic text.',
+  );
   const xvfbBin = await docker(['exec', name, 'sh', '-c', 'command -v Xvfb']);
   assert.match(xvfbBin, /\/Xvfb$/);
   await docker(['exec', name, 'sh', '-c', 'Xvfb -help 2>&1 | head -n 1 || true']);
