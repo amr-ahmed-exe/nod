@@ -1124,6 +1124,34 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_program_that_is_running_can_be_replaced() {
+        let keys = test_keys();
+        let (mgr, root) = manager_with_staged(&keys, "0.99.0", b"new-program");
+        let program = root.join("nod.exe");
+        fs::copy(
+            crate::runtime::windows::system32().join("PING.EXE"),
+            &program,
+        )
+        .unwrap();
+        let mut running = std::process::Command::new(&program)
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let applied = mgr.apply_on_exit(&program, Moment::Quit);
+        let still_running = running.try_wait().unwrap().is_none();
+        let _ = running.kill();
+        let _ = running.wait();
+        assert!(applied);
+        assert!(still_running);
+        assert_eq!(fs::read(&program).unwrap(), b"new-program");
+        remove_replaced(&program);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_failed_replacement_leaves_the_old_program_and_is_tried_again() {
         let keys = test_keys();

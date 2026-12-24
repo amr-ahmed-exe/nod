@@ -389,9 +389,14 @@ impl RuntimeManager {
         };
         thread::spawn(move || {
             thread::sleep(CLEAN_UP_AFTER);
+            let paths = manager.paths_snapshot();
+            let identity = storage::identity_for(&paths.distribution);
             if manager.is_ready()
                 && !manager.updating_images()
-                && let Some(docker) = manager.docker_transport(&manager.paths_snapshot())
+                && let Some(docker) = manager.docker_transport(&paths)
+                && [workspace_container(&identity), browser_container(&identity)]
+                    .iter()
+                    .all(|name| health::container_running(&docker, name) == Ok(true))
             {
                 remove_stale_images(&mut docker_runner(&docker));
             }
