@@ -205,6 +205,11 @@ function declineLabel(approval: MessageApproval, language: ChatLanguage) {
   );
 }
 
+function ApprovalReason({ approval }: { approval: MessageApproval }) {
+  if (!approval.why) return null;
+  return <p className="approval-reason">{approval.why}</p>;
+}
+
 export function ApprovalChoiceCard({
   approval,
   disabled = false,
@@ -252,6 +257,7 @@ export function ApprovalChoiceCard({
         <div id={`${id}-question`} className="choice-card-title">
           {children}
         </div>
+        <ApprovalReason approval={approval} />
       </div>
       {state === 'pending' && !ended ? (
         <div className="choice-card-list" role="group" aria-labelledby={`${id}-question`}>
@@ -375,6 +381,7 @@ export function ApprovalCard({ approval, disabled = false, onAnswer, children }:
       }
     >
       {children}
+      <ApprovalReason approval={approval} />
       {approval.failure && (
         <p className="action-card-error" role="alert">
           {approval.failure}

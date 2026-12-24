@@ -33,6 +33,8 @@ Nod doesn't read your apps on its own, prepare private drafts in the background 
 
 **Stop** in chat ends the running turn and helps cancel queued or running turns in the thread. A schedule stays enabled unless you pause it.
 
+A stopped task's card says why: you stopped it, Nod stopped it from chat, or its bot was removed. When the task already had a result, the card shows the result, with the reason next to the time it stopped.
+
 `/clear` starts a fresh chat and workspace for the same bot. Schedules stay configured and appear on the same page. Previous runs stay in Usage and chat search.
 
 Reset the whole profile with **Remove all data** in **Settings → Privacy & data**. See [Your data and privacy](/trust/privacy/).

@@ -3939,6 +3939,24 @@ fn last_channel_target(store: &Store) -> Option<Inbound> {
     best.map(|(_, target)| target)
 }
 
+pub fn delivery_of(store: &Store, message_id: &str) -> Value {
+    if message_id.is_empty() {
+        return Value::Null;
+    }
+    let Some(row) = store.get(OUTBOX, message_id) else {
+        return json!({ "target": "web", "result": "not_routed", "reason": null });
+    };
+    let result = match pointer_text(&row, "/state").as_str() {
+        "sent" => "sent",
+        "uncertain" => "not_confirmed",
+        "failed" if pointer_text(&row, "/nextAttemptAt").is_empty() => "blocked",
+        _ => "waiting",
+    };
+    let reason = (result == "blocked")
+        .then(|| super::schedules::redact_failure(&pointer_text(&row, "/lastError")));
+    json!({ "target": pointer_text(&row, "/provider"), "result": result, "reason": reason })
+}
+
 pub fn queue_proactive(store: &Store, message_id: &str, text: &str) {
     let Some(target) = last_channel_target(store) else {
         return;
@@ -5284,6 +5302,22 @@ mod tests {
         assert!(!pointer_text(&row, "/lastError").contains("test-token"));
         assert!(row["nextAttemptAt"].is_string());
         drop(mock);
+        assert_eq!(delivery_of(&store, &sent)["result"], json!("sent"));
+        assert_eq!(delivery_of(&store, &sent)["target"], json!("telegram"));
+        assert_eq!(delivery_of(&store, &refused)["result"], json!("waiting"));
+        store
+            .patch(OUTBOX, &refused, &json!({ "nextAttemptAt": null }))
+            .unwrap();
+        let blocked = delivery_of(&store, &refused);
+        assert_eq!(blocked["result"], json!("blocked"));
+        assert!(
+            blocked["reason"]
+                .as_str()
+                .unwrap()
+                .contains("chat not found")
+        );
+        assert_eq!(delivery_of(&store, "none")["result"], json!("not_routed"));
+        assert!(delivery_of(&store, "").is_null());
 
         let broken = queue_text(&store, &target, "broken");
         let mock = mock_provider(502, "bad gateway");
@@ -5294,6 +5328,10 @@ mod tests {
         assert!(pointer_text(&store.get(OUTBOX, &broken).unwrap(), "/lastError").contains("502"));
         assert!(deliver_outbox(&store, &live, &broken).is_none());
         drop(mock);
+        assert_eq!(
+            delivery_of(&store, &broken)["result"],
+            json!("not_confirmed")
+        );
 
         let unconfirmed = queue_text(&store, &target, "unconfirmed");
         let mock = mock_provider(200, r#"{"ok":true,"result":{}}"#);

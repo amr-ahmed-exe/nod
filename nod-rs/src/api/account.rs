@@ -879,6 +879,139 @@ fn apply_owner_pricing(model: &mut Value, owner: Option<&Value>) {
     object.insert("pricing".to_string(), rates);
 }
 
+const CATALOG_REFRESH_SECONDS: i64 = 24 * 60 * 60;
+const CATALOG_RETRY_SECONDS: i64 = 60 * 60;
+const CATALOG_WAKE_SECONDS: u64 = 15 * 60;
+
+#[derive(Clone, Copy)]
+struct CatalogDue {
+    at: chrono::DateTime<chrono::Utc>,
+    failures: u32,
+}
+
+pub fn start_catalog_refresh(
+    store: std::sync::Arc<Store>,
+    live: std::sync::Arc<crate::server::Live>,
+) {
+    std::thread::spawn(move || {
+        let mut due = std::collections::HashMap::new();
+        loop {
+            let now = crate::util::now();
+            refresh_catalogs(&store, &live, &mut due, now, crate::llm::list_model_choices);
+            std::thread::sleep(std::time::Duration::from_secs(CATALOG_WAKE_SECONDS));
+        }
+    });
+}
+
+fn refreshed_daily(connection: &Value) -> bool {
+    let provider = text(connection, "provider");
+    text(connection, "status") == "connected"
+        && !super::claude_plan::is_plan_connection(connection)
+        && !super::chatgpt_plan::is_plan_connection(connection)
+        && !matches!(
+            provider.as_str(),
+            "compatible"
+                | "bifrost"
+                | "azure"
+                | "amazon-bedrock"
+                | "google-vertex"
+                | "elevenlabs"
+                | crate::opencode::PROVIDER
+        )
+        && (!text(connection, "keyEnc").is_empty() || !text(connection, "key").is_empty())
+}
+
+fn refresh_catalogs(
+    store: &Store,
+    live: &crate::server::Live,
+    due: &mut std::collections::HashMap<String, CatalogDue>,
+    now: chrono::DateTime<chrono::Utc>,
+    list: impl Fn(&str, &str, &Value) -> Result<Vec<crate::llm::ModelChoiceMeta>, String>,
+) {
+    let connections = super::models_state(store)["connections"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    due.retain(|id, _| connections.iter().any(|row| text(row, "id") == *id));
+    for connection in connections.iter().filter(|row| refreshed_daily(row)) {
+        let id = text(connection, "id");
+        let previous = due.get(&id).copied();
+        if previous.is_some_and(|previous| now < previous.at) {
+            continue;
+        }
+        let provider = text(connection, "provider");
+        let listed = super::model_connection_key(connection)
+            .and_then(|key| list(&provider, &key, connection))
+            .and_then(|models| {
+                if models.is_empty() {
+                    Err("The provider returned no models.".to_string())
+                } else {
+                    Ok(models)
+                }
+            });
+        let (wait, failures) = match listed {
+            Ok(models) => {
+                add_listed_models(store, live, connection, &models);
+                (CATALOG_REFRESH_SECONDS, 0)
+            }
+            Err(error) => {
+                let failures = previous.map_or(0, |previous| previous.failures) + 1;
+                eprintln!(
+                    "[Models] The daily model list check for {provider} failed: {}",
+                    crate::runtime::errors::Redactor::default().redact(&error, 300)
+                );
+                let wait = CATALOG_RETRY_SECONDS << (failures - 1).min(5);
+                (wait.min(CATALOG_REFRESH_SECONDS), failures)
+            }
+        };
+        let at = now + chrono::Duration::seconds(wait);
+        due.insert(id, CatalogDue { at, failures });
+    }
+}
+
+fn add_listed_models(
+    store: &Store,
+    live: &crate::server::Live,
+    connection: &Value,
+    listed: &[crate::llm::ModelChoiceMeta],
+) {
+    let mut state = super::models_state(store);
+    let Some(row) = state["connections"]
+        .as_array_mut()
+        .and_then(|rows| rows.iter_mut().find(|row| *row == connection))
+    else {
+        return;
+    };
+    let old = row["models"].as_array().cloned().unwrap_or_default();
+    let mut models: Vec<Value> = listed
+        .iter()
+        .map(|choice| {
+            let fresh = model_choice_json(choice);
+            match old.iter().find(|model| model["id"] == fresh["id"]) {
+                Some(model) => {
+                    let mut kept = model.clone();
+                    crate::db::merge(&mut kept, &fresh);
+                    kept
+                }
+                None => fresh,
+            }
+        })
+        .collect();
+    let unlisted: Vec<Value> = old
+        .iter()
+        .filter(|model| !models.iter().any(|fresh| fresh["id"] == model["id"]))
+        .cloned()
+        .collect();
+    models.extend(unlisted);
+    let unchanged = models.len() == old.len() && models.iter().all(|model| old.contains(model));
+    if unchanged {
+        return;
+    }
+    row["models"] = Value::Array(models);
+    store.set_setting("models", &state);
+    live.broadcast(&json!({ "type": "refresh" }));
+}
+
 fn keep_owner_pricing(previous: &Value, models: &mut [Value]) {
     if previous.get("provider").and_then(Value::as_str) != Some("compatible") {
         return;
@@ -1017,6 +1150,66 @@ mod tests {
     use super::*;
     use crate::db::Store;
     use std::sync::Arc;
+
+    #[test]
+    fn the_daily_model_check_only_adds_models_and_backs_off_after_a_failure() {
+        let store = Store::open_in_memory().unwrap();
+        let live = crate::server::Live::default();
+        let row = |id: &str, provider: &str| {
+            json!({ "id": id, "provider": provider, "status": "connected", "key": "k",
+                "models": [{ "id": "old", "name": "Old" }] })
+        };
+        let selection = json!({ "connectionId": "a", "modelId": "old", "effort": "low" });
+        store.set_setting(
+            "models",
+            &json!({ "connections": [row("a", "openai"), row("b", "compatible")], "selection": selection }),
+        );
+        let choice = |id: &str| crate::llm::ModelChoiceMeta {
+            id: id.to_string(),
+            name: id.to_uppercase(),
+            efforts: vec!["off"],
+            vision: None,
+            purpose: None,
+            context_window: 1000,
+            pricing: None,
+        };
+        let ids = |store: &Store| -> Vec<String> {
+            super::super::models_state(store)["connections"][0]["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|model| text(model, "id"))
+                .collect()
+        };
+        let calls = std::cell::Cell::new(0);
+        let start = crate::util::now();
+        let mut due = std::collections::HashMap::new();
+        let mut run = |minutes: i64, listed: Result<&str, &str>| {
+            let at = start + chrono::Duration::minutes(minutes);
+            refresh_catalogs(&store, &live, &mut due, at, |provider, _, _| {
+                assert_eq!(provider, "openai");
+                calls.set(calls.get() + 1);
+                listed.map(|id| vec![choice(id)]).map_err(str::to_string)
+            });
+            calls.get()
+        };
+        assert_eq!(run(0, Err("HTTP 500")), 1);
+        assert_eq!(run(30, Ok("new")), 1);
+        assert_eq!(run(60, Err("HTTP 500")), 2);
+        assert_eq!(run(150, Ok("new")), 2);
+        assert_eq!(ids(&store), ["old"]);
+        assert_eq!(run(180, Ok("new")), 3);
+        assert_eq!(ids(&store), ["new", "old"]);
+        assert_eq!(super::super::models_state(&store)["selection"], selection);
+        assert_eq!(run(1000, Ok("newer")), 3);
+        assert_eq!(run(1620, Ok("newer")), 4);
+        assert_eq!(ids(&store), ["newer", "new", "old"]);
+        let removed = super::super::models_state(&store)["connections"][0].clone();
+        store.set_setting("models", &json!({ "connections": [] }));
+        add_listed_models(&store, &live, &removed, &[choice("late")]);
+        assert_eq!(super::super::models_state(&store)["connections"], json!([]));
+        assert_eq!(run(5000, Ok("late")), 4);
+    }
 
     #[test]
     fn preferences_patch_rejects_invalid_zone_and_clock_values() {

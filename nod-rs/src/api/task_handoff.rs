@@ -909,6 +909,7 @@ pub fn stop_task(store: &Store, id: &str) {
     {
         let before = task.clone();
         task["state"] = json!("cancelled");
+        task["cancelReason"] = json!("nod_stopped");
         task["nextCheck"] = Value::Null;
         task["closedAt"] = json!(iso_now());
         task["updatedAt"] = json!(iso_now());
@@ -1658,10 +1659,9 @@ mod tests {
         settle_all(&store);
         call_with(&store, json!({ "action": "stop" }));
         assert!(retry("Try again with cheaper flights").is_error);
-        assert_eq!(
-            text(&store.get("tasks", &id).unwrap(), "state"),
-            "cancelled"
-        );
+        let stopped = store.get("tasks", &id).unwrap();
+        assert_eq!(text(&stopped, "state"), "cancelled");
+        assert_eq!(text(&stopped, "cancelReason"), "nod_stopped");
 
         call_with(
             &store,

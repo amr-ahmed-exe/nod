@@ -279,6 +279,18 @@ pub fn request(store: &Store, live: &Live, thread: &str, asked: &Asked) -> ToolE
     };
     let status = text(&view, "status");
     let body = if status == "pending" {
+        let reason = if asked.reach.removes_files {
+            "card.why.command_removes"
+        } else if internet == Internet::Full {
+            "card.why.command_internet"
+        } else if asked.plan() {
+            "card.why.command_plan"
+        } else if without_asking(store) {
+            "card.why.command_outside"
+        } else {
+            "card.why.command"
+        };
+        approvals::because(store, &text(&view, "id"), reason);
         live.broadcast(&json!({ "type": "refresh" }));
         json!({
             "ok": false,

@@ -1,5 +1,5 @@
 import { uiText } from './chat-language';
-import type { Task, TaskStatus } from '../../shared/contracts';
+import type { Task, TaskCancelReason, TaskStatus } from '../../shared/contracts';
 
 export const taskLabels: Record<TaskStatus, string> = {
   get queued() {
@@ -28,8 +28,22 @@ export const taskLabels: Record<TaskStatus, string> = {
   },
 };
 
+export const taskCancelReasons: Record<TaskCancelReason, string> = {
+  get owner_stopped() {
+    return uiText('work.cancel_owner_stopped');
+  },
+  get nod_stopped() {
+    return uiText('work.cancel_nod_stopped');
+  },
+  get bot_removed() {
+    return uiText('work.cancel_bot_removed');
+  },
+};
+
 export function taskHeadline(task: Task) {
-  if (task.status === 'done' || task.status === 'cancelled') return task.result || task.now;
+  if (task.status === 'done') return task.result || task.now;
+  if (task.status === 'cancelled')
+    return task.result || (task.cancelReason ? taskCancelReasons[task.cancelReason] : task.now);
   if (task.status === 'needs_you') return task.question ?? uiText('work.reply_3');
   if (task.status === 'failed') return uiText('work.failed');
   return task.now;
