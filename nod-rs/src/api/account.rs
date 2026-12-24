@@ -514,6 +514,7 @@ fn validate_preferences_patch(patch: &Value) -> Result<(), String> {
         "localFilesEnabled",
         "proactivePaused",
         "commandsWithoutAsking",
+        "approvalCheck",
     ] {
         if patch.get(key).is_some_and(|value| !value.is_boolean()) {
             return Err(format!("{key} must be true or false."));
@@ -531,6 +532,7 @@ fn preferences_view(store: &Store) -> Value {
     let mut view = preferences_state(store);
     let available = super::workspace_command::available();
     view["commandsAvailable"] = Value::Bool(available);
+    view["approvalCheckAvailable"] = Value::Bool(super::trust_review::available(store));
     if !available {
         view["commandsWithoutAsking"] = Value::Bool(false);
     }

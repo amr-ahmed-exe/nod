@@ -2517,6 +2517,16 @@ fn is_context_overflow_message(msg: &str) -> bool {
         || lower.contains("token limit")
 }
 
+pub fn can_answer_once(store: &Store, selection: &Value) -> bool {
+    let connections = crate::api::models_internal(store)
+        .get("connections")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    build_candidate(store, &connections, selection)
+        .is_ok_and(|candidate| candidate.provider != crate::opencode::PROVIDER)
+}
+
 pub fn complete_with_selection(
     store: &Store,
     primary_override: Option<&Value>,

@@ -341,6 +341,60 @@ pub(super) fn because(store: &Store, id: &str, reason: &str) {
     }
 }
 
+pub(super) fn check_failed(store: &Store, id: &str, reason: &str) {
+    if let Err(error) = store.patch(COLLECTION, id, &json!({ "checkFailed": reason })) {
+        eprintln!("Could not save why the approval check did not run: {error}");
+    }
+}
+
+pub(super) fn run_checked(
+    store: &Store,
+    live: &crate::server::Live,
+    id: &str,
+    quote: &str,
+) -> Result<Value, String> {
+    let quote = super::card_text::visible(quote)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let waiting = store
+        .get(COLLECTION, id)
+        .ok_or_else(|| "Approval not found.".to_string())?;
+    let lang = super::owner_language::of_thread(store, &text(&waiting, "threadId"));
+    let said = lang.say(
+        "approval.app.checked",
+        &[("step", &text(&waiting, "title"))],
+    );
+    store.patch(
+        COLLECTION,
+        id,
+        &json!({ "checkedQuote": quote, "summary": said }),
+    )?;
+    let receipt = store
+        .claim_approval_tx(id, crate::api::OWNER, None, None, None, None)
+        .map_err(|error| match error {
+            ApprovalClaimError::NotFound => "Approval not found.".to_string(),
+            ApprovalClaimError::Conflict(message) | ApprovalClaimError::Internal(message) => {
+                message
+            }
+        })?;
+    for message in store.matching_field("messages", "approvalId", &[id.to_string()]) {
+        store.patch("messages", &text(&message, "id"), &json!({ "text": said }))?;
+    }
+    let result = super::apps::execute_approved_tool(store, live, receipt.action());
+    let shown = result.clone();
+    finish(store, receipt, result).map_err(|(_, error)| error)?;
+    live.broadcast(&json!({ "type": "refresh" }));
+    shown.map(|mut outcome| {
+        let lost = outcome["uncertain"] == json!(true);
+        let error = text(&outcome, "error");
+        if lost && !error.contains("may have run") {
+            outcome["error"] = json!(format!("{error} The action may have run."));
+        }
+        outcome
+    })
+}
+
 pub(super) fn card_view(store: &Store, approval: &Value) -> Value {
     let status = text(approval, "status");
     let state = match status.as_str() {
@@ -367,7 +421,11 @@ pub(super) fn card_view(store: &Store, approval: &Value) -> Value {
     let why = approval["askReason"]
         .as_str()
         .or_else(|| ask_reason(store, &kind, &approval["action"]));
-    if let Some(why) = why {
+    if let Some(quote) = approval["checkedQuote"].as_str() {
+        view["why"] = json!(lang.say("card.why.checked", &[("quote", quote)]));
+    } else if let Some(reason) = approval["checkFailed"].as_str() {
+        view["why"] = json!(lang.say("card.why.check_failed", &[("reason", reason)]));
+    } else if let Some(why) = why {
         view["why"] = json!(lang.say(why, &[]));
     }
     if let Some(fields) = approval["action"]

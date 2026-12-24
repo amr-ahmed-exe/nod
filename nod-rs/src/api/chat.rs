@@ -1170,6 +1170,13 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
         user["cardChoice"] = json!(true);
         user["questionAnswer"] = json!({ "choiceIds": choice.chosen });
     }
+    if flag(&ctx.body, "typed", false)
+        && phone.is_none()
+        && !flag(&ctx.body, "fromAudio", false)
+        && (display_text.is_empty() || display_text == message_text)
+    {
+        user["ownerTyped"] = json!(true);
+    }
 
     if clear {
         stop_work(ctx.store, ctx.live.as_ref(), &thread);
@@ -4223,15 +4230,33 @@ where
             super::trust::Gate::Run => {}
             super::trust::Gate::Refuse(reason) => return tool_error(reason),
             super::trust::Gate::Ask => {
-                return request_app_approval(
+                let proposed = super::trust_review::Proposed {
+                    turn_id,
+                    thread,
+                    connection_id: cid,
+                    connection: &conn,
+                    tool: tool_name,
+                    input: &args,
+                    owner_in_nod: owner_started
+                        && !is_schedule_run
+                        && !task_session
+                        && !limited
+                        && !sends_address,
+                };
+                let verdict = super::trust_review::check(store, live, &proposed);
+                if matches!(verdict, super::trust_review::Verdict::Stopped) {
+                    return tool_error(crate::llm::TURN_STOPPED);
+                }
+                let card = request_app_approval(
                     store,
                     live,
                     thread,
                     cid,
                     &text(&conn, "name"),
                     tool_name,
-                    args,
+                    args.clone(),
                 );
+                return super::trust_review::settle(store, live, &proposed, verdict, card);
             }
         }
         let through_service = text(&conn, "kind") == "composio_proxy";
@@ -5775,6 +5800,7 @@ mod tests {
 
     mod prefix;
     mod tagging;
+    mod trust_review;
 
     const REFUSED: &str =
         "App connection service returned HTTP 503 (code account_unavailable): busy";
