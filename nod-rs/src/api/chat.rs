@@ -2258,11 +2258,15 @@ fn call_scheduled_read(
     let Err(refusal) = &first else {
         return first;
     };
-    let Some(coded) = super::apps::service_refusal(refusal) else {
-        return first;
+    let retries = match super::apps::service_refusal(refusal) {
+        Some(coded) => coded,
+        None if super::apps::transient_app_failure(refusal) => {
+            super::apps::service_pause_notice().is_none()
+        }
+        None => return first,
     };
     let failure = super::schedules::redact_failure(refusal);
-    if !coded
+    if !retries
         || scheduled_side_effect_started(store, thread)
         || !wait_for_scheduled_retry(store, turn_id, delay)
         || scheduled_side_effect_started(store, thread)
@@ -4228,8 +4232,9 @@ where
                 );
             }
         }
+        let through_service = text(&conn, "kind") == "composio_proxy";
         if (is_schedule_run || !owner_started)
-            && text(&conn, "kind") == "composio_proxy"
+            && through_service
             && let Some(notice) = super::apps::service_pause_notice()
         {
             return tool_error(notice);
@@ -4242,7 +4247,7 @@ where
             super::apps::call_connected_mcp_tool_detailed(store, cid, tool_name, input, &context)
                 .map_err(String::from)
         };
-        let called = if is_schedule_run {
+        let called = if is_schedule_run && through_service {
             call_scheduled_read(store, turn_id, thread, scheduled_read_delay(), || {
                 call(args.clone())
             })
@@ -5840,6 +5845,24 @@ mod tests {
         assert_eq!(calls, 1);
         let (_, calls) = retry_run(&store, "t4", vec![Err("Missing MCP endpoint.".to_string())]);
         assert_eq!(calls, 1);
+        let dropped = "The app connection service did not answer within 60 seconds.";
+        let (result, calls) = retry_run(
+            &store,
+            "t5",
+            vec![Err(dropped.to_string()), Ok(json!("rows"))],
+        );
+        assert_eq!((result.unwrap(), calls), (json!("rows"), 2));
+        let broken = "App request failed (HTTP 502). MAIL_FETCH did not complete: bad gateway";
+        let (result, calls) = retry_run(
+            &store,
+            "t6",
+            vec![
+                Err(broken.to_string()),
+                Err(broken.to_string()),
+                Ok(json!("late")),
+            ],
+        );
+        assert_eq!((result.unwrap_err().as_str(), calls), (broken, 2));
     }
 
     #[test]

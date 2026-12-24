@@ -41,7 +41,7 @@ A schedule fires only while Nod runs:
 
 A schedule that comes due while Nod was stopped runs once when Nod starts again, then waits for its next time. A run that starts more than 10 minutes late says how late it was and how many earlier times were skipped. A run Nod had started but didn't finish is marked failed with the reason, and you get one notice in chat. It is never retried. The reasons are: Nod was closed or restarted while it ran, Nod was paused for more than a minute (usually the computer went to sleep), the run reached the 30-minute limit, or a connected-app read was refused by the connection service.
 
-A read that the connection service refuses with a known code is tried one more time after 15 to 45 seconds, and only before any outside action has started in the run. A write is never retried. If the read stays refused, the run fails with the service's own reason unless another tool finished the work. After any other failed app read, a run that would have stayed quiet fails with that reason, so a broken connection never looks like nothing new.
+A read of an app connected through the connection service is tried one more time after 15 to 45 seconds, and only before any outside action has started in the run, when the service refuses it with a known code. The same happens, unless the service is paused, when the app answers HTTP 429 or a 5xx error, or the service can't be reached or doesn't answer in time. A write is never retried. If the read stays refused, the run fails with the service's own reason unless another tool finished the work.
 
 Each run also gets the last result the same schedule delivered, up to 2,000 characters, so it can say what changed.
 
