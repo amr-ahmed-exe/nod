@@ -917,24 +917,25 @@ mod tests {
     }
 
     #[test]
-    fn the_desktop_status_says_when_the_private_browser_is_older_than_sign_in_needs() {
+    fn the_desktop_status_says_when_the_private_browser_is_older_than_this_release() {
         let rig = Rig::new("https://github.com");
-        let image = |rig: &Rig| rig.runtime.status_json()["runtime"]["browserImage"].clone();
-        assert_eq!(image(&rig), Value::Null);
+        let notice = |rig: &Rig| rig.runtime.status_json()["runtime"]["runtimeNotice"].clone();
         rig.runtime.refresh_browser_image();
-        assert_eq!(image(&rig), json!("current"));
-        assert_eq!(rig.runtime.status_json()["browserImage"], json!("current"));
+        assert_eq!(notice(&rig), Value::Null);
 
-        rig.answer("hello", |_, _| Err(older_worker()));
-        rig.runtime.refresh_browser_image();
-        assert_eq!(image(&rig), json!("older"));
-        assert_eq!(rig.runtime.status_json()["browserImage"], json!("older"));
+        let older: [fn() -> Result<Value, BridgeError>; 2] =
+            [|| Err(older_worker()), || Ok(json!({ "protocol": 1 }))];
+        for answer in older {
+            rig.answer("hello", move |_, _| answer());
+            rig.runtime.refresh_browser_image();
+            assert_eq!(notice(&rig), json!("download"));
+        }
 
         rig.answer("hello", |_, _| {
             Err(BridgeError::unavailable("Docker is not answering."))
         });
         rig.runtime.refresh_browser_image();
-        assert_eq!(image(&rig), Value::Null);
+        assert_eq!(notice(&rig), Value::Null);
     }
 
     #[test]

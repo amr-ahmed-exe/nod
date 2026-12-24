@@ -31,25 +31,36 @@ const METHODS: &[&str] = &[
 ];
 const NEWER_METHODS: &[&str] = &["download", "hold", "injectCredentials", "upload"];
 const STOPPED: &str = "The private browser stopped before it answered.";
-const OLDER_IMAGE: &str = " If this keeps happening after an app update, the private browser may be an older version that does not know this step. Reinstalling the private computer from Setup updates it.";
+const OLDER_IMAGE: &str = " If this keeps happening after an app update, the private browser may be an older version that does not know this step. Updating an older private browser takes the new runtime files beside nod-Setup-x64.exe and then a reset of the private computer, which deletes its files and saved web sign-ins.";
 
-static ENTRY_CHECK: LazyLock<u64> = LazyLock::new(|| {
+fn protocol_number(name: &str) -> u64 {
     serde_json::from_str::<Value>(include_str!("../../../src/shared/browser-protocol.json"))
         .ok()
-        .and_then(|file| file.get("entryCheck")?.as_u64())
-        .expect("browser-protocol.json names the entry check number")
-});
-
-#[cfg(test)]
-pub fn entry_check_number() -> u64 {
-    *ENTRY_CHECK
+        .and_then(|file| file.get(name)?.as_u64())
+        .expect("browser-protocol.json names the protocol numbers")
 }
 
-pub fn has_entry_check(hello: &Value) -> bool {
+static ENTRY_CHECK: LazyLock<u64> = LazyLock::new(|| protocol_number("entryCheck"));
+static IMAGE: LazyLock<u64> = LazyLock::new(|| protocol_number("image"));
+
+#[cfg(test)]
+pub fn image_number() -> u64 {
+    *IMAGE
+}
+
+fn reaches(hello: &Value, number: u64) -> bool {
     hello
         .get("protocol")
         .and_then(Value::as_u64)
-        .is_some_and(|number| number >= *ENTRY_CHECK)
+        .is_some_and(|reported| reported >= number)
+}
+
+pub fn has_entry_check(hello: &Value) -> bool {
+    reaches(hello, *ENTRY_CHECK)
+}
+
+pub fn is_current_image(hello: &Value) -> bool {
+    reaches(hello, *IMAGE)
 }
 
 static ERROR_MESSAGES: LazyLock<HashMap<String, String>> = LazyLock::new(|| {

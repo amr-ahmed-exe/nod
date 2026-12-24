@@ -1302,7 +1302,7 @@ fn screen(
         Err(error) if error.stopped_before_answering() => (
             take(None).map_err(Unread::Bridge)?,
             Some(format!(
-                "No labels or click_at this time: {} Reinstalling the private computer from Setup updates an older private browser.",
+                "No labels or click_at this time: {} Updating an older private browser takes the new runtime files beside nod-Setup-x64.exe and then a reset of the private computer, which deletes its files and saved web sign-ins.",
                 error.message
             )),
         ),
@@ -1387,7 +1387,7 @@ pub(super) fn bind_mutation_to_page(
     bound_to_page(input, &page).map_err(|error| older_browser_hint(error, &action))
 }
 
-const OLDER_BROWSER: &str = " If this keeps happening after an app update, the private browser may be an older version that cannot bind a key press or a dismissed dialog to what the owner approves. Reinstalling the private computer from Setup updates it. Until then click a named control, ask the owner to close the dialog, or use accept_dialog only if the owner wants it accepted.";
+const OLDER_BROWSER: &str = " If this keeps happening after an app update, the private browser may be an older version that cannot bind a key press or a dismissed dialog to what the owner approves. Updating an older private browser takes the new runtime files beside nod-Setup-x64.exe and then a reset of the private computer, which deletes its files and saved web sign-ins. Until then click a named control, ask the owner to close the dialog, or use accept_dialog only if the owner wants it accepted.";
 
 fn older_browser_hint(mut error: BridgeError, action: &str) -> BridgeError {
     let code = error.code.as_deref();
@@ -2992,7 +2992,7 @@ mod tests {
         older.store(true, std::sync::atomic::Ordering::SeqCst);
         let plain = run(json!({ "action": "screenshot" }), false);
         assert!(
-            plain.contains("attachment") && plain.contains("Reinstalling"),
+            plain.contains("attachment") && plain.contains("reset of the private computer"),
             "{plain}"
         );
         assert!(
@@ -3619,17 +3619,13 @@ mod tests {
             uncertain: false,
         };
         let dismissed = older_browser_hint(blocked("browser_dialog_open"), "dismiss_dialog");
-        assert!(
-            dismissed
-                .message
-                .contains("Reinstalling the private computer")
-        );
+        assert!(dismissed.message.contains("reset of the private computer"));
         let pressed = older_browser_hint(blocked("browser_dialog_open"), "press");
-        assert!(!pressed.message.contains("Reinstalling"));
+        assert!(!pressed.message.contains("private computer"));
         let clicked = older_browser_hint(blocked("browser_target_changed"), "click");
-        assert!(!clicked.message.contains("Reinstalling"));
+        assert!(!clicked.message.contains("private computer"));
         let moved = older_browser_hint(blocked("browser_target_changed"), "press");
-        assert!(moved.message.contains("Reinstalling"));
+        assert!(moved.message.contains("private computer"));
     }
 
     #[test]

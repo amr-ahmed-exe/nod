@@ -6,6 +6,7 @@ import { fileBytes } from '../../shared/files.ts';
 
 export const browserSocketPath = '/data/control.sock';
 export const browserEntryCheck: number = browserProtocolFile.entryCheck;
+export const browserImageNumber: number = browserProtocolFile.image;
 export const responseBytes = 17 * 1024 * 1024;
 export const imageBytes = 12 * 1024 * 1024;
 export const transferBytes = 4 * 1024 * 1024;

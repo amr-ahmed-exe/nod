@@ -91,6 +91,40 @@ pub(crate) type BrowserScript = Arc<
     dyn Fn(&str, &Value, Option<&[u8]>) -> Result<Value, browser_bridge::BridgeError> + Send + Sync,
 >;
 
+const NOTICE_DISMISSED: &str = "runtimeNoticeDismissed";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BrowserImage {
+    Current,
+    Outdated,
+    Replaceable,
+}
+
+fn notice_key(image: BrowserImage) -> Option<String> {
+    let kind = match image {
+        BrowserImage::Current => return None,
+        BrowserImage::Outdated => "download",
+        BrowserImage::Replaceable => "reset",
+    };
+    Some(format!("{}:{kind}", env!("NOD_DESKTOP_VERSION")))
+}
+
+fn runtime_notice(
+    image: BrowserImage,
+    server: bool,
+    dismissed: Option<&str>,
+) -> Option<&'static str> {
+    let key = notice_key(image)?;
+    if server || dismissed == Some(key.as_str()) {
+        return None;
+    }
+    Some(if image == BrowserImage::Replaceable {
+        "reset"
+    } else {
+        "download"
+    })
+}
+
 pub enum BrowserEntryCheck {
     Present,
     Older,
@@ -115,7 +149,7 @@ pub struct RuntimeManager {
     bridge: Mutex<Option<BridgeCallback>>,
     server: Option<mode::ServerRuntime>,
     memory: Mutex<Option<String>>,
-    browser_older: Mutex<Option<bool>>,
+    browser_image: Mutex<Option<BrowserImage>>,
     #[cfg(test)]
     browser_script: Mutex<Option<BrowserScript>>,
     #[cfg(test)]
@@ -151,7 +185,7 @@ impl RuntimeManager {
             bridge: Mutex::new(None),
             server,
             memory: Mutex::new(None),
-            browser_older: Mutex::new(None),
+            browser_image: Mutex::new(None),
             #[cfg(test)]
             browser_script: Mutex::new(None),
             #[cfg(test)]
@@ -191,19 +225,58 @@ impl RuntimeManager {
     pub fn status_json(&self) -> Value {
         let status = self.status();
         let mut json = status.to_json();
-        let older = self
-            .browser_older
-            .lock()
-            .map(|older| *older)
-            .unwrap_or_else(|poisoned| *poisoned.into_inner());
         if status.state == Phase::Ready
-            && let Some(older) = older
+            && let Some(image) = self.browser_image()
+            && image != BrowserImage::Current
+            && let Some(kind) = runtime_notice(
+                image,
+                self.server.is_some(),
+                storage::read_json(&self.paths_snapshot().preferences_path)
+                    .as_ref()
+                    .and_then(|saved| saved.get(NOTICE_DISMISSED))
+                    .and_then(Value::as_str),
+            )
         {
-            let image = if older { "older" } else { "current" };
-            json["browserImage"] = json!(image);
-            json["runtime"]["browserImage"] = json!(image);
+            json["runtime"]["runtimeNotice"] = json!(kind);
         }
         json
+    }
+
+    fn browser_image(&self) -> Option<BrowserImage> {
+        *self
+            .browser_image
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn dismiss_runtime_notice(&self) -> Result<Value, String> {
+        if let Some(key) = self.browser_image().and_then(notice_key) {
+            self.save_preferences(json!({ NOTICE_DISMISSED: key }))?;
+            self.broadcast_status();
+        }
+        Ok(self.status_json())
+    }
+
+    fn outdated_image(&self) -> BrowserImage {
+        let imported = self
+            .persisted
+            .lock()
+            .ok()
+            .and_then(|saved| saved.as_ref().map(|saved| saved.guest.clone()));
+        let waiting = imported.is_some_and(|imported| {
+            assets::find_manifest(&self.paths_snapshot())
+                .ok()
+                .flatten()
+                .is_some_and(|manifest| {
+                    manifest.guest.sha256 != imported
+                        && storage::file_size(&manifest.guest_path()) == Some(manifest.guest.bytes)
+                })
+        });
+        if waiting {
+            BrowserImage::Replaceable
+        } else {
+            BrowserImage::Outdated
+        }
     }
 
     pub fn is_ready(&self) -> bool {
@@ -280,15 +353,21 @@ impl RuntimeManager {
     }
 
     pub fn refresh_browser_image(&self) {
-        let known = match self
-            .browser_entry_check(crate::api::bots::MAIN_BOT_ID, Duration::from_secs(10))
-        {
-            BrowserEntryCheck::Present => Some(false),
-            BrowserEntryCheck::Older => Some(true),
-            BrowserEntryCheck::Unchecked(_) => None,
+        let hello = self.browser_request(
+            crate::api::bots::MAIN_BOT_ID,
+            "",
+            "hello",
+            None,
+            Duration::from_secs(10),
+        );
+        let known = match hello {
+            Ok(answer) if browser_bridge::is_current_image(&answer) => Some(BrowserImage::Current),
+            Ok(_) => Some(self.outdated_image()),
+            Err(error) if error.stopped_before_answering() => Some(self.outdated_image()),
+            Err(_) => None,
         };
         *self
-            .browser_older
+            .browser_image
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = known;
         self.broadcast_status();
@@ -296,7 +375,7 @@ impl RuntimeManager {
 
     fn check_browser_image_soon(&self) {
         *self
-            .browser_older
+            .browser_image
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         if let Some(manager) = self.live.runtime() {
@@ -2282,6 +2361,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_older_private_browser_is_announced_once_per_version_and_never_on_a_server() {
+        use super::{BrowserImage, notice_key, runtime_notice};
+        let shown = |image, server, dismissed: Option<String>| {
+            runtime_notice(image, server, dismissed.as_deref())
+        };
+        assert_eq!(shown(BrowserImage::Outdated, false, None), Some("download"));
+        assert_eq!(shown(BrowserImage::Replaceable, false, None), Some("reset"));
+        assert_eq!(shown(BrowserImage::Current, false, None), None);
+        assert_eq!(shown(BrowserImage::Outdated, true, None), None);
+        let dismissed = notice_key(BrowserImage::Outdated);
+        assert_eq!(
+            shown(BrowserImage::Outdated, false, dismissed.clone()),
+            None
+        );
+        assert_eq!(
+            shown(BrowserImage::Replaceable, false, dismissed),
+            Some("reset")
+        );
+        assert_eq!(
+            shown(
+                BrowserImage::Outdated,
+                false,
+                Some("0.0.1:download".to_string())
+            ),
+            Some("download")
+        );
+    }
+
+    #[test]
     fn containers_never_ask_for_more_cpus_than_the_engine_has() {
         assert_eq!(cpu_limit(Some(1)), 1);
         assert_eq!(cpu_limit(Some(8)), 2);
@@ -2320,7 +2428,7 @@ mod tests {
             bridge: Mutex::new(None),
             server: None,
             memory: Mutex::new(None),
-            browser_older: Mutex::new(None),
+            browser_image: Mutex::new(None),
             browser_script: Mutex::new(None),
             workspace_files: Mutex::new(None),
         });
@@ -2408,7 +2516,7 @@ mod tests {
             bridge: Mutex::new(None),
             server: None,
             memory: Mutex::new(None),
-            browser_older: Mutex::new(None),
+            browser_image: Mutex::new(None),
             browser_script: Mutex::new(None),
             workspace_files: Mutex::new(None),
         });

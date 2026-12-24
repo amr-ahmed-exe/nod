@@ -9,7 +9,7 @@ import { createAgentBrowserComputer } from '../agent-browser/index.ts';
 import { RuntimeTimeLimitError } from '../process.ts';
 import { containerBrowserOptions } from './config.ts';
 import {
-  browserEntryCheck,
+  browserImageNumber,
   browserFrame,
   browserInputResult,
   browserMetadata,
@@ -302,7 +302,7 @@ export async function startContainerBrowserWorker(
           response = {
             id: input.id,
             ok: true,
-            result: { protocol: browserEntryCheck },
+            result: { protocol: browserImageNumber },
             metadata: metadata(),
           };
         } else if (input.method === 'quiesce') {

@@ -3,16 +3,23 @@ import { Button } from './controls';
 import {
   chooseDesktopComputerFolder,
   desktopStatus,
+  downloadDesktopUpdate,
   importDesktopRuntime,
   installDesktopWsl,
   resetDesktopComputer,
   retryDesktopComputer,
   subscribeDesktopStatus,
   type DesktopStatus,
+  type DesktopWindow,
 } from '../lib/desktop';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
-const olderBrowser = 'older-browser';
+function dismissRuntimeNotice() {
+  return (
+    (window as DesktopWindow).nodDesktop?.dismissRuntimeNotice?.() ??
+    Promise.reject(new Error(uiText('desktop.setup_unavailable')))
+  );
+}
 
 export function ComputerNotice() {
   useInterfaceLanguage();
@@ -37,18 +44,40 @@ export function ComputerNotice() {
 
   const runtime = status?.runtime;
   const message = runtime?.message ?? '';
-  if (status?.phase === 'ready' && runtime?.phase === 'ready' && runtime.browserImage === 'older')
-    return dismissed === olderBrowser ? null : (
+  const act = (action: () => Promise<unknown>) => {
+    setBusy(true);
+    setFailed(undefined);
+    void action()
+      .catch((error: Error) => setFailed(error.message))
+      .finally(() => setBusy(false));
+  };
+  const older =
+    status?.phase === 'ready' && runtime?.phase === 'ready' ? runtime.runtimeNotice : undefined;
+  if (older)
+    return (
       <aside className="desktop-update-toast" role="status" aria-label={uiText('common.private')}>
         <div className="desktop-update-toast-content">
           <strong>{uiText('shell.nods')}</strong>
-          <p>{uiText('shell.run_the')}</p>
+          <p>{uiText('shell.old_missing')}</p>
+          <p>{uiText(older === 'reset' ? 'shell.old_reset' : 'shell.old_download')}</p>
+          {failed && <p role="alert">{failed}</p>}
           <div className="desktop-update-toast-actions">
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                act(older === 'reset' ? resetDesktopComputer : downloadDesktopUpdate)
+              }
+            >
+              {uiText(older === 'reset' ? 'shell.reset' : 'common.download_5')}
+            </Button>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => setDismissed(olderBrowser)}
+              disabled={busy}
+              onClick={() => act(dismissRuntimeNotice)}
             >
               {uiText('common.not_now')}
             </Button>
@@ -65,14 +94,6 @@ export function ComputerNotice() {
       : runtime.needsRuntimeArchive
         ? [uiText('shell.choose'), importDesktopRuntime]
         : [uiText('common.try'), retryDesktopComputer];
-
-  const act = (action: () => Promise<unknown>) => {
-    setBusy(true);
-    setFailed(undefined);
-    void action()
-      .catch((error: Error) => setFailed(error.message))
-      .finally(() => setBusy(false));
-  };
 
   return (
     <aside className="desktop-update-toast" role="status" aria-label={uiText('common.private')}>

@@ -990,6 +990,7 @@ mod desktop_app {
             }
             "desktop:install-wsl" => Ok(runtime.install_wsl().to_json()),
             "desktop:import-runtime" => Ok(runtime.import_runtime(None).to_json()),
+            "desktop:dismiss-runtime-notice" => runtime.dismiss_runtime_notice(),
             "desktop:reset-computer" => {
                 if !windows::confirm(
                     "Reset private computer",
@@ -1401,6 +1402,7 @@ mod desktop_app {
     importRuntime: function() {{ return invoke('desktop:import-runtime', []); }},
     chooseComputerDirectory: function() {{ return invoke('desktop:choose-computer-directory', []); }},
     resetComputer: function() {{ return invoke('desktop:reset-computer', []); }},
+    dismissRuntimeNotice: function() {{ return invoke('desktop:dismiss-runtime-notice', []); }},
     showStartupLog: function() {{ return invoke('desktop:show-startup-log', []); }},
     getSettings: function() {{ return invoke('desktop:get-settings', []); }},
     saveSettings: function(input) {{ return invoke('desktop:save-settings', [input || {{}}]); }},

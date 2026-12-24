@@ -52,7 +52,7 @@ export type DesktopStatus = {
     needsStorage?: boolean;
     needsComputerReset?: boolean;
     needsRuntimeArchive?: boolean;
-    browserImage?: 'current' | 'older';
+    runtimeNotice?: 'download' | 'reset';
   };
 };
 
@@ -122,6 +122,7 @@ export type DesktopWindow = Window & {
     dismissUpdate?(version: string | number): Promise<void>;
     retryUpdate?(id: number): Promise<void>;
     downloadUpdate?(): Promise<boolean>;
+    dismissRuntimeNotice?(): Promise<unknown>;
     restartUpdate?(): Promise<void>;
     prepare?(options?: { retry: boolean }): Promise<DesktopStatus>;
     installWsl?(): Promise<DesktopStatus>;
