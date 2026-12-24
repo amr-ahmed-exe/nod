@@ -1,6 +1,6 @@
 use super::job_sources::fold;
 use regex::Regex;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 const AREAS: &[(&[&str], &str)] = &[
@@ -54,7 +54,11 @@ const ALIASES: &[(&str, &str)] = &[
 
 const COUNTRIES: &[(&str, &str, &[&str])] = &[
     ("AD", "Andorra", &["Andorra"]),
-    ("AE", "United Arab Emirates", &["Dubai"]),
+    (
+        "AE",
+        "United Arab Emirates",
+        &["Abu Dhabi", "Dubai", "Sharjah"],
+    ),
     ("AF", "Afghanistan", &["Kabul"]),
     ("AL", "Albania", &["Tirane"]),
     ("AM", "Armenia", &["Yerevan"]),
@@ -90,7 +94,7 @@ const COUNTRIES: &[(&str, &str, &[&str])] = &[
     ("BE", "Belgium", &["Brussels"]),
     ("BF", "Burkina Faso", &["Ouagadougou"]),
     ("BG", "Bulgaria", &["Sofia"]),
-    ("BH", "Bahrain", &["Bahrain"]),
+    ("BH", "Bahrain", &["Bahrain", "Manama"]),
     ("BI", "Burundi", &["Bujumbura"]),
     ("BJ", "Benin", &["Porto-Novo"]),
     ("BN", "Brunei", &["Brunei"]),
@@ -175,7 +179,25 @@ const COUNTRIES: &[(&str, &str, &[&str])] = &[
     ("DZ", "Algeria", &["Algiers"]),
     ("EC", "Ecuador", &["Guayaquil", "Galapagos"]),
     ("EE", "Estonia", &["Tallinn"]),
-    ("EG", "Egypt", &["Cairo"]),
+    (
+        "EG",
+        "Egypt",
+        &[
+            "Cairo",
+            "New Cairo",
+            "Giza",
+            "6th of October",
+            "6 October",
+            "Alexandria",
+            "Mansoura",
+            "Tanta",
+            "Ismailia",
+            "Port Said",
+            "Suez",
+            "Assiut",
+            "Smart Village",
+        ],
+    ),
     ("ER", "Eritrea", &["Asmera"]),
     ("ES", "Spain", &["Ceuta", "Canary", "Madrid"]),
     ("ET", "Ethiopia", &["Addis Ababa"]),
@@ -217,7 +239,7 @@ const COUNTRIES: &[(&str, &str, &[&str])] = &[
     ("KH", "Cambodia", &["Phnom Penh"]),
     ("KM", "Comoros", &["Comoro"]),
     ("KR", "South Korea", &["Seoul"]),
-    ("KW", "Kuwait", &["Kuwait"]),
+    ("KW", "Kuwait", &["Kuwait", "Kuwait City"]),
     (
         "KZ",
         "Kazakhstan",
@@ -295,11 +317,15 @@ const COUNTRIES: &[(&str, &str, &[&str])] = &[
     ("PS", "Palestinian Territories", &["Gaza", "Hebron"]),
     ("PT", "Portugal", &["Azores", "Madeira", "Lisbon"]),
     ("PY", "Paraguay", &["Asuncion"]),
-    ("QA", "Qatar", &["Qatar"]),
+    ("QA", "Qatar", &["Qatar", "Doha"]),
     ("RO", "Romania", &["Bucharest"]),
     ("RS", "Serbia", &["Belgrade"]),
     ("RW", "Rwanda", &["Kigali"]),
-    ("SA", "Saudi Arabia", &["Riyadh"]),
+    (
+        "SA",
+        "Saudi Arabia",
+        &["Riyadh", "Jeddah", "Dammam", "Khobar"],
+    ),
     ("SC", "Seychelles", &["Mahe"]),
     ("SD", "Sudan", &["Khartoum"]),
     ("SE", "Sweden", &["Stockholm"]),
@@ -363,6 +389,10 @@ const COUNTRIES: &[(&str, &str, &[&str])] = &[
     ("ZW", "Zimbabwe", &["Harare"]),
 ];
 
+static ARABIC_PLACES: LazyLock<HashMap<String, Vec<String>>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../assets/locale/ar/places.json")).expect("place names")
+});
+
 const OPEN_TO_ALL: &[&str] = &["Remote", "Anywhere", "Worldwide", "Global"];
 
 const JOB_WORDS: &str = "administrator analyst architect assistant associate consultant coordinator developer director engineer executive expert head intern junior lead manager officer operator principal representative senior specialist staff technician trainee";
@@ -403,14 +433,23 @@ pub(super) fn scan_places(regions: &[String], home: &str) -> Vec<String> {
                 .any(|(code, _, _)| list.split(' ').any(|listed| listed == *code))
         })
         .flat_map(|(labels, _)| labels.iter());
-    let own = found
+    let own: Vec<&str> = found
         .iter()
-        .flat_map(|(_, name, cities)| std::iter::once(name).chain(cities.iter()));
+        .flat_map(|(_, name, cities)| std::iter::once(name).chain(cities.iter()))
+        .copied()
+        .collect();
+    let arabic = own
+        .iter()
+        .filter_map(|place| ARABIC_PLACES.get(*place))
+        .flatten()
+        .cloned();
     unique(
         regions.iter().cloned().chain(
-            own.chain(OPEN_TO_ALL)
+            own.iter()
+                .chain(OPEN_TO_ALL)
                 .chain(wider)
-                .map(|place| place.to_string()),
+                .map(|place| place.to_string())
+                .chain(arabic),
         ),
     )
 }
@@ -454,6 +493,59 @@ mod tests {
 
     fn list(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| value.to_string()).collect()
+    }
+
+    #[test]
+    fn a_scan_keeps_the_job_cities_of_egypt_and_the_gulf_in_both_languages() {
+        let arabic: std::collections::HashMap<String, Vec<String>> =
+            serde_json::from_str(include_str!("../../assets/locale/ar/places.json")).unwrap();
+        let egypt = scan_places(&list(&["Egypt"]), "");
+        for city in [
+            "Egypt",
+            "Cairo",
+            "New Cairo",
+            "Giza",
+            "6th of October",
+            "Alexandria",
+            "Mansoura",
+            "Tanta",
+            "Ismailia",
+            "Port Said",
+            "Suez",
+            "Assiut",
+            "Smart Village",
+        ] {
+            assert!(egypt.contains(&city.to_string()), "{city}");
+            assert!(!arabic[city].is_empty(), "{city}");
+            for name in &arabic[city] {
+                assert!(egypt.contains(name), "{city}");
+            }
+        }
+        for (country, cities) in [
+            (
+                "Saudi Arabia",
+                &["Riyadh", "Jeddah", "Dammam", "Khobar"][..],
+            ),
+            ("UAE", &["Abu Dhabi", "Dubai", "Sharjah"][..]),
+            ("Qatar", &["Doha"][..]),
+            ("Kuwait", &["Kuwait City"][..]),
+            ("Bahrain", &["Manama"][..]),
+            ("Oman", &["Muscat"][..]),
+        ] {
+            let places = scan_places(&list(&[country]), "");
+            for city in cities {
+                assert!(places.contains(&city.to_string()), "{city}");
+                for name in &arabic[*city] {
+                    assert!(places.contains(name), "{city}");
+                }
+            }
+            assert!(!arabic["Cairo"].iter().any(|name| places.contains(name)));
+        }
+        assert!(
+            scan_places(&list(&["Germany"]), "")
+                .iter()
+                .all(|place| place.is_ascii())
+        );
     }
 
     #[test]
