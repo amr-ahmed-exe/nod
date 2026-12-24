@@ -454,26 +454,28 @@ export const MessageText = memo(function MessageText({
 });
 
 const messageRemarkPlugins = [remarkGfm, remarkLinkDestinations];
-const messageRehypePlugins: NonNullable<Parameters<typeof Markdown>[0]['rehypePlugins']> = [
+const messageRehypePlugins = (around?: 'rtl' | 'ltr'): MarkdownPlugins => [
   rehypeMessageBreaks,
   rehypeLocalLinks,
   [rehypeSanitize, messageSchema],
-  rehypeTextDirection,
+  [rehypeTextDirection, around],
   rehypeDropBlankMessage,
 ];
 
 const MarkdownBlock = memo(function MarkdownBlock({
   text,
   raw,
+  around,
   components,
 }: {
   text: string;
+  around?: 'rtl' | 'ltr';
   raw?: HtmlPlugin;
   components: Components;
 }) {
   const rehype = useMemo<MarkdownPlugins>(
-    () => (raw ? [raw, ...messageRehypePlugins] : messageRehypePlugins),
-    [raw],
+    () => (raw ? [raw, ...messageRehypePlugins(around)] : messageRehypePlugins(around)),
+    [raw, around],
   );
   return (
     <Markdown remarkPlugins={messageRemarkPlugins} rehypePlugins={rehype} components={components}>
@@ -585,14 +587,16 @@ function FormattedMessage({
     }),
     [preview.handle, preview.id, telegramUrl, scheduleId, origin, actionHrefs, connectedAppIds],
   );
+  const around = textDirection(text);
   return (
     <>
-      <div className="message-text" dir={textDirection(text)}>
+      <div className="message-text" dir={around}>
         {markdownBlocks(text).map((block, index) => (
           <MarkdownBlock
             key={index}
             text={block}
             raw={block.includes('<') ? raw : undefined}
+            around={around}
             components={components}
           />
         ))}

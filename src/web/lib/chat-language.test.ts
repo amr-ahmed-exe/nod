@@ -1,11 +1,16 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ar from '../locale/ar.json';
 import en from '../locale/en.json';
 import interfaceAr from '../locale/interface/ar.json';
 import interfaceEn from '../locale/interface/en.json';
 import { chatLanguageReady, chatList, chatText, setChatLanguage } from './chat-language';
+import { rehypeTextDirection, textDirection } from './markdown';
 
 const placeholders = (value: string) => [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1]);
 
@@ -40,6 +45,72 @@ describe('chat language', () => {
     expect(chatText('en', 'no.such.key')).toBe('');
     expect(chatList('ar', 'live.idle').length).toBeGreaterThan(3);
     setChatLanguage('fr');
+  });
+});
+
+const rendered = (text: string, around?: 'rtl' | 'ltr') =>
+  renderToStaticMarkup(
+    createElement(Markdown, {
+      remarkPlugins: [remarkGfm],
+      rehypePlugins: [[rehypeTextDirection, around]],
+      children: text,
+    }),
+  ).replaceAll('\n', '');
+
+describe('message direction', () => {
+  afterEach(() => setChatLanguage('en'));
+
+  it('gives a mixed line to Arabic on a tie or a near tie and keeps English left to right', () => {
+    setChatLanguage('en');
+    expect(textDirection('دفع فاتورة Northwind Office')).toBe('rtl');
+    expect(textDirection('Northwind Office دفع الفاتورة')).toBe('rtl');
+    expect(textDirection('فاتورة Northwind Office')).toBe('rtl');
+    expect(textDirection('Please call سارة tomorrow morning')).toBe('ltr');
+    expect(textDirection('Please call سارة tomorrow morning', 'rtl')).toBe('ltr');
+    expect(textDirection('Northwind Office فاتورة')).toBe('ltr');
+    expect(textDirection('Northwind Office فاتورة', 'rtl')).toBe('rtl');
+    expect(textDirection('C:/Users/Sara/quotes.pdf')).toBe('ltr');
+    expect(textDirection('https://fernway.example', 'rtl')).toBe('ltr');
+    expect(textDirection('فاتورة `npm run build now`')).toBe('rtl');
+    expect(textDirection('4')).toBeUndefined();
+    expect(textDirection('')).toBeUndefined();
+    setChatLanguage('ar');
+    expect(textDirection('Northwind Office فاتورة')).toBe('rtl');
+    expect(textDirection('Send the quote today')).toBe('ltr');
+  });
+
+  it('keeps every bullet on the side of its list', () => {
+    expect(
+      rendered(
+        '- إرسال عرض السعر\n- Northwind Office Ltd فاتورة\n- Send the quote today\n- docs/a.md',
+        'rtl',
+      ),
+    ).toBe(
+      '<ul dir="rtl"><li dir="rtl">إرسال عرض السعر</li>' +
+        '<li dir="rtl"><bdi dir="ltr">Northwind Office Ltd فاتورة</bdi></li>' +
+        '<li dir="rtl"><bdi dir="ltr">Send the quote today</bdi></li>' +
+        '<li dir="rtl"><bdi dir="ltr">docs/a.md</bdi></li></ul>',
+    );
+    expect(rendered('- Send the new quote to Northwind Office today\n- اتصل بسارة', 'rtl')).toBe(
+      '<ul dir="rtl"><li dir="rtl"><bdi dir="ltr">Send the new quote to Northwind Office today</bdi></li>' +
+        '<li dir="rtl">اتصل بسارة</li></ul>',
+    );
+    expect(rendered('- Send the quote today\n- Pay the invoice now\n- اتصل بسارة')).toBe(
+      '<ul dir="ltr"><li dir="ltr">Send the quote today</li>' +
+        '<li dir="ltr">Pay the invoice now</li>' +
+        '<li dir="ltr"><bdi dir="rtl">اتصل بسارة</bdi></li></ul>',
+    );
+    expect(rendered('- Send the quote\n\n- Pay the invoice', 'rtl')).toBe(
+      '<ul dir="ltr"><li dir="ltr"><p dir="ltr">Send the quote</p></li>' +
+        '<li dir="ltr"><p dir="ltr">Pay the invoice</p></li></ul>',
+    );
+    expect(rendered('- فاتورة الشهر\n\n- Send the **quote**')).toContain(
+      '<li dir="rtl"><p dir="rtl"><bdi dir="ltr">Send the <strong>quote</strong></bdi></p></li>',
+    );
+    expect(rendered('- اتصل بسارة\n  - Send the quote today')).toBe(
+      '<ul dir="rtl"><li dir="rtl">اتصل بسارة<ul dir="ltr">' +
+        '<li dir="ltr">Send the quote today</li></ul></li></ul>',
+    );
   });
 });
 
