@@ -4033,6 +4033,20 @@ fn bounded_result(content: String) -> String {
     )
 }
 
+fn uses_program(store: &Store, primary: Option<&Value>, backups: Option<&[Value]>) -> bool {
+    let state = super::models_state(store);
+    let primary = primary
+        .filter(|selection| !selection.is_null())
+        .unwrap_or(&state["selection"]);
+    let backups = backups
+        .map(<[Value]>::to_vec)
+        .or_else(|| state["backups"].as_array().cloned())
+        .unwrap_or_default();
+    std::iter::once(primary)
+        .chain(backups.iter().take(3))
+        .any(|selection| crate::opencode::chosen(&state, selection))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn run_agent_with_tools<E>(
     store: &Store,
@@ -4151,11 +4165,7 @@ where
         && bot_id == bots::MAIN_BOT_ID
         && super::browser_handoff::in_app_turn(store, turn_id)
         && !bots::is_room_thread(store, thread);
-    if program_chat
-        && super::selected_model_override(store, primary_override).is_some_and(|(connection, _)| {
-            connection["provider"] == json!(crate::opencode::PROVIDER)
-        })
-    {
+    if program_chat && uses_program(store, primary_override, backups_override) {
         kept_tools.extend(crate::opencode::BROWSER_TOOLS.map(str::to_string));
     }
     if compaction::is_shortened(store, thread) {
@@ -8869,6 +8879,76 @@ mod tests {
         let refused = run(true).err().expect("a schedule never reaches OpenCode");
         assert!(refused.contains(crate::opencode::NOT_HERE), "{refused}");
         assert!(acted.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn opencode_takes_over_as_backup_once_and_never_after_a_tool_has_run() {
+        let _fake = crate::opencode::test_support::fake();
+        let message = "tool browser {\"action\":\"open\",\"url\":\"https://shop.test/\"}";
+        let open = json!({ "action": "open", "url": "https://shop.test/" });
+        for (replies, takes_over) in [
+            (vec![(401, String::new())], true),
+            (
+                vec![(200, model_call("browser", open)), (401, String::new())],
+                false,
+            ),
+        ] {
+            let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+            let port = server.server_addr().to_ip().unwrap().port();
+            let model = std::thread::spawn(move || {
+                let mut replies = replies.into_iter();
+                while let Ok(Some(request)) = server.recv_timeout(std::time::Duration::from_secs(5))
+                {
+                    let asked = request.url().ends_with("/chat/completions");
+                    let (status, reply) = asked
+                        .then(|| replies.next())
+                        .flatten()
+                        .unwrap_or((404, String::new()));
+                    let response = tiny_http::Response::from_string(reply);
+                    let _ = request.respond(response.with_status_code(status));
+                }
+            });
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            crate::api::seed(&store);
+            crate::opencode::test_support::connect(&store);
+            crate::opencode::test_support::back_up(&store, port);
+            let live = Arc::new(Live::default());
+            let (_runtime, acted) = scripted_browser(&live);
+            store
+                .put(
+                    "turns",
+                    "backed",
+                    &json!({ "id": "backed", "threadId": "backed-chat", "status": "running" }),
+                )
+                .unwrap();
+            let ran = run_agent_with_tools(
+                &store,
+                &live,
+                "backed",
+                "backed-chat",
+                bots::MAIN_BOT_ID,
+                false,
+                None,
+                true,
+                false,
+                message,
+                None,
+                None,
+                Some("You are Nod."),
+                &[("user".to_string(), message.to_string())],
+                |_| {},
+            );
+            model.join().unwrap();
+            assert_eq!(*acted.lock().unwrap(), ["open"]);
+            assert_eq!(!store.all("opencode_sessions").is_empty(), takes_over);
+            match ran {
+                Ok(done) => {
+                    assert!(takes_over);
+                    assert_eq!(done.outcome.provider, crate::opencode::PROVIDER);
+                }
+                Err(error) => assert!(!takes_over && error.contains("401"), "{error}"),
+            }
+        }
     }
 
     #[test]

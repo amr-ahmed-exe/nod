@@ -714,7 +714,7 @@ fn model_backups(ctx: &Ctx) -> Reply {
         let Some(model_id) = item.get("modelId").and_then(Value::as_str) else {
             continue;
         };
-        if let Some(reason) = cannot_chat(&state, item).or_else(|| chat_only(&state, item)) {
+        if let Some(reason) = cannot_chat(&state, item) {
             return Reply::error(400, reason);
         }
         if seen.insert(format!("{conn_id}:{model_id}")) {

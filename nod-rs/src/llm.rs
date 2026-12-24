@@ -2729,9 +2729,7 @@ where
         .unwrap_or_default();
 
     for item in raw_backups.into_iter().take(3) {
-        if let Ok(cand) = build_candidate(store, &connections, &item)
-            && cand.provider != crate::opencode::PROVIDER
-        {
+        if let Ok(cand) = build_candidate(store, &connections, &item) {
             let k = format!("{}:{}", cand.connection_id, cand.model_id);
             if seen.insert(k) {
                 chain.push(cand);

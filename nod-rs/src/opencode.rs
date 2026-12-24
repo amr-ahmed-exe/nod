@@ -1603,6 +1603,28 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
         );
     }
 
+    pub(crate) fn back_up(store: &crate::db::Store, port: u16) {
+        let mut models = store.setting("models").unwrap();
+        let program = models["selection"].clone();
+        models["connections"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "conn-first",
+                "provider": "compatible",
+                "method": "api_key",
+                "label": "First",
+                "status": "connected",
+                "url": format!("http://127.0.0.1:{port}/v1"),
+                "models": [{ "id": "m", "name": "M" }],
+                "key": "sk-first"
+            }));
+        models["selection"] =
+            serde_json::json!({ "connectionId": "conn-first", "modelId": "m", "effort": "off" });
+        models["backups"] = serde_json::json!([program]);
+        store.set_setting("models", &models);
+    }
+
     pub(crate) fn missing(fake: &Fake) {
         TEST_SETUP.with(|cell| {
             if let Some(setup) = cell.borrow_mut().as_mut() {
