@@ -1496,6 +1496,7 @@ pub(super) fn save_screenshot(
         "size": bytes.len(),
         "url": format!("/api/artifacts/{id}"),
         "threadId": thread,
+        "createdAt": crate::util::iso_now()
     });
     store
         .put("artifacts", &id, &artifact)

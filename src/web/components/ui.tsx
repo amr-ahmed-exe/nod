@@ -20,6 +20,13 @@ function useClosingRoot<Details>(
   return {
     actionsRef: actions,
     onOpenChange(next: boolean, details: Details) {
+      const { event, cancel } = details as { event?: Event; cancel?(): void };
+      if (
+        !next &&
+        event?.target instanceof Element &&
+        event.target.closest('.desktop-window-layer')
+      )
+        return cancel?.();
       onOpenChange?.(next, details);
       if (!next && !(details as { isCanceled?: boolean }).isCanceled) actions.current?.unmount();
     },

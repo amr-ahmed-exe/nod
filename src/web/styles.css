@@ -49,12 +49,9 @@
 :root[data-desktop='true'] {
   --desktop-titlebar-height: 48px;
   --page-top: 12px;
-  --window-controls-width: calc(
-    100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)
-  );
 }
 :root[data-desktop='true'][data-window-controls='true'] {
-  --window-controls-clearance: 124px;
+  --window-controls-width: 128px;
 }
 :root[data-desktop='true'] body {
   padding-top: var(--desktop-titlebar-height);
@@ -77,15 +74,12 @@
 :root[data-desktop='true'] .main-workspace:has(> :is(.chat-route, .bot-chat-route):not([hidden])) {
   padding-top: 0;
 }
-.desktop-titlebar {
+.desktop-window-layer {
+  position: fixed;
+  top: 9px;
+  inset-inline-end: 12px;
+  z-index: 2000;
   display: flex;
-  align-items: flex-start;
-  justify-content: flex-end;
-  padding: 9px 12px 0 12px;
-}
-.desktop-titlebar-controls {
-  display: flex;
-  align-items: center;
   -webkit-app-region: no-drag;
 }
 .desktop-window-controls {

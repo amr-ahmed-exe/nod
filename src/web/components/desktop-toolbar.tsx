@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent, type Ref } from 'react';
+import { useEffect, useState } from 'react';
 import {
   closeDesktopWindow,
   desktopWindowControlsAvailable,
@@ -13,20 +13,21 @@ import {
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const INTERACTIVE_SELECTOR =
-  'button, a, input, textarea, select, [role="button"], [contenteditable="true"], .no-drag';
+  'button, a, input, textarea, select, label, summary, video, [draggable="true"], [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="option"], [role="combobox"], [role="switch"], [role="slider"], [contenteditable="true"], .no-drag';
 
-function isInteractiveTarget(target: EventTarget | null): boolean {
-  return target instanceof Element && Boolean(target.closest(INTERACTIVE_SELECTOR));
-}
-
-export function dragWindowMouseDown(event: MouseEvent<HTMLElement>) {
-  if (event.button !== 0 || isInteractiveTarget(event.target)) return;
-  dragDesktopWindow();
-}
-
-export function dragWindowDoubleClick(event: MouseEvent<HTMLElement>) {
-  if (isInteractiveTarget(event.target)) return;
-  toggleMaximizeDesktopWindow();
+function useWindowDrag() {
+  useEffect(() => {
+    if (!desktopWindowControlsAvailable()) return;
+    const press = (event: MouseEvent) => {
+      const strip = document.querySelector('.desktop-titlebar')?.getBoundingClientRect().bottom;
+      if (event.button !== 0 || !strip || event.clientY >= strip) return;
+      if (event.target instanceof Element && event.target.closest(INTERACTIVE_SELECTOR)) return;
+      if (event.detail === 2) toggleMaximizeDesktopWindow();
+      else dragDesktopWindow();
+    };
+    document.addEventListener('mousedown', press);
+    return () => document.removeEventListener('mousedown', press);
+  }, []);
 }
 
 function useWindowMaximized() {
@@ -123,30 +124,15 @@ function WindowControls() {
   );
 }
 
-export function DesktopToolbar({ actionsRef }: { actionsRef?: Ref<HTMLDivElement> }) {
-  return (
-    <header
-      className="desktop-toolbar"
-      onMouseDown={dragWindowMouseDown}
-      onDoubleClick={dragWindowDoubleClick}
-    >
-      <div className="desktop-toolbar-actions" ref={actionsRef} />
-      <WindowControls />
-    </header>
-  );
-}
-
 export function DesktopTitlebar() {
+  useWindowDrag();
   return (
-    <div
-      className="desktop-titlebar"
-      onMouseDown={dragWindowMouseDown}
-      onDoubleClick={dragWindowDoubleClick}
-    >
-      <div className="desktop-titlebar-controls">
+    <>
+      <div className="desktop-titlebar" />
+      <div className="desktop-window-layer">
         <WindowControls />
       </div>
-    </div>
+    </>
   );
 }
 

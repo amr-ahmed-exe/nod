@@ -459,10 +459,12 @@
 .chat-top-tools:empty {
   display: none;
 }
-:root[data-desktop='true'] .chat-top {
-  top: 8px;
-  inset-inline-end: calc(16px + var(--window-controls-clearance, 0px));
-  z-index: 21;
+@media (min-width: 761px) {
+  :root[data-desktop='true'] .chat-top {
+    top: 8px;
+    inset-inline-end: max(16px, var(--window-controls-width, 0px));
+    z-index: 21;
+  }
 }
 :root[data-desktop='true'] :is(.chat-pill, .chat-top-tools) {
   -webkit-app-region: no-drag;
@@ -500,6 +502,11 @@
 }
 :root[data-desktop='true'] .panel-head {
   padding-top: 14px;
+}
+@media (min-width: 761px) {
+  :root[data-desktop='true'] .panel-head-top {
+    padding-inline-end: max(0px, var(--window-controls-width, 0px) - 8px);
+  }
 }
 :root[data-desktop='true'] .panel-head-top > button {
   position: relative;

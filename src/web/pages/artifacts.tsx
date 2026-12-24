@@ -184,10 +184,15 @@ function ArtifactCards({
                   <span className="artifacts-card-title">{entry.title}</span>
                   <span className="artifacts-card-meta">
                     {typeLabels[entry.type]} ·{' '}
-                    {uiText('artifacts.version', { version: entry.version })} ·{' '}
-                    <time dateTime={entry.createdAt}>
-                      {formatDateTime(entry.createdAt, format)}
-                    </time>
+                    {uiText('artifacts.version', { version: entry.version })}
+                    {entry.createdAt && (
+                      <>
+                        {' · '}
+                        <time dateTime={entry.createdAt}>
+                          {formatDateTime(entry.createdAt, format)}
+                        </time>
+                      </>
+                    )}
                   </span>
                 </span>
               </button>
