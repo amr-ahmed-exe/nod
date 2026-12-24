@@ -45,11 +45,13 @@ impl Shot {
     ) -> Result<(Value, Value), String> {
         let bytes = marked(&self.png, x, y)?;
         let artifact = browser::save_screenshot(store, thread, &bytes, prefix)?;
-        let words = json!(format!(
-            "{x:.0}, {y:.0} of {} x {} (marked in chat)",
-            self.width, self.height
-        ));
-        Ok((artifact, words))
+        let point = json!({
+            "x": x.round() as u64,
+            "y": y.round() as u64,
+            "width": self.width,
+            "height": self.height,
+        });
+        Ok((artifact, point))
     }
 }
 

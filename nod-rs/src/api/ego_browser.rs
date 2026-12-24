@@ -380,7 +380,7 @@ fn click_at(
     }
     let address = allowed_page(env, thread, &value_text(&found, "url")).map_err(Missed::Refused)?;
     let css = shot.place["w"].as_f64().unwrap_or_default() / f64::from(shot.width);
-    let (picture, words) = shot
+    let (picture, point) = shot
         .mark(env.store, thread, (x, y), "ego-click")
         .map_err(Missed::Refused)?;
     attachments.push(picture);
@@ -389,7 +389,7 @@ fn click_at(
         "browser": CHOICE,
         "x": (x * css).round(),
         "y": (y * css).round(),
-        "picture": words,
+        "picture": point,
         "expectUrl": address.as_str(),
         "expect": shot.place,
         "site": site_of(&address),
