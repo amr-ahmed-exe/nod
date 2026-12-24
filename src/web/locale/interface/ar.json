@@ -1620,6 +1620,9 @@
   "work.status": "ستُراجع لاحقًا",
   "work.status_8": "مكتملة",
   "work.status_2": "متوقفة",
+  "work.cancel_owner_stopped": "أوقفت هذه المهمة.",
+  "work.cancel_nod_stopped": "أوقف Nod هذه المهمة من المحادثة.",
+  "work.cancel_bot_removed": "أُزيل المساعد الخاص بها.",
   "work.reply_3": "ردّ لتستمر هذه المهمة.",
   "work.failed": "فشلت هذه المهمة. ردّ للمتابعة، أو أوقف المهمة.",
   "chat.new": {

@@ -1590,6 +1590,9 @@
   "work.status": "Checking back",
   "work.status_8": "Done",
   "work.status_2": "Stopped",
+  "work.cancel_owner_stopped": "You stopped this task.",
+  "work.cancel_nod_stopped": "Nod stopped this task from chat.",
+  "work.cancel_bot_removed": "Its bot was removed.",
   "work.reply_3": "Reply to continue this task.",
   "work.failed": "This task failed. Reply to continue, or stop the task.",
   "chat.new": {

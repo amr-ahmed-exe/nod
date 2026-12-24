@@ -2132,6 +2132,7 @@ pub fn archive_bot(store: &Store, id: &str) -> Result<Value, Box<Reply>> {
     for mut task in store.all("tasks") {
         if text(&task, "threadId") == thread && text(&task, "state") == "open" {
             task["state"] = json!("cancelled");
+            task["cancelReason"] = json!("bot_removed");
             task["closedAt"] = json!(now);
             task["updatedAt"] = json!(now);
             let _ = store.put("tasks", &text(&task, "id"), &task);

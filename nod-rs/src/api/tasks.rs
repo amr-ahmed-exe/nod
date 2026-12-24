@@ -357,7 +357,8 @@ impl<'a> Snapshot<'a> {
             "nextCheck": if open { next_check } else { Value::Null },
             "createdAt": text(task, "createdAt"),
             "updatedAt": text(task, "updatedAt"),
-            "closedAt": task.get("closedAt").cloned().unwrap_or(Value::Null)
+            "closedAt": task.get("closedAt").cloned().unwrap_or(Value::Null),
+            "cancelReason": task.get("cancelReason").cloned().unwrap_or(Value::Null)
         });
         let handoff = task
             .get("browserHandoff")
@@ -889,6 +890,7 @@ fn stop(ctx: &Ctx, id: &str) -> Reply {
     let before = task.clone();
     if text(&task, "state") == "open" {
         task["state"] = json!("cancelled");
+        task["cancelReason"] = json!("owner_stopped");
         task["closedAt"] = json!(now);
     }
     task["updatedAt"] = json!(now);
@@ -1323,6 +1325,7 @@ mod tests {
             .get("tasks", "10000000-0000-4000-8000-000000000001")
             .expect("task");
         assert_eq!(task["state"], json!("cancelled"));
+        assert_eq!(task["cancelReason"], json!("owner_stopped"));
         assert!(task["closedAt"].as_str().is_some());
         for id in ["turn-running", "turn-queued"] {
             assert!(store.exists("stopped-turns", id));
