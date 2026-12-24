@@ -277,6 +277,7 @@ pub fn messages(store: &Store, thread: &str) -> Vec<Value> {
 pub fn message_view(store: &Store, message: &Value) -> Value {
     let mut view = message.clone();
     super::approvals::attach_card(store, &mut view);
+    super::receipt::settle(store, &text(message, "threadId"), &mut view);
     if let Some(object) = view.as_object_mut() {
         object.remove("threadId");
         object.remove("hiddenAt");
