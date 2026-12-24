@@ -36,6 +36,38 @@ tap() {
   fi
   adb shell input tap $(((left + right) / 2)) $(((top + bottom) / 2))
 }
+field() {
+  screen | sed -n '/class="android.widget.EditText"/{s/.* text="\([^"]*\)".*/\1/;s/&amp;/\&/g;p}'
+}
+holds() {
+  for _ in $(seq 1 10); do
+    held=$(field)
+    if [ "$held" = "$1" ] || [[ -z "$1" && "$held" == 'nod://pair' ]]; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+type_code() {
+  local code=$1 typed part held
+  for _ in 1 2 3; do
+    tap 'class="android.widget.EditText"'
+    sleep 2
+    adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_A
+    adb shell input keyevent KEYCODE_DEL
+    typed=
+    while holds "$typed"; do
+      if [ "$typed" = "$code" ]; then return 0; fi
+      part=${code:${#typed}:16}
+      if [[ "$part" == *%s* ]]; then part=${part%%\%s*}%; fi
+      adb shell "input text '$part'"
+      typed+=$part
+    done
+    echo "The field holds ${#held} characters where ${#typed} were expected."
+  done
+  echo "The code could not be typed in three tries."
+  shot "not-typed"
+  return 1
+}
 
 no_crash() {
   local log
@@ -144,9 +176,7 @@ adb shell am start -W -n "$app/.MainActivity"
 wait_for 'Connect to your computer' 45
 tap 'text="Connect to your computer"'
 wait_for 'class="android.widget.EditText"' 10
-tap 'class="android.widget.EditText"'
-sleep 2
-adb shell "input text '$(cat "$work/link/code.txt")'"
+type_code "$(cat "$work/link/code.txt")"
 sleep 2
 shot 5-keyboard
 adb shell input keyevent KEYCODE_BACK
