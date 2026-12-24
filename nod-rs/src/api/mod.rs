@@ -45,6 +45,7 @@ pub mod job_import;
 pub mod job_mail;
 pub mod job_mail_scan;
 pub mod job_report;
+pub mod job_scan_filters;
 pub mod job_sources;
 pub mod job_tool;
 pub mod jobs;

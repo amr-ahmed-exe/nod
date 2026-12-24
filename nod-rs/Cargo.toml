@@ -40,6 +40,7 @@ candle-core = "0.11.1"
 candle-nn = "0.11.1"
 candle-transformers = "0.11.1"
 unicode-normalization = "0.1"
+regex = "1"
 url = "2"
 ring = "0.17"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }

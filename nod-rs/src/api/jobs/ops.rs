@@ -1,3 +1,4 @@
+use super::super::job_scan_filters::{scan_places, scan_titles};
 use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -240,14 +241,16 @@ fn scan_config(profile: &Value, portals: &Value) -> Option<Value> {
     let mut config = Map::new();
     config.insert(
         "title_filter".to_string(),
-        json!({ "positive": roles, "negative": [] }),
+        json!({ "positive": scan_titles(&roles), "negative": [] }),
     );
     if !regions.is_empty() {
-        let mut allow = regions.clone();
-        if !allow.iter().any(|region| region == "Remote") {
-            allow.push("Remote".to_string());
-        }
-        config.insert("location_filter".to_string(), json!({ "allow": allow }));
+        config.insert(
+            "location_filter".to_string(),
+            json!({
+                "allow": scan_places(&regions, &text(profile, "location")),
+                "remote_title_fallback": false
+            }),
+        );
     }
     config.insert("tracked_companies".to_string(), json!([]));
     config.insert(
@@ -1135,6 +1138,19 @@ mod tests {
             run(&files, |workspace| sync(&store, "owner", workspace, false)).expect("third sync");
         assert_eq!(removed["removed"], json!(["cv.md"]));
         assert!(!files.borrow().contains_key("shared/career-ops/cv.md"));
+
+        let (written, _) = career_ops_files(
+            &json!({ "targetRoles": ["Cloud Engineer"], "regions": ["Egypt"], "location": "Egypt" }),
+            &json!({}),
+            None,
+        );
+        let portals: Value = serde_json::from_str(&written["portals.yml"]).expect("portals");
+        assert!(
+            portals["location_filter"]["allow"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("Cairo"))
+        );
     }
 
     #[test]
