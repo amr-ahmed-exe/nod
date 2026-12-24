@@ -41,6 +41,11 @@ test('a finished reply stays on screen until the saved message takes its place',
   expect(late.active['turn:u']?.text).toBe('Hello there');
   const saved = streamReducer(state, { type: 'persisted', threadId: 't', streamIds: ['turn:u'] });
   expect(saved.active).toEqual({});
+  const read = { type: 'persisted' as const, threadId: 't', streamIds: [], finishedTurnIds: ['u'] };
+  const kept = streamReducer(state, { ...read, clearedAt: null });
+  expect(kept.active['turn:u']).toBeDefined();
+  const cleared = streamReducer(kept, { ...read, clearedAt: '2026-01-02T00:00:00.000Z' });
+  expect(cleared.active).toEqual({});
 });
 
 test('a refreshed chat state keeps every part that did not change', () => {
