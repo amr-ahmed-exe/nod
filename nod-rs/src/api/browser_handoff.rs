@@ -346,7 +346,7 @@ pub fn start(ctx: &Ctx) -> Reply {
     };
     let bot = bots::browser_bot(ctx.store, &browser);
     match page_is_open(ctx.runtime.as_ref(), &bot, &browser) {
-        Ok(true) => {}
+        Ok(true) => ctx.live.set_browser_state(&browser, None),
         Ok(false) => {
             ctx.live.close_browser_state(&browser);
             return Reply::json(

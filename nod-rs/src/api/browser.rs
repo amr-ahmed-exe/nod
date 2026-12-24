@@ -20,6 +20,7 @@ pub(super) const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 pub(super) const READING_TIMEOUT: Duration = Duration::from_secs(10);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(12);
+const CHUNK_PUSH: usize = 8 * 1024;
 pub(super) const SNAPSHOT_CHARS: usize = 40_000;
 const SCRIPT_RESULT_CHARS: usize = 4_000;
 const SCREEN_BYTES: usize = 16 * 1024 * 1024;
@@ -406,6 +407,15 @@ fn valid_jpeg(bytes: &[u8]) -> bool {
 
 fn valid_frame(bytes: &[u8]) -> bool {
     bytes.len() >= FRAME_MIN_BYTES && (valid_png(bytes) || valid_jpeg(bytes))
+}
+
+fn frame_block(frame: &[u8]) -> Option<Vec<u8>> {
+    let length = u32::try_from(frame.len()).ok()?;
+    let mut block = Vec::with_capacity(4 + frame.len() + CHUNK_PUSH);
+    block.extend_from_slice(&length.to_be_bytes());
+    block.extend_from_slice(frame);
+    block.resize(block.len() + CHUNK_PUSH, 0);
+    Some(block)
 }
 
 fn frame_input() -> Option<Value> {
@@ -2284,12 +2294,11 @@ impl std::io::Read for FrameStream {
                 self.done = true;
                 return Ok(0);
             };
-            let Ok(length) = u32::try_from(frame.len()) else {
+            let Some(block) = frame_block(&frame) else {
                 self.done = true;
                 return Ok(0);
             };
-            self.buffer.extend_from_slice(&length.to_be_bytes());
-            self.buffer.extend_from_slice(&frame);
+            self.buffer = block;
             self.publish();
             std::thread::sleep(Duration::from_millis(350));
         }
@@ -2347,13 +2356,9 @@ fn handoff_stream(ctx: &Ctx) -> Reply {
             },
         );
     }
-    let length = match u32::try_from(bytes.len()) {
-        Ok(length) => length,
-        Err(_) => return Reply::error(502, "The browser frame is too large."),
+    let Some(buffer) = frame_block(&bytes) else {
+        return Reply::error(502, "The browser frame is too large.");
     };
-    let mut buffer = Vec::with_capacity(bytes.len() + 4);
-    buffer.extend_from_slice(&length.to_be_bytes());
-    buffer.extend_from_slice(&bytes);
     let mut reply = Reply::stream(
         200,
         Box::new(FrameStream {
@@ -3531,5 +3536,51 @@ mod tests {
         assert_eq!(closed.body["code"], json!("browser_not_open"));
         let state = rig.get("/api/browser", &[("thread", "chat-one")]);
         assert_eq!(state.body["currentBrowser"]["status"], json!("closed"));
+    }
+
+    #[test]
+    fn a_whole_frame_reaches_the_viewer_before_the_next_one_is_captured() {
+        use std::io::{Read, Write};
+        struct Waiting(std::io::Cursor<Vec<u8>>, std::sync::mpsc::Receiver<()>);
+        impl Read for Waiting {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                let count = self.0.read(out)?;
+                if count == 0 {
+                    let _ = self.1.recv();
+                }
+                Ok(count)
+            }
+        }
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let address = server.server_addr().to_ip().unwrap();
+        let (next_frame, held) = std::sync::mpsc::channel();
+        let block = frame_block(&vec![7u8; 20_000]).unwrap();
+        let serving = std::thread::spawn(move || {
+            let request = server.recv().unwrap();
+            let stream = Waiting(std::io::Cursor::new(block), held);
+            let _ = request.respond(tiny_http::Response::new(
+                tiny_http::StatusCode(200),
+                Vec::new(),
+                stream,
+                None,
+                None,
+            ));
+        });
+        let mut viewer = std::net::TcpStream::connect(address).unwrap();
+        viewer
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        viewer
+            .write_all(b"GET / HTTP/1.1\r\nHost: viewer\r\n\r\n")
+            .unwrap();
+        let mut seen = 0;
+        let mut part = [0u8; 4096];
+        while seen < 20_000 {
+            let count = viewer.read(&mut part).expect("the frame was held back");
+            assert!(count > 0, "the stream ended early");
+            seen += part[..count].iter().filter(|byte| **byte == 7).count();
+        }
+        drop(next_frame);
+        serving.join().unwrap();
     }
 }
