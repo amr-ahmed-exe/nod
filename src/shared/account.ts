@@ -55,6 +55,7 @@ export interface SessionResponse {
   settings: (AccountSettings & { usageDataRevision?: string }) | null;
   capabilities: {
     developer: boolean;
+    server?: boolean;
     turnTraces?: boolean;
     traces: boolean;
   };

@@ -377,6 +377,7 @@ pub fn session_view(store: &Store) -> Value {
         },
         "capabilities": {
             "developer": std::env::var_os("NOD_DEVTOOLS").is_some(),
+            "server": crate::runtime::mode::server_runtime().is_some(),
             "traces": std::env::var_os("NOD_DEVTOOLS").is_some(),
             "updatesEmail": false
         }

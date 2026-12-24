@@ -53,7 +53,7 @@ Local and private addresses, password managers and sites on your Keep Out list a
 - **Only work you start in chat.** Schedules, background tasks, chat apps and other bots cannot use it.
 - **Fewer actions.** Running a script on a page, downloads, uploads, checkbox actions, back and forward are not available. Use a click where you can.
 - **An idle job ends after an hour.** With no step for an hour, the allowed sites are forgotten and the next visit needs a new card. Nod leaves its space open in ego lite.
-- **Restarting Nod ends the job.** Ask again after a restart.
+- **Restarting Nod or clearing the chat ends the job.** Ask again afterwards.
 - **Windows only.** Other systems and the hosted server do not have this.
 
 ## How it works

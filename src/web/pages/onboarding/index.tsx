@@ -40,6 +40,7 @@ export type StepProps = {
   onBack(): void;
   onSkip?(): void;
   nextLabel?: string;
+  local?: boolean;
 };
 
 const screens: Record<OnboardingStep, ComponentType<StepProps>> = {
@@ -64,10 +65,12 @@ type SetupStep = OnboardingStep | 'preferences';
 
 export function Onboarding({
   user,
+  server,
   onComplete,
   onFeedback,
 }: {
   user: AccountUser;
+  server?: boolean;
   onComplete(): Promise<void>;
   onFeedback?(): void;
 }) {
@@ -340,6 +343,7 @@ export function Onboarding({
           onNext={next}
           onBack={() => void go(-1)}
           onSkip={skipped}
+          local={server ? false : undefined}
           nextLabel={!desktop && step === steps[steps.length - 1] ? t('start_chatting') : undefined}
         />
       </div>
