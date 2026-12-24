@@ -35,6 +35,14 @@ fn rig() -> Rig {
     }
 }
 
+struct Returned<'a>(&'a AtomicBool);
+
+impl Drop for Returned<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 struct Said {
     body: Value,
     private: bool,
@@ -83,8 +91,9 @@ impl Rig {
                 thread: "chat",
                 stopped,
             };
+            let returned = Returned(&done);
             let outcome = run_on(&self.environment, &turn, &self.work, &arguments);
-            done.store(true, Ordering::SeqCst);
+            drop(returned);
             let card = answered
                 .join()
                 .unwrap()
@@ -262,17 +271,23 @@ fn the_status_line_says_it_waits_while_a_card_is_open_and_then_goes_back() {
     let running = "Running a command\u{2026}";
     crate::api::chat::show_working(&rig.live, thread, "turn", "Nod", running, "");
     let step = || crate::api::chat::thread_activity(thread)[0]["step"].clone();
+    let done = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let answered = scope.spawn(|| {
             let deadline = Instant::now() + Duration::from_secs(20);
             loop {
+                let returned = done.load(Ordering::SeqCst);
                 let card = rig.store.all("approvals").into_iter().next();
                 let shown = step();
-                if let Some(card) = card.filter(|_| shown != running || Instant::now() > deadline) {
+                let late = Instant::now() > deadline;
+                if let Some(card) = card.filter(|_| !returned && (shown != running || late)) {
                     let id = card["id"].as_str().unwrap().to_string();
                     rig.store
                         .deny_approval_tx(&id, crate::api::OWNER, None)
                         .unwrap_or_else(|_| panic!("the card could not be denied"));
+                    return shown;
+                }
+                if returned || late {
                     return shown;
                 }
                 std::thread::sleep(Duration::from_millis(20));
@@ -284,12 +299,14 @@ fn the_status_line_says_it_waits_while_a_card_is_open_and_then_goes_back() {
             thread,
             stopped: &|| false,
         };
+        let returned = Returned(&done);
         run_on(
             &rig.environment,
             &turn,
             &rig.work,
             &json!({ "command": "Add-Content -Path log.txt -Value once" }),
         );
+        drop(returned);
         assert_eq!(
             answered.join().unwrap(),
             json!("Waiting for your approval\u{2026}")

@@ -9213,6 +9213,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn an_opencode_command_runs_only_in_the_owners_own_desktop_chat() {
         let fake = crate::opencode::test_support::fake();

@@ -824,5 +824,36 @@ impl Machine<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;
+
+#[cfg(all(test, not(windows)))]
+mod elsewhere {
+    use super::*;
+    use crate::db::Store;
+    use crate::server::Live;
+
+    #[test]
+    fn another_system_refuses_the_command_without_a_card_and_runs_nothing() {
+        let work = std::env::temp_dir().join(format!("nod-command-{}", crate::util::uuid()));
+        std::fs::create_dir_all(&work).unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let live = Live::default();
+        let turn = Turn {
+            store: &store,
+            live: &live,
+            thread: "chat",
+            stopped: &|| false,
+        };
+        let outcome = run(&turn, &work, &json!({ "command": "mkdir made" }));
+        assert!(
+            outcome
+                .result
+                .content
+                .contains("only on a Windows computer")
+        );
+        assert!(store.all("approvals").is_empty());
+        assert!(!work.join("made").exists());
+        let _ = std::fs::remove_dir_all(&work);
+    }
+}
