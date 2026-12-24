@@ -36,7 +36,7 @@ In the main chat you can also say it in plain words, such as "let Scout look for
 - With `assignments`, one line under your message carries a parent task, and each bot's task names it as `parentId`. Each result, failure or pause is copied into the main chat as it happens.
 - When every part is finished, failed or stopped, the parent gets one turn that reads the results as untrusted data and writes one summary. A part that paused for you keeps the parent waiting until you answer or stop it.
 - **Stop** on the parent stops every part. Removing a bot stops its tasks. A part cut off by a restart counts as failed, so the parent still gets its summary. Nothing is retried.
-- A part can't plan a later check.
+- Neither a part nor the parent can plan a later check.
 
 ## Limits
 

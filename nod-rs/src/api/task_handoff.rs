@@ -323,7 +323,8 @@ pub(super) fn release_joined(store: &Store) {
             continue;
         }
         let id = text(&task, "id");
-        if let Err(error) = queue_turn(store, &id, false, &derived_id(&format!("task-joined:{id}"))) {
+        if let Err(error) = queue_turn(store, &id, false, &derived_id(&format!("task-joined:{id}")))
+        {
             eprintln!("Could not queue the summary of task {id}: {error}");
         }
     }
@@ -340,11 +341,15 @@ fn stop_overdue(store: &Store, now: chrono::DateTime<chrono::Utc>) -> bool {
         }
         let Some(task) = store
             .get("tasks", &text(&turn, "taskId"))
-            .filter(delegation::is_delegated)
+            .filter(|task| delegation::is_delegated(task) || !parts(task).is_empty())
         else {
             continue;
         };
-        let _ = store.put("stopped-turns", &text(&turn, "id"), &json!({ "at": iso_now() }));
+        let _ = store.put(
+            "stopped-turns",
+            &text(&turn, "id"),
+            &json!({ "at": iso_now() }),
+        );
         fail_turn(store, &task, &turn, CAP_CAUSE);
         stopped = true;
     }
@@ -638,10 +643,11 @@ fn update(call: &Call<'_>) -> ToolExecResult {
         task["waitingFor"] = json!(waiting);
     }
     match check_time(call.args) {
-        Ok(Some(value)) if !value.is_null() && task.get("coordinatorId").is_some() => {
-            return error(
-                "This task is one part of joint work, so it cannot plan a later check. Finish it with what you have.",
-            );
+        Ok(Some(value))
+            if !value.is_null()
+                && (task.get("coordinatorId").is_some() || !parts(&task).is_empty()) =>
+        {
+            return error("Work shared between bots cannot plan a later check.");
         }
         Ok(Some(value)) => task["nextCheck"] = value,
         Ok(None) => {}

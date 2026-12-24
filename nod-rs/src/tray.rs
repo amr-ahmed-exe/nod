@@ -98,10 +98,7 @@ mod platform {
         match msg {
             WM_TRAY => {
                 let mouse_msg = (lparam & 0xFFFF) as u32;
-                if matches!(
-                    mouse_msg,
-                    WM_LBUTTONUP | WM_LBUTTONDBLCLK | BALLOON_CLICKED
-                ) {
+                if matches!(mouse_msg, WM_LBUTTONUP | WM_LBUTTONDBLCLK | BALLOON_CLICKED) {
                     if let Some(shared) = SHARED.get() {
                         (shared.callback)(TrayAction::ShowWindow);
                     }

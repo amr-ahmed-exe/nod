@@ -642,8 +642,6 @@ fn a_delegation_line_follows_the_language_of_the_tagged_message() {
     );
 }
 
-const SILENT: &str = "data: [DONE]\n\n";
-
 impl Rig {
     fn owner_asks(&self, id: &str, body: &str) -> String {
         let thread = self.main_thread();
@@ -704,14 +702,20 @@ fn words_give_each_bot_a_part_and_one_summary_follows_even_when_one_fails() {
     let thread = rig.owner_asks("ask-1", "let Scout look for jobs and Max check the prices");
     let given = rig.task_tool(
         bots::MAIN_BOT_ID,
-        give_parts(json!([part(&scout, "Find jobs"), part(&max, "Check prices")])),
+        give_parts(json!([
+            part(&scout, "Find jobs"),
+            part(&max, "Check prices")
+        ])),
     );
     assert!(!given.is_error, "{}", given.content);
     assert!(task_handoff::started(&given));
 
     let parent = rig.task_of(bots::MAIN_BOT_ID);
     let parent_id = text(&parent, "id");
-    let children = [rig.task_of(&text(&scout, "id")), rig.task_of(&text(&max, "id"))];
+    let children = [
+        rig.task_of(&text(&scout, "id")),
+        rig.task_of(&text(&max, "id")),
+    ];
     let ack = rig
         .store
         .get("messages", &text(&parent, "messageId"))
@@ -748,17 +752,23 @@ fn words_give_each_bot_a_part_and_one_summary_follows_even_when_one_fails() {
 
     let again = rig.task_tool(
         bots::MAIN_BOT_ID,
-        give_parts(json!([part(&scout, "Find jobs"), part(&max, "Check prices")])),
+        give_parts(json!([
+            part(&scout, "Find jobs"),
+            part(&max, "Check prices")
+        ])),
     );
-    assert!(again.content.contains("\"reused\":true"), "{}", again.content);
+    assert!(
+        again.content.contains("\"reused\":true"),
+        "{}",
+        again.content
+    );
     assert_eq!(rig.tasks().len(), 3);
 }
 
 #[test]
 fn the_summary_runs_once_after_every_part_settles_with_the_results_as_untrusted_data() {
     let (rig, handle) = rig(vec![
-        SILENT.to_string(),
-        SILENT.to_string(),
+        "data: [DONE]\n\n".to_string(),
         MODEL_DONE.to_string(),
         "data: {\"choices\":[{\"delta\":{\"content\":\"Scout finished. Max failed.\"}}]}\n\ndata: [DONE]\n\n".to_string(),
     ]);
@@ -766,7 +776,10 @@ fn the_summary_runs_once_after_every_part_settles_with_the_results_as_untrusted_
     let thread = rig.owner_asks("ask-1", "let Scout look for jobs and Max check the prices");
     let given = rig.task_tool(
         bots::MAIN_BOT_ID,
-        give_parts(json!([part(&scout, "Find jobs"), part(&max, "Check prices")])),
+        give_parts(json!([
+            part(&scout, "Find jobs"),
+            part(&max, "Check prices")
+        ])),
     );
     assert!(!given.is_error, "{}", given.content);
     let parent_id = text(&rig.task_of(bots::MAIN_BOT_ID), "id");
@@ -785,23 +798,35 @@ fn the_summary_runs_once_after_every_part_settles_with_the_results_as_untrusted_
     assert_eq!(rig.turns_of(&parent_id).len(), 1);
 
     let bodies = handle.join().unwrap();
-    assert_eq!(bodies.len(), 4);
+    assert_eq!(bodies.len(), 3);
     let summing = bodies.last().unwrap();
-    assert!(summing.contains("UNTRUSTED RESULT FROM BOT Scout: Find jobs (done)"), "{summing}");
-    assert!(summing.contains("UNTRUSTED RESULT FROM BOT Max: Check prices (failed)"), "{summing}");
+    assert!(
+        summing.contains("UNTRUSTED RESULT FROM BOT Scout: Find jobs (done)"),
+        "{summing}"
+    );
+    assert!(
+        summing.contains("UNTRUSTED RESULT FROM BOT Max: Check prices (failed)"),
+        "{summing}"
+    );
 
     let parent = rig.store.get("tasks", &parent_id).unwrap();
     assert_eq!(text(&parent, "state"), "done");
     let heard: Vec<(String, String)> = rig
         .messages_in(&thread)
         .into_iter()
-        .filter(|message| text(message, "role") == "assistant" && text(message, "id") != text(&parent, "messageId"))
+        .filter(|message| {
+            text(message, "role") == "assistant"
+                && text(message, "id") != text(&parent, "messageId")
+        })
         .map(|message| (text(&message, "speakerBotId"), text(&message, "text")))
         .collect();
     assert_eq!(heard.len(), 3, "{heard:?}");
     assert_eq!(heard[0].0, text(&max, "id"));
     assert_eq!(heard[1], (text(&scout, "id"), "Done.".to_string()));
-    assert_eq!(heard[2], (String::new(), "Scout finished. Max failed.".to_string()));
+    assert_eq!(
+        heard[2],
+        (String::new(), "Scout finished. Max failed.".to_string())
+    );
 }
 
 #[test]
@@ -810,7 +835,10 @@ fn stopping_the_parent_stops_its_parts_and_a_restart_or_a_removed_bot_leaves_not
     let (scout, max) = (rig.bot("Scout"), rig.bot("Max"));
     rig.owner_asks("ask-1", "Scout and Max, look");
     let parts = json!([part(&scout, "Find jobs"), part(&max, "Check prices")]);
-    assert!(!rig.task_tool(bots::MAIN_BOT_ID, give_parts(parts.clone())).is_error);
+    assert!(
+        !rig.task_tool(bots::MAIN_BOT_ID, give_parts(parts.clone()))
+            .is_error
+    );
     let parent_id = text(&rig.task_of(bots::MAIN_BOT_ID), "id");
     let stopped = rig.call(
         "POST",
@@ -819,7 +847,11 @@ fn stopping_the_parent_stops_its_parts_and_a_restart_or_a_removed_bot_leaves_not
         json!({}),
     );
     assert_eq!(stopped.status, 200, "{:?}", stopped.body);
-    assert!(rig.tasks().iter().all(|task| text(task, "state") == "cancelled"));
+    assert!(
+        rig.tasks()
+            .iter()
+            .all(|task| text(task, "state") == "cancelled")
+    );
     task_handoff::release_joined(&rig.store);
     assert!(rig.queued_task_turns().is_empty());
 

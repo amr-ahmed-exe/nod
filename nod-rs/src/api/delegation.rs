@@ -436,6 +436,7 @@ pub fn start(
         text(task, "sourceMessageId") == source
             && text(task, "botId") == holder
             && text(task, "title") == title
+            && joint != task_handoff::parts(task).is_empty()
     }) {
         return reply(json!({
             "ok": true,
