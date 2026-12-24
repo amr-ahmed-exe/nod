@@ -6,7 +6,7 @@ Start with `jobs sources`: it lists the saved Telegram channels and which scanne
 
 ## career-ops scanners
 
-1. Run `jobs sync`. It writes `portals.yml` from the profile (target roles as the title filter, regions plus Remote as the location filter, a few remote job boards) and from the portals record.
+1. Run `jobs sync`. It writes `portals.yml` from the profile and from the portals record: the target roles and looser forms of them as the title filter, a few remote job boards, and, when the profile has regions, a location filter with the regions, their countries' main cities, the wider areas they belong to (such as EMEA) and the words for remote work open to everyone. A posting for remote work names who may apply as its place, so "US only" is left out.
 2. `scan` on: run `career-ops scan --json`. It reads the companies and boards in `portals.yml` through their public APIs, such as Greenhouse, Lever and Ashby. It also writes `data/scan-new.tsv` with the postings it added in the last 30 days. Import that file: `jobs import {workspaceFile: "shared/career-ops/data/scan-new.tsv", source: "career-ops"}`. Never import the whole `scan-history.tsv`: it keeps growing.
 3. `scan:full` on and `sweepDue` true in `jobs sources` (its last sweep was 7 or more days ago, or there was none): run `career-ops scan:full --since 7 --json`, which reads the public company directories of Greenhouse, Lever and Ashby (the only ones it sweeps here), then the same import with `sweep: true`, which records the sweep. Skip it while `sweepDue` is false.
 

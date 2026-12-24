@@ -9,6 +9,7 @@ When the owner says they invited, heard from or asked someone, save it with `job
 - `profileUrl` is the person's LinkedIn profile link, such as `https://www.linkedin.com/in/<name>`. A short link (`lnkd.in`) can't be read without opening it, so ask the owner to share the profile itself.
 - A new person needs their `company`. Take it from the owner's words or the headline they shared; ask when it isn't clear. Use the `companyId` from `jobs companies` when the company is already there.
 - `status`: `invited` (the owner sent a connection request), `accepted`, `asked` (the owner sent the referral request), `replied`, `referred` or `declined`. Set `at` only when the owner says it happened earlier, such as "I invited her on Monday".
+- `opening` is what the owner will ask this person about: `{postingId}` of a posting at that company, `{programme, track}`, or `{position}` for a job Nod doesn't have. Send it whenever the owner names the job. Without it Nod takes the owner's choice for that company, or guesses.
 - Send several people in one call when the owner lists them.
 
 After saving someone in a chat with the owner, read `jobs mail_status`; when its `offer` is true, offer the Job mail schedule as `jobs guide {topic: "mail"}` describes, and when `reportOffer` is true, the Weekly job report as `jobs guide {topic: "weekly"}` describes.
