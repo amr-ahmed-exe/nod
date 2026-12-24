@@ -248,6 +248,7 @@ pub fn is_route(path: &str) -> bool {
             | "/api/helper/cv"
     ) || person_status_id(path).is_some()
         || company_no_luck_id(path).is_some()
+        || company_opening_id(path).is_some()
 }
 
 pub fn body_limit(path: &str) -> usize {
@@ -596,6 +597,9 @@ pub fn handle_helper(
         owner,
     };
     let path = request.url.split('?').next().unwrap_or("");
+    if !is_route(path) {
+        return plain(Out::fail(404, "Helper route not found."));
+    }
     if request.method != "POST" {
         return plain(Out::fail(405, "Helper routes take only POST requests."));
     }
