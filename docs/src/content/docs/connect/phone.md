@@ -7,7 +7,28 @@ sidebar:
 
 You can open Nod on an Android phone. The app connects to one of two places: your own [self-hosted server](/deploy/self-host/), or the Nod desktop app on your computer.
 
-The Android app is a preview and isn't part of a release yet. It works with Android 9 or newer, and it is in English or Arabic, following your phone's language.
+The app works with Android 9 or newer on 64-bit ARM phones, which most phones are. It is in English or Arabic, following your phone's language. There is no iPhone app.
+
+## Install the app
+
+The app isn't in an app store. From version 0.5.1, a Nod release carries it as `nod-android-arm64.apk`.
+
+1. On your phone, open the [latest release](https://github.com/amr-ahmed-exe/nod/releases/latest) in your browser and download `nod-android-arm64.apk`. If that release has no APK, take it from the newest release that has one. Your browser may warn about the file type.
+2. Open the downloaded file. Android says it can't install apps from your browser yet. Open the setting it offers, allow installs from this source, and go back.
+3. Select **Install**. If Play Protect offers to scan the app first, let it.
+4. Open **Nod**. You can now turn that setting off again until the next update.
+
+Google plans to require, on certified Android phones, that an app's developer is registered with it. Nod's app isn't registered. Direct downloads aren't affected yet, and Google says the requirement spreads worldwide in 2027. From then, a phone installs or updates this app only after a one-time setup that includes a day's wait. See [Android developer verification](https://developer.android.com/developer-verification).
+
+### If you used a preview build
+
+A preview build is a separate app, also named **Nod**. Uninstall it, install the release, and connect again. If it was paired with your computer, select **Remove** next to the old phone in **Settings → Devices**.
+
+### Update the app
+
+Android doesn't update the app by itself. When a newer release carries it, the app says so as it starts, and **Open the download page** takes you to that release in your browser. Download the new APK and open it. Your pairing and sign-in stay. If you select **Open Nod** instead, it doesn't stop on that screen again for that version.
+
+To find this out, the app asks GitHub for the latest release each time it starts. It sends nothing about you or your chats, and GitHub sees your phone's network address.
 
 ## Connect to your server
 
@@ -80,7 +101,9 @@ Turn off **Local file access** in **Settings → Privacy & data** if a phone sho
 
 ## What the app can't do yet
 
-Voice, file downloads and notifications don't work in the Android app yet.
+Voice, file downloads and notifications don't work in the Android app yet. Nothing on your phone tells you that a reply or an approval card is waiting, so open the app to check, or connect [Telegram or WhatsApp](/use/channels/).
+
+The app does no work in the background, so you don't need to change battery settings for it. If your phone closes it, open it again and it reconnects.
 
 ## Related resources
 

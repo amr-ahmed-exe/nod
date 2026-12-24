@@ -18,12 +18,13 @@ A release costs one CI run: the one on its pull request.
 1. Add `desktop/release.json` for the new version to the pull request that carries the changes, with `source` set to `auto`. See [Release a version](#release-a-version).
 2. CI runs on the pull request. Review the copy, the version and the code. Merging is the release approval.
 3. Merging changes `desktop/release.json` on `main`, which starts **Build desktop release** on the merge commit. CI does not run again on `main`. The build looks for a passing CI run of a commit with exactly the same file tree, which the pull request's run is when it was up to date with `main`. When none exists, for example because `main` moved before the merge, the build runs CI once on `main` and waits for it. The platform jobs build and package without running the tests again. A manual dispatch can use `automatic` for the next patch or `publish` to publish a checked draft.
-4. 5. The release job stages Windows, Linux and the Windows runtime, signs the checksums for the updater, attests them, uploads a draft, verifies every GitHub digest and download, then publishes. A failed final check returns the release to draft. Published assets are never replaced.
+4. 5. The release job stages Windows, Linux, the Windows runtime and the [Android app](#android-signing-key), signs the checksums for the updater, attests them, uploads a draft, verifies every GitHub digest and download, then publishes. A failed final check returns the release to draft. Published assets are never replaced.
 
 | Platform    | Assets                                                                                                                                                                               |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Windows x64 | `nod-Setup-x64.exe`, `nod-windows-x86_64.exe`, `nod-windows-x86_64.zip`, `nod-Runtime-win32-x64.tar.gz`, `runtime-win32-x64-<fingerprint>.json`                                      |
 | Linux x64   | `nod-linux-x86_64`, `nod-linux-x86_64.tar.gz`, `nod-linux-x86_64.deb`, `nod-linux-x86_64-headless`, `nod-linux-x86_64-headless.tar.gz`, `nod-install.sh`                             |
+| Android     | `nod-android-arm64.apk`, only when the [Android signing key](#android-signing-key) is set                                                                                            |
 | Both        | `SHA256SUMS`, `SHA256SUMS.txt`, `SHA256SUMS.sig`, `SHA256SUMS-linux-x64`, `release.json`, `release-win32-x64.json`, `release-linux-x64.json`, `update.json`, `update-win32-x64.json` |
 
 `SHA256SUMS.txt` is a copy of `SHA256SUMS` for the updater. `SHA256SUMS.sig` is the base64 Ed25519 signature of those bytes; see [Update signing key](#update-signing-key).
@@ -32,7 +33,7 @@ The Linux graphical binary is a client that connects to a server; it does not st
 
 Windows signing uses `NOD_SIGNING_MODE`; see [Configure the repository once](#configure-the-repository-once). Apple signing is not used.
 
-Public releases include `nod-release.sigstore.json`, the original Sigstore bundle. Recovery copies it; recovery never creates replacement provenance. Run **Recover desktop release** with a failed run ID within three days. It requires every platform job and CI on the exact source to pass, reuses the original signed files, and publishes without rebuilding.
+Public releases include `nod-release.sigstore.json`, the original Sigstore bundle. Recovery copies it; recovery never creates replacement provenance. Run **Recover desktop release** with a failed run ID within three days. It requires every platform job and CI on the exact source to pass, reuses the original signed files, and publishes without rebuilding. The Android app is included when that run saved one.
 
 ```sh
 sha256sum --check SHA256SUMS
@@ -69,6 +70,26 @@ The app trusts updates signed by one Ed25519 key. Its public half is `desktop/up
 :::caution[Back up the update signing key]
 Installed apps accept only this key. If it is lost, they can't verify any later update, and users must reinstall from `nod-Setup-x64.exe`. If it leaks, anyone who can also publish a release in this repository could ship an update that apps accept. Keep the PEM in a password manager. To replace it, publish one release signed with the old key whose app contains the new public key, then switch the secret.
 :::
+
+### Android signing key
+
+Android installs an update only when it is signed by the same key as the installed app, so one key signs every release, for good. The owner makes it once, on their own computer, with the [GitHub CLI](https://cli.github.com/) signed in and Java installed:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File mobile\scripts\make-signing-key.ps1
+```
+
+The script makes the key and a random password in `%USERPROFILE%\nod-keys\android`, readable only by that Windows account. It stores them as the secrets `NOD_ANDROID_KEYSTORE_BASE64` and `NOD_ANDROID_KEYSTORE_PASSWORD` in the `release` environment, and the certificate's SHA-256 as the variable `NOD_ANDROID_CERT_SHA256`. It prints neither the key nor the password. Running it again on that folder sets the same values again. It refuses to make a second key once the repository has one.
+
+:::caution[Back up the Android signing key]
+If that folder is lost, no later APK installs over the app people have: they must uninstall it and connect again. Keep a copy in a password manager. If it leaks, someone else can sign an APK that Android accepts as an update.
+:::
+
+The **Build and check the Android app** job builds the APK from the release commit as `io.github.amrahmedexe.nod`, takes its version from the release, signs it and checks the certificate against `NOD_ANDROID_CERT_SHA256`. The APK then gets the same checksums, update signature, provenance and upload checks as the other files.
+
+The desktop release never waits on the phone app to succeed. Without the three values, or when the Android job fails, the release goes out without an APK and the run shows a warning. There is no fallback to another key. A published release is never changed, so the app comes with the next one. **Recover desktop release** reuses the APK the failed run saved.
+
+Branch builds by the **Android** workflow are separate preview apps, `io.github.amrahmedexe.nod.preview`, signed with a key made for that build, so each one needs the previous one uninstalled.
 
 ### Windows signing
 
