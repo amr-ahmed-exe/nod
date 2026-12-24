@@ -265,7 +265,7 @@ Turning it on sends no message to any model. Remove the connection to turn it of
 
 - Only your own messages in a chat of your main Nod. Schedules, tasks, background work, Telegram, WhatsApp, other bots and rooms don't use it, and it can't be a backup model or the model of a schedule, task or bot.
 - While OpenCode is your chat model, work that would use your chat model uses your [backup models](#backup-models). Without a backup it stops and says why. This covers tasks, **Same as chat** schedules, chat summaries, memory upkeep and reading a typed answer to a card. Choose another model beside **Schedules and tasks**, add a backup, and answer cards with their buttons.
-- Of Nod's tools, only the [browser](/use/browser/) tools work. OpenCode can't use your email, apps, Nod's file tools, memory, schedules or Vault.
+- Of Nod's tools, only the [browser](/use/browser/) tools and [running commands](#commands-on-your-computer) work. OpenCode can't use your email, apps, Nod's file tools, memory, schedules or Vault.
 - OpenCode's [own tools](#opencodes-own-tools-on-your-computer) can work on your computer, within the rules below.
 
 ### How it is kept in bounds
@@ -282,26 +282,50 @@ Turning it on sends no message to any model. Remove the connection to turn it of
 
 OpenCode is not kept in the sandbox. It runs on your computer and has tools of its own for files and the web. Nod decides each request:
 
-| What OpenCode wants to do                                                                                                      | What happens                                         |
-| ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| Read or search in Desktop, Documents or Downloads while [local files](/connect/local-files/) are on, or in its own work folder | Runs at once                                         |
-| Write, edit or patch a file                                                                                                    | Waits on a card with the file and the exact change   |
-| Fetch a web page or search the web                                                                                             | Waits on a card with the address or the search words |
-| Read or search anywhere else, including through a link that leads out of those folders                                         | Waits on a card                                      |
-| Search the contents of a folder that holds private files or links, or more than 20,000 items                                   | Waits on a card                                      |
-| Run a command                                                                                                                  | Refused                                              |
-| Read or change a file whose name marks it as [private](/connect/local-files/), a folder you kept out, or Nod's data folder     | Refused                                              |
-| Fetch an address on your computer or your network, start a sub-agent, load a skill or use any tool Nod doesn't know            | Refused                                              |
+| What OpenCode wants to do                                                                                                      | What happens                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| Read or search in Desktop, Documents or Downloads while [local files](/connect/local-files/) are on, or in its own work folder | Runs at once                                                               |
+| Write, edit or patch a file                                                                                                    | Waits on a card with the file and the exact change                         |
+| Fetch a web page or search the web                                                                                             | Waits on a card with the address or the search words                       |
+| Read or search anywhere else, including through a link that leads out of those folders                                         | Waits on a card                                                            |
+| Search the contents of a folder that holds private files or links, or more than 20,000 items                                   | Waits on a card                                                            |
+| Run a command with its own shell                                                                                               | Refused. It asks Nod to run [commands](#commands-on-your-computer) instead |
+| Read or change a file whose name marks it as [private](/connect/local-files/), a folder you kept out, or Nod's data folder     | Refused                                                                    |
+| Fetch an address on your computer or your network, start a sub-agent, load a skill or use any tool Nod doesn't know            | Refused                                                                    |
 
-Nod turns OpenCode's shell off because the program runs some commands, including ones that change files, without asking anyone. A list of names, by reading a folder or searching for file names, can include the names of private files. Their contents stay closed.
+A list of names, by reading a folder or searching for file names, can include the names of private files. Their contents stay closed.
 
 **Allow once** runs that one request and **Deny** refuses it, then the reply goes on. The reply waits while the card is open. The card expires after 10 minutes, **Stop** closes it, and you can allow it only in a Nod client. A change too long to show in full is refused.
 
 With local files off, no folder of yours is open: reading one waits on a card.
 
+### Commands on your computer
+
+OpenCode's own shell stays off, because the program runs some commands, including ones that change files, without asking anyone. Nod runs a command for it instead: one line, in OpenCode's work folder or a folder it names by full path.
+
+These run at once, with no shell in between:
+
+- List a folder or read a file (`dir`, `ls`, `Get-ChildItem`, `cat`, `type`, `Get-Content`), by the same rules as reading above.
+- `git status`, `log`, `diff`, `show` and listing branches, with a fixed set of options. Nod turns off the ways a repository can start a program and leaves private files out of the changes it shows. When the repository's own settings could still start a program, you get a card.
+- The version of Git, Node.js, npm, Python, Cargo, Rust, Go, Java or .NET.
+- `hostname`, `systeminfo` and `Get-PSDrive`, for the computer's name, Windows version, memory and free disk space.
+- One new folder inside its work folder.
+
+Nod never takes the program to run from the folder the command runs in or from the work folder.
+
+Every other line waits on a card with the exact line, the folder and the time limit. That includes anything that writes, deletes, moves, installs, builds, tests, uses the network or changes settings, and any line with a pipe, redirect, variable, wildcard or second command. **Allow once** runs that exact line once in Windows PowerShell. **Deny**, no answer or **Stop** runs nothing, and no answer covers a later line. PowerShell keeps your script policy, so a line may need `npm.cmd` where `npm` is blocked.
+
+Before a card, Nod refuses a line that asks for administrator rights, or that names a private file, a folder you kept out or Nod's data folder. It can only read the text of the line. A program the line starts can reach files the line doesn't name, with your Windows account's access, so read the card before you allow it.
+
+- A command gets a cleared environment without Nod's keys.
+- It has 2 minutes unless OpenCode asks for longer, up to 10.
+- The time limit, **Stop** and the end of the command all close everything it started, so a server doesn't keep running.
+- A long output keeps its start and its end.
+- When Nod can't tell how an allowed command ended, the card says the result is uncertain, and Nod doesn't run it again.
+
 ### What leaves your computer
 
-Your messages, the pictures you attach, the pages it reads and what its own tools read or print go to OpenCode's model service. The model list marks a model whose messages may be logged or used for training. Read [OpenCode's data terms](https://opencode.ai/docs/zen/) before choosing one.
+Your messages, the pictures you attach, the pages it reads what its own tools read and what commands print go to OpenCode's model service. The model list marks a model whose messages may be logged or used for training. Read [OpenCode's data terms](https://opencode.ai/docs/zen/) before choosing one.
 
 The free service has limits of its own. When it refuses a request, the chat shows its reason and Nod stops the reply instead of waiting through the program's retries. The message also names the other OpenCode models you can pick. Nod doesn't switch by itself. **Stop** ends the reply, and Nod closes the program if it doesn't stop within a few seconds. It also closes it after five idle minutes.
 
