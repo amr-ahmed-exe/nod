@@ -230,17 +230,53 @@ pub fn sweep_stranded_turns(store: &Store, live: &Live, started_before: &str) ->
         let _ = store.put("stopped-turns", &id, &json!({ "at": iso_now() }));
         turn["status"] = json!("failed");
         turn["finishedAt"] = json!(iso_now());
-        turn["error"] = json!(
-            owner_language::of_thread(store, &text(&turn, "threadId")).say("chat.stranded", &[])
-        );
+        let reason =
+            owner_language::of_thread(store, &text(&turn, "threadId")).say("chat.stranded", &[]);
+        turn["error"] = json!(reason);
         if store.put("turns", &id, &turn).is_ok() {
             swept += 1;
+            if text(&turn, "source") == "user" {
+                post_stranded_notice(store, &turn, &reason);
+            }
         }
     }
     if swept > 0 {
         live.broadcast(&json!({ "type": "refresh" }));
     }
     swept
+}
+
+const STRANDED_STREAM: &str = "stranded:";
+
+fn post_stranded_notice(store: &Store, turn: &Value, reason: &str) {
+    let turn_id = text(turn, "id");
+    let stream_id = format!("{STRANDED_STREAM}{turn_id}");
+    let id = super::task_handoff::derived_id(&stream_id);
+    let mut message = json!({
+        "id": id,
+        "owner": super::OWNER,
+        "threadId": text(turn, "threadId"),
+        "role": "assistant",
+        "text": reason,
+        "turnId": turn_id,
+        "streamId": stream_id,
+        "createdAt": iso_now(),
+        "attachments": [],
+        "reaction": Value::Null
+    });
+    if let Some(bot) = bots::get_bot(store, &text(turn, "botId")) {
+        message["botId"] = json!(text(&bot, "id"));
+        message["botName"] = json!(text(&bot, "name"));
+        message["botRole"] = json!(text(&bot, "role"));
+    }
+    if let Err(error) = store.put_once("messages", &id, &message) {
+        eprintln!("[Turn] Could not tell the chat that turn {turn_id} was interrupted: {error}");
+    }
+}
+
+pub(super) fn is_model_reply(message: &Value) -> bool {
+    let stream = text(message, "streamId");
+    !stream.starts_with("model-failure:") && !stream.starts_with(STRANDED_STREAM)
 }
 
 pub(super) fn cancel_thread_turns(store: &Store, thread: &str) -> usize {
@@ -2183,9 +2219,8 @@ pub(super) fn spoken_messages(store: &Store, thread: &str) -> Vec<Value> {
         .filter(|message| {
             let role = text(message, "role");
             let shown = restarted.is_empty() || text(message, "createdAt") >= restarted;
-            let failed = text(message, "streamId").starts_with("model-failure:");
             shown
-                && (role == "user" || (role == "assistant" && !failed))
+                && (role == "user" || (role == "assistant" && is_model_reply(message)))
                 && text(message, "approvalId").is_empty()
                 && !text(message, "text").trim().is_empty()
         })
@@ -6071,14 +6106,33 @@ mod tests {
                 .put(
                     "turns",
                     id,
-                    &json!({ "id": id, "status": status, "createdAt": at, "threadId": "t" }),
+                    &json!({ "id": id, "status": status, "createdAt": at, "threadId": "t", "source": "user" }),
+                )
+                .unwrap();
+        }
+        for (id, source) in [("scheduled", "schedule"), ("background", "task")] {
+            store
+                .put(
+                    "turns",
+                    id,
+                    &json!({ "id": id, "status": "running", "createdAt": "2026-01-01T00:00:03.000Z", "threadId": id, "source": source }),
                 )
                 .unwrap();
         }
         assert_eq!(
             sweep_stranded_turns(&store, &live, "2026-01-02T00:00:00.000Z"),
-            2
+            4
         );
+        let notices = store.all("messages");
+        let mut told: Vec<String> = notices.iter().map(|row| text(row, "turnId")).collect();
+        told.sort();
+        assert_eq!(told, ["old-queued", "old-running"]);
+        assert!(notices.iter().all(|row| {
+            text(row, "text") == Lang::English.say("chat.stranded", &[])
+                && text(row, "threadId") == "t"
+                && !is_model_reply(row)
+        }));
+        assert!(spoken_messages(&store, "t").is_empty());
         assert_eq!(
             store.get("turns", "old-queued").unwrap()["status"],
             json!("failed")
@@ -6099,6 +6153,7 @@ mod tests {
             sweep_stranded_turns(&store, &live, "2026-01-02T00:00:00.000Z"),
             0
         );
+        assert_eq!(store.all("messages").len(), 2);
     }
 
     #[test]
