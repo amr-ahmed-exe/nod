@@ -462,7 +462,9 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     builder
         .manage(Link::default())
-        .invoke_handler(tauri::generate_handler![saved, connect, pair, open, forget, newer])
+        .invoke_handler(tauri::generate_handler![
+            saved, connect, pair, open, forget, newer
+        ])
         .setup(|app| {
             let handle = app.handle().clone();
             app.state::<Link>().set_server(saved_server(&handle));
