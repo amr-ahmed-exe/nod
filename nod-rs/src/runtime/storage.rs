@@ -118,13 +118,51 @@ pub fn runtime_root_for(data_dir: &Path) -> PathBuf {
         return PathBuf::from(custom);
     }
     let legacy = data_dir.join("profiles").join("local");
-    if legacy.join("desktop-runtime").join("state.json").is_file()
-        || legacy.join("desktop-runtime").join("wsl").is_dir()
+    let own = data_dir
+        .join("desktop-runtime")
+        .join("state.json")
+        .is_file();
+    if !own
+        && (legacy.join("desktop-runtime").join("state.json").is_file()
+            || legacy.join("desktop-runtime").join("wsl").is_dir())
     {
         legacy
     } else {
         data_dir.to_path_buf()
     }
+}
+
+pub fn belongs_to_original_nod(
+    data_dir: &Path,
+    registered: impl FnOnce() -> Vec<(String, PathBuf)>,
+) -> bool {
+    if data_dir.join("database").join("state.json").is_file() {
+        return false;
+    }
+    let original = data_dir.join("profiles").join("local");
+    let computer = original.join("desktop-runtime");
+    let holds = |file: &str, key: &str| {
+        read_json(&original.join(file)).is_some_and(|value| !value[key].is_null())
+    };
+    if original.join("profile.json").is_file()
+        || original.join("database").join("state.json").is_file()
+        || holds("settings.json", "secrets")
+        || holds("desktop-runtime/state.json", "password")
+    {
+        return true;
+    }
+    let comparable = |path: &Path| {
+        path.to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .replace('/', "\\")
+            .to_lowercase()
+    };
+    let inside = format!("{}\\", comparable(&computer));
+    let name = distribution_name(&original);
+    computer.is_dir()
+        && registered()
+            .iter()
+            .any(|(found, disk)| *found == name || comparable(disk).starts_with(&inside))
 }
 
 pub fn absolute(path: &Path) -> PathBuf {
@@ -405,6 +443,57 @@ mod tests {
             LOG_LIMIT_BYTES
         );
         assert!(fs::read_to_string(&log).unwrap().ends_with("fresh\n"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_original_nods_data_is_told_apart_from_ours_and_is_never_taken_over() {
+        let dir = std::env::temp_dir().join(format!("nod-original-{}", random_suffix(8)));
+        let original = dir.join("profiles").join("local");
+        let computer = original.join("desktop-runtime");
+        let put = |path: PathBuf, text: &str| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let none = Vec::new;
+        assert!(!belongs_to_original_nod(&dir, none));
+        put(original.join("engine-port.json"), "{}");
+        put(original.join("settings.json"), r#"{"version":2}"#);
+        put(computer.join("state.json"), r#"{"version":1}"#);
+        assert!(!belongs_to_original_nod(&dir, none));
+        for (file, text) in [
+            ("profile.json", "{}"),
+            ("database/state.json", "{}"),
+            ("settings.json", r#"{"version":2,"secrets":{}}"#),
+            ("desktop-runtime/state.json", r#"{"password":"x"}"#),
+        ] {
+            put(original.join(file), text);
+            assert!(belongs_to_original_nod(&dir, none), "{file}");
+            fs::remove_file(original.join(file)).unwrap();
+        }
+        let name = distribution_name(&original);
+        let elsewhere = PathBuf::from("elsewhere");
+        for registered in [
+            (name.clone(), elsewhere.clone()),
+            ("nod-other".to_string(), computer.join("nod-other-abc123")),
+        ] {
+            assert!(belongs_to_original_nod(&dir, || vec![registered.clone()]));
+        }
+        assert!(!belongs_to_original_nod(&dir, || {
+            vec![("Ubuntu".to_string(), elsewhere.clone())]
+        }));
+        fs::remove_dir_all(&computer).unwrap();
+        assert!(!belongs_to_original_nod(&dir, || {
+            vec![(name.clone(), elsewhere.clone())]
+        }));
+
+        put(original.join("profile.json"), "{}");
+        put(computer.join("state.json"), "{}");
+        assert_eq!(runtime_root_for(&dir), original);
+        put(dir.join("desktop-runtime").join("state.json"), "{}");
+        assert_eq!(runtime_root_for(&dir), dir);
+        put(dir.join("database").join("state.json"), "{}");
+        assert!(!belongs_to_original_nod(&dir, none));
         let _ = fs::remove_dir_all(dir);
     }
 

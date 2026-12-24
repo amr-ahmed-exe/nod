@@ -486,7 +486,21 @@ mod desktop_app {
         });
     }
 
+    fn original_nod_refusal(data: &std::path::Path) -> Option<String> {
+        runtime::storage::belongs_to_original_nod(data, windows::registered_distributions).then(
+            || {
+                format!(
+                    "The original Nod by n8n has data in {}. This Nod would use the same folder and private computer, so it has not started and nothing was changed. To use this Nod: in the original, open Settings, Privacy & data, and select Remove all data (skip this to keep its data); turn it off and uninstall it; then delete that folder, or rename it to keep what is in it. Then start Nod again.",
+                    data.display()
+                )
+            },
+        )
+    }
+
     pub fn run_desktop(opts: &CliOptions) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(refusal) = original_nod_refusal(&db::data_directory()) {
+            return Err(std::io::Error::other(refusal).into());
+        }
         let Some(_instance) = claim_desktop_instance(&db::data_directory().join("desktop.lock"))
             .map_err(std::io::Error::other)?
         else {

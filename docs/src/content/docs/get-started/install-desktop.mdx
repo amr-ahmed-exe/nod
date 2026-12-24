@@ -57,6 +57,25 @@ irm https://raw.githubusercontent.com/amr-ahmed-exe/nod/main/deployment/n8n/inst
 
 Use a normal PowerShell window, not **Run as administrator**. The script finds the latest release, checks `nod-Setup-x64.exe` against the release's `SHA256SUMS`, runs the installer, and opens Nod from `%LOCALAPPDATA%\Programs\nod\nod.exe`. An existing installation keeps its folder. Your data stays in place.
 
+### Coming from the original Nod
+
+This Nod and the original [Nod by n8n](https://github.com/n8n-io/nod) can't share one Windows account. They use the same install folder, the same data folder (`%APPDATA%\nod`) and, for the same data, the same private computer. Nothing moves chats, memory or saved keys from one to the other.
+
+So Setup stops, and changes nothing, while the original is installed or while its data is still in `%APPDATA%\nod`. The app checks the same thing before it reads or starts anything. To switch:
+
+<Steps>
+
+1. In the original, open **Settings → Privacy & data** and select **Remove all data**. This deletes its chats, saved keys and private computer. Skip this step to keep them.
+2. Turn the original off, then uninstall it in Windows **Settings → Apps**. Uninstalling it removes the program only. Its data and private computer stay.
+3. Delete `%APPDATA%\nod`, or rename it (for example to `nod-original`) to keep what is in it. If Windows says the folder is in use, restart the PC first.
+4. Run this Nod's Setup.
+
+</Steps>
+
+To go back to a data folder you renamed, uninstall this Nod first (this deletes this Nod's data), rename the folder back to `nod`, and install the original.
+
+Installing the original's Setup over this Nod replaces the program and keeps this Nod's chats in `%APPDATA%\nod`, which the original doesn't read. If this Nod was installed over the original before version 0.5.1, the two already share one private computer: the original replaces it on its next start, and uninstalling this Nod or choosing **Remove all data** also deletes what the original left.
+
 ## Linux x64
 
 Releases also carry Linux x64 files: a headless server binary and a graphical `.deb` and `.tar.gz`. The graphical build doesn't start a private computer on Linux, and it can't connect to a server, so it can't run an assistant. On Linux, run the server with the [self-hosted Compose stack](/deploy/self-host/) and open it in a browser.

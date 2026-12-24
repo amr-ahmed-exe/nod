@@ -25,6 +25,25 @@ Function .onInit
     SetErrorLevel 1
     Abort
   ${EndIf}
+  Call RefuseOriginalNod
+FunctionEnd
+
+Function RefuseOriginalNod
+  SetShellVarContext current
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nod" "Publisher"
+  StrCmp $0 "n8n GmbH" original_installed
+  IfFileExists "$APPDATA\Nod\database\state.json" original_absent
+  IfFileExists "$APPDATA\Nod\profiles\local\profile.json" original_data
+  IfFileExists "$APPDATA\Nod\profiles\local\database\state.json" original_data original_absent
+  original_installed:
+    MessageBox MB_ICONSTOP "The original Nod by n8n is installed. Both use the same folders and the same private computer, so Setup stops here and changes nothing.$\r$\n$\r$\nTo install this Nod:$\r$\n1. In the original, open Settings, Privacy & data, and select Remove all data. Skip this step to keep its data.$\r$\n2. Turn it off and uninstall it in Windows Settings > Apps.$\r$\n3. Delete the folder %APPDATA%\nod, or rename it to keep what is in it.$\r$\n4. Run this Setup again." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  original_data:
+    MessageBox MB_ICONSTOP "The original Nod by n8n left data in %APPDATA%\nod. This Nod would use the same folder and private computer, so Setup stops here and changes nothing.$\r$\n$\r$\nTo install this Nod, delete that folder, or rename it (for example to nod-original) to keep what is in it. Then run this Setup again." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  original_absent:
 FunctionEnd
 
 Function .onInstSuccess
