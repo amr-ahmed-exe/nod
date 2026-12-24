@@ -423,6 +423,20 @@ fn a_program_planted_in_the_folder_is_never_the_one_that_runs() {
         let output = said.body["output"].as_str().unwrap_or_default();
         assert!(output.starts_with(starts), "{line}: {}", said.body);
     }
+    for line in ["npm -v", "hostname"] {
+        let said = rig.line(line);
+        assert!(
+            said.card.is_none() && said.body["ok"] == true,
+            "{line}: {}",
+            said.body
+        );
+    }
+    let disks = rig.line("Get-PSDrive");
+    assert!(
+        disks.body["drives"][0]["sizeBytes"].as_u64() > Some(0),
+        "{}",
+        disks.body
+    );
 }
 
 #[test]

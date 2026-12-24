@@ -282,8 +282,10 @@ fn plain_setting(key: &str) -> bool {
 fn starts_nothing(listing: &str) -> bool {
     let fields: Vec<&str> = listing.split('\0').collect();
     fields
-        .chunks_exact(2)
-        .all(|pair| !matches!(pair[0], "local" | "worktree") || plain_setting(pair[1]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .all(|[scope, key]| !matches!(*scope, "local" | "worktree") || plain_setting(key))
 }
 
 fn command_line(rest: &[&str]) -> Vec<String> {
