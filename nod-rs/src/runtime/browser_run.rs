@@ -216,6 +216,7 @@ impl RuntimeManager {
 fn text_argument(args: &[Value], index: usize, field: &str) -> Result<String, String> {
     args.get(index)
         .and_then(Value::as_str)
+        .or_else(|| args.first()?.get(field)?.as_str())
         .map(str::to_string)
         .ok_or_else(|| format!("Expected string for {field}."))
 }
@@ -1015,6 +1016,15 @@ docker.close();
         let statuses: Vec<u16> = serde_json::from_slice(&answered.stdout).unwrap();
         assert_eq!(statuses[0], 201);
         assert_eq!(statuses[1..], vec![403; cases.len() - 1]);
+    }
+
+    #[test]
+    fn a_step_takes_its_arguments_as_the_browser_tool_names_them() {
+        let (ran, acted) = quick(
+            "await page.click({ selector: '#one' }); await page.fill({ selector: '#two', text: 'v' });",
+        );
+        assert!(!ran.is_error, "{}", ran.content);
+        assert_eq!(acted, ["click #one", "fill #two"]);
     }
 
     #[test]

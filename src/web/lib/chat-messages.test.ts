@@ -28,12 +28,7 @@ test('the summary counts finished steps and says when all are done', () => {
 
 test('only the newest idle take-over leaves a line in the chat', () => {
   const line = (id: string, streamId?: string) => ({ id, streamId }) as Message;
-  const chat = [
-    line('a', 'takeover:1'),
-    line('b', 'turn:1'),
-    line('c', 'takeover:2'),
-    line('d'),
-  ];
+  const chat = [line('a', 'takeover:1'), line('b', 'turn:1'), line('c', 'takeover:2'), line('d')];
   expect(foldTakeOvers(chat).map((message) => message.id)).toEqual(['b', 'c', 'd']);
   expect(foldTakeOvers([])).toEqual([]);
 });
