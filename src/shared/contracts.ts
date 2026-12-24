@@ -479,6 +479,8 @@ export interface Preferences {
   localFilesEnabled: boolean;
   commandsWithoutAsking?: boolean;
   commandsAvailable?: boolean;
+  approvalCheck?: boolean;
+  approvalCheckAvailable?: boolean;
 }
 export type ChannelProvider = 'telegram' | 'whatsapp';
 export interface ChannelLinkStatus {
