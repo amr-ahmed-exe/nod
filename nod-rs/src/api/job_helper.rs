@@ -2307,6 +2307,90 @@ mod tests {
     }
 
     #[test]
+    fn a_helper_chooses_openings_without_replacing_an_edited_message() {
+        let env = env();
+        let owner = "owner-openings";
+        let paired = pair(&env, owner);
+        let ask =
+            |route: &str, body: Value| send(&env, owner, &paired, route, &body, Change::default());
+        ask(
+            "invites",
+            json!({ "company": page(), "people": [person("Sam Helper", "sam-helper"), person("Kim Helper", "kim-helper")] }),
+        );
+        let company = ask("company", page()).body["company"].clone();
+        assert_eq!(company["opening"], Value::Null);
+        assert_eq!(company["openings"], json!([]));
+        let id = text(&company, "id");
+        let route = format!("companies/{id}/opening");
+
+        let chosen = ask(
+            &route,
+            json!({ "opening": { "position": "Work Experience" } }),
+        );
+        assert_eq!(chosen.status, 200, "{}", chosen.body);
+        for refused in [
+            json!({ "opening": { "postingId": "x" } }),
+            json!({ "opening": { "position": "https://jobs.example.test/apply" } }),
+            json!({ "opening": { "position": "Analyst", "track": "Data" } }),
+            json!({}),
+        ] {
+            assert_eq!(ask(&route, refused.clone()).status, 400, "{refused}");
+        }
+        let about = ask("company", page()).body["company"].clone();
+        assert_eq!(about["opening"]["name"], json!("Work Experience"));
+        let people = about["people"].as_array().unwrap();
+        assert_eq!(people.len(), 2);
+        for entry in people {
+            assert_eq!(entry["opening"]["name"], json!("Work Experience"));
+        }
+
+        let sam = people
+            .iter()
+            .find(|entry| entry["name"] == json!("Sam Helper"))
+            .unwrap();
+        let sam_id = text(sam, "id");
+        let status = format!("people/{sam_id}/status");
+        let accepted = ask(
+            &status,
+            json!({ "status": "accepted", "revision": sam["revision"] }),
+        );
+        assert_eq!(accepted.status, 200, "{}", accepted.body);
+        let mut stored = env.store.get("job_people", &sam_id).unwrap();
+        stored["draft"] = json!("My own words about Work Experience.");
+        stored["draftState"] = json!("edited");
+        stored["draftEditedBy"] = json!("owner");
+        env.store.put("job_people", &sam_id, &stored).unwrap();
+        let other = ask(
+            &status,
+            json!({ "opening": { "position": "Data Intern see www.example.test" }, "revision": accepted.body["revision"] }),
+        );
+        assert_eq!(
+            other.body["opening"]["name"],
+            json!("Data Intern see"),
+            "{}",
+            other.body
+        );
+        assert_eq!(
+            other.body["draftInfo"]["text"],
+            json!("My own words about Work Experience.")
+        );
+        assert_eq!(other.body["draftInfo"]["otherPosition"], json!(true));
+        let listed = ask("accepted", json!({}));
+        assert!(listed.body["openings"][&id].is_array(), "{}", listed.body);
+
+        let elsewhere = pair(&env, "owner-elsewhere");
+        let taken = send(
+            &env,
+            "owner-elsewhere",
+            &elsewhere,
+            &route,
+            &json!({ "opening": { "position": "Taken" } }),
+            Change::default(),
+        );
+        assert_eq!(taken.status, 404, "{}", taken.body);
+    }
+
+    #[test]
     fn a_wrong_signature_stale_clock_or_foreign_origin_is_refused() {
         let env = env();
         let owner = "owner-signature";
