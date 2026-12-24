@@ -29,6 +29,7 @@ A `[CURRENT CONTEXT]` section holds what changes between turns. `nod-rs/src/llm.
 - the current day, time and time zone of the owner;
 - how the latest approvals in this chat ended: allowed and finished, failed, uncertain, refused, expired or still waiting, with the start of the result. Up to 8 from the last 7 days, and none from before `/clear`. The results are marked as untrusted data and the list grants no permission;
 - the tools run in the last six turns of this chat, with the file, page or address each one was about and whether it failed or still waits for you. Earlier messages reach the model as text only, so without this record it can believe it did something it only wrote about. Contents and address parameters are left out;
+- calls that change things from turns before those six, when the summary of a long chat doesn't cover them yet: at most about 2,000 characters, each with its target and outcome;
 - when the turn before this one failed or was stopped, its reason.
 
 ### Prompt caching
@@ -44,7 +45,12 @@ One chat room has its own thread. A group room has one thread shared by the bots
 
 ### Long chats
 
-`nod-rs/src/api/compaction.rs` keeps a long chat within half of the context window of the model the bot uses, less for a small window, and at most about 100,000 tokens and 160 messages. After a reply, when the chat passes three quarters of that limit, Nod asks the model in the background for a summary of the older messages. Later turns get the summary and the messages after it. The starting point stays the same until the chat grows past the limit again, so the cache keeps working. Without a summary, because the request failed or the spending limit is reached, the older messages are left out with a note. Every message stays saved, and `history_search` still finds it. A summary is marked as Nod's record: it is never the owner's words and grants no permission. `/clear` deletes it.
+`nod-rs/src/api/compaction.rs` keeps a long chat within half of the context window of the model the bot uses, less for a small window, and at most about 100,000 tokens and 160 messages. After a reply, when the chat passes three quarters of that limit, Nod asks the model in the background for a summary of the older messages. Later turns get one block for the older part, then the messages after it. The block holds:
+
+- the summary;
+- the action record from `nod-rs/src/api/action_ledger.rs`, at most 4,000 characters: what each changing call was aimed at and how it ended, then identifiers, amounts, dates and email addresses. No model writes it. It drops a value that holds a secret, keeps a failure as a failure and an unknown outcome as unknown, and grants no permission.
+
+The starting point stays the same until the chat grows past the limit again, so the cache keeps working. The block changes before that only when a new summary arrives or a waiting approval in it ends. Without a summary, because the request failed or the spending limit is reached, the block says the older messages aren't shown and still carries the action record. Every message stays saved, and `history_search` still finds it. The summary is marked as Nod's record: it is never your words and grants no permission. `/clear` deletes it.
 
 ## Model loop
 

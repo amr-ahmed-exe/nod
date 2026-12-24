@@ -2171,11 +2171,7 @@ fn chat_rows(store: &Store, thread: &str, excluding: &str) -> Vec<Row> {
     spoken_messages(store, thread)
         .into_iter()
         .filter(|message| text(message, "id") != excluding)
-        .map(|message| Row {
-            id: text(&message, "id"),
-            role: text(&message, "role"),
-            body: text(&message, "text"),
-        })
+        .map(|message| Row::new(&message, &text(&message, "role"), text(&message, "text")))
         .collect()
 }
 
@@ -2194,17 +2190,12 @@ fn conversation(
         .into_iter()
         .filter(|message| text(message, "id") != excluding)
         .map(|message| {
-            let id = text(&message, "id");
             let mut body = text(&message, "text");
-            if let Some(pictures) = earlier.get(&id) {
+            if let Some(pictures) = earlier.get(&text(&message, "id")) {
                 body.push('\n');
                 body.push_str(pictures);
             }
-            Row {
-                id,
-                role: text(&message, "role"),
-                body,
-            }
+            Row::new(&message, &text(&message, "role"), body)
         })
         .collect();
     let mut history = compaction::shortened(store, thread, rows, model.as_ref());

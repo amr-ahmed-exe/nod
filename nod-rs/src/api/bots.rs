@@ -556,36 +556,25 @@ pub(super) fn room_rows(
     super::chat::spoken_messages(store, thread_id)
         .into_iter()
         .filter_map(|message| {
-            let (id, body, author) = (
-                text(&message, "id"),
-                text(&message, "text"),
-                text(&message, "botId"),
-            );
+            let (body, author) = (text(&message, "text"), text(&message, "botId"));
             if text(&message, "role") == "user" {
-                return Some(Row {
-                    id,
-                    role: "user".to_string(),
-                    body,
-                });
+                return Some(Row::new(&message, "user", body));
             }
             if !members.contains(&author) {
                 return None;
             }
             let own = viewer == Some(author.as_str());
-            Some(Row {
-                id,
-                role: if own || viewer.is_none() {
-                    "assistant"
-                } else {
-                    "user"
-                }
-                .to_string(),
-                body: if own {
-                    body
-                } else {
-                    format!("[{}]: {body}", text(&message, "botName"))
-                },
-            })
+            let role = if own || viewer.is_none() {
+                "assistant"
+            } else {
+                "user"
+            };
+            let body = if own {
+                body
+            } else {
+                format!("[{}]: {body}", text(&message, "botName"))
+            };
+            Some(Row::new(&message, role, body))
         })
         .collect()
 }
@@ -708,11 +697,7 @@ pub(super) fn group_rows(
         .into_iter()
         .filter(|message| text(message, "id") != excluding_msg_id)
         .filter_map(|message| {
-            let (id, role, body) = (
-                text(&message, "id"),
-                text(&message, "role"),
-                text(&message, "text"),
-            );
+            let (role, body) = (text(&message, "role"), text(&message, "text"));
             let author = text(&message, "botId");
             if !viewer_is_main {
                 let mine = if role == "assistant" {
@@ -720,17 +705,14 @@ pub(super) fn group_rows(
                 } else {
                     text(&message, "targetBotId") == viewer_bot_id
                 };
-                return mine.then_some(Row { id, role, body });
+                return mine.then(|| Row::new(&message, &role, body));
             }
             let speaker = text(&message, "botName");
             if role == "assistant" && !speaker.is_empty() && author != MAIN_BOT_ID {
-                return Some(Row {
-                    id,
-                    role: "user".to_string(),
-                    body: format!("[{speaker}]: {body}"),
-                });
+                let body = format!("[{speaker}]: {body}");
+                return Some(Row::new(&message, "user", body));
             }
-            Some(Row { id, role, body })
+            Some(Row::new(&message, &role, body))
         })
         .collect()
 }

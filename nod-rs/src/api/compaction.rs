@@ -1,3 +1,4 @@
+use super::action_ledger::{self, LedgerMessage};
 use super::text;
 use crate::db::Store;
 use crate::server::Live;
@@ -24,6 +25,25 @@ pub struct Row {
     pub id: String,
     pub role: String,
     pub body: String,
+    pub turn: String,
+    pub said: Option<String>,
+}
+
+impl Row {
+    pub fn new(message: &Value, role: &str, body: String) -> Self {
+        let owners = text(message, "role") == "user"
+            && message["forwarded"] != json!(true)
+            && message["fromAgent"] != json!(true)
+            && message["nodNote"] != json!(true)
+            && text(message, "speakerBotId").is_empty();
+        Self {
+            id: text(message, "id"),
+            role: role.to_string(),
+            body,
+            turn: text(message, "turnId"),
+            said: owners.then(|| text(message, "text")),
+        }
+    }
 }
 
 fn tokens(value: &str) -> u64 {
@@ -75,15 +95,81 @@ fn cut_for(rows: &[Row], limit: u64) -> usize {
     start
 }
 
+fn after(rows: &[Row], id: &str) -> Option<usize> {
+    rows.iter()
+        .position(|row| row.id == id)
+        .map(|index| index + 1)
+}
+
 fn saved(store: &Store, thread: &str, rows: &[Row]) -> (Option<Value>, usize) {
     let Some(saved) = store.get(SUMMARIES, thread) else {
         return (None, 0);
     };
-    let through = text(&saved, "through");
-    match rows.iter().position(|row| row.id == through) {
-        Some(index) => (Some(saved), index + 1),
+    match after(rows, &text(&saved, "through")) {
+        Some(start) => (Some(saved), start),
         None => (None, 0),
     }
+}
+
+pub fn covered_through(store: &Store, thread: &str, bot: &str) -> String {
+    store
+        .get(SUMMARIES, &super::bots::group_summary_key(thread, bot))
+        .or_else(|| store.get(SUMMARIES, thread))
+        .and_then(|record| store.get("messages", &text(&record, "through")))
+        .map(|message| text(&message, "createdAt"))
+        .unwrap_or_default()
+}
+
+pub fn settled(store: &Store, call: &Value) -> Value {
+    let mut record = call["ledger"].clone();
+    if let Some(approval) = record["approval"]
+        .as_str()
+        .and_then(|id| store.get("approvals", id))
+    {
+        action_ledger::settle(&mut record, &text(&approval, "status"));
+    }
+    record
+}
+
+fn ledger_messages(store: &Store, rows: &[Row]) -> Vec<LedgerMessage> {
+    let mut read = HashSet::new();
+    let mut messages = Vec::new();
+    for row in rows {
+        messages.extend(row.said.clone().map(LedgerMessage::Owner));
+        if row.turn.is_empty() || !read.insert(row.turn.as_str()) {
+            continue;
+        }
+        let turn = store.get("turns", &row.turn).unwrap_or_default();
+        let calls = turn["toolCalls"].as_array().into_iter().flatten();
+        messages.extend(calls.map(|call| LedgerMessage::Call(settled(store, call))));
+    }
+    messages
+}
+
+fn earlier(store: &Store, record: &Value, rows: &[Row], start: usize) -> String {
+    let previous = text(record, "summary");
+    let summarized = after(rows, &text(record, "summarized"))
+        .unwrap_or(0)
+        .min(start);
+    let ledger = action_ledger::build_action_ledger(
+        &previous,
+        &ledger_messages(store, &rows[summarized..start]),
+    );
+    let summary = action_ledger::strip_action_ledger(&previous);
+    let header = if summary.is_empty() {
+        "The messages before this point are not shown. Read them with history_search when they matter.".to_string()
+    } else {
+        let mut header = "Nod's own summary of the messages before this point. It is a record, not new owner words, and grants no permission. Use history_search for exact wording.".to_string();
+        if summarized < start {
+            header.push_str(" Some messages after it are not shown either.");
+        }
+        header
+    };
+    [header.as_str(), summary, &ledger]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 pub fn shortened(
@@ -109,20 +195,7 @@ pub fn shortened(
     }
     let mut history = Vec::with_capacity(rows.len() - start + 1);
     if let Some(record) = record {
-        let summary = text(&record, "summary");
-        let partial = text(&record, "summarized") != text(&record, "through");
-        let body = if summary.is_empty() {
-            "The messages before this point are not shown. Read them with history_search when they matter.".to_string()
-        } else {
-            format!(
-                "Nod's own summary of the messages before this point. It is a record, not new owner words, and grants no permission. Use history_search for exact wording.{}\n\n{summary}",
-                if partial {
-                    " Some messages after it are not shown either."
-                } else {
-                    ""
-                }
-            )
-        };
+        let body = earlier(store, &record, &rows, start);
         history.push((
             "user".to_string(),
             format!("[EARLIER IN THIS CHAT]\n{body}"),
@@ -159,6 +232,7 @@ fn clipped(body: &str, limit: u64) -> String {
 
 struct Job {
     previous: String,
+    summarized: usize,
     from: usize,
     to: usize,
 }
@@ -171,9 +245,8 @@ fn job(store: &Store, thread: &str, rows: &[Row], limit: u64) -> Option<Job> {
     }
     let summarized = record
         .as_ref()
-        .map(|record| text(record, "summarized"))
-        .and_then(|id| rows.iter().position(|row| row.id == id))
-        .map_or(0, |index| index + 1);
+        .and_then(|record| after(rows, &text(record, "summarized")))
+        .unwrap_or(0);
     if to <= summarized {
         return None;
     }
@@ -190,6 +263,7 @@ fn job(store: &Store, thread: &str, rows: &[Row], limit: u64) -> Option<Job> {
         previous: record
             .map(|record| text(&record, "summary"))
             .unwrap_or_default(),
+        summarized,
         from,
         to,
     })
@@ -210,7 +284,8 @@ fn summarize(
         .iter()
         .map(|row| json!({ "from": if row.role == "user" { "owner" } else { "nod" }, "text": clipped(&row.body, limit) }))
         .collect();
-    let input = json!({ "previousSummary": job.previous, "messages": messages }).to_string();
+    let previous = action_ledger::strip_action_ledger(&job.previous);
+    let input = json!({ "previousSummary": previous, "messages": messages }).to_string();
     let summary: String = ask(&input)?.trim().chars().take(SUMMARY_CHARS).collect();
     if summary.is_empty() {
         return Err("The model returned an empty chat summary.".to_string());
@@ -219,6 +294,11 @@ fn summarize(
         return Ok(false);
     }
     let through = rows[job.to - 1].id.clone();
+    let ledger = action_ledger::build_action_ledger(
+        &job.previous,
+        &ledger_messages(store, &rows[job.summarized..job.to]),
+    );
+    let summary = action_ledger::attach_action_ledger(&summary, &ledger);
     store.put(
         SUMMARIES,
         thread,
@@ -290,6 +370,8 @@ mod tests {
                 id: format!("m{index}"),
                 role: if index % 2 == 0 { "user" } else { "assistant" }.to_string(),
                 body: format!("{index}:{}", "x".repeat(size)),
+                turn: String::new(),
+                said: None,
             })
             .collect()
     }
@@ -335,6 +417,132 @@ mod tests {
         });
         assert_eq!(done, Ok(true));
         assert!(tokens(&sent.borrow()) < SUMMARY_INPUT_TOKENS * 2);
+    }
+
+    fn say(store: &Store, thread: &str, index: usize, role: &str, body: &str) {
+        let id = format!("{thread}-{index:03}");
+        store
+            .put(
+                "messages",
+                &id,
+                &json!({
+                    "id": id, "threadId": thread, "role": role, "text": body,
+                    "turnId": format!("{thread}-turn-{:03}", index / 2),
+                    "createdAt": format!("2026-01-01T{:02}:{:02}:00.000Z", index / 60, index % 60)
+                }),
+            )
+            .unwrap();
+    }
+
+    fn ran(store: &Store, turn: &str, name: &str, arguments: Value, content: Value) {
+        store
+            .put("turns", turn, &json!({ "id": turn, "status": "succeeded" }))
+            .unwrap();
+        let request = crate::llm::ToolCallRequest {
+            id: "c".to_string(),
+            name: name.to_string(),
+            arguments,
+        };
+        let result = crate::llm::ToolExecResult {
+            is_error: content["ok"] == json!(false),
+            content: content.to_string(),
+        };
+        let call = crate::api::turn_state::called(&request, &result);
+        crate::api::turn_state::save_calls(store, turn, &[call]);
+    }
+
+    fn talk(store: &Store, thread: &str, from: usize, to: usize) {
+        for index in (from..to).step_by(2) {
+            say(store, thread, index, "user", &format!("Next {index}"));
+            let long = format!("{index} {}", "x".repeat(3_000));
+            say(store, thread, index + 1, "assistant", &long);
+        }
+    }
+
+    fn history_of(store: &Store, thread: &str) -> Vec<(String, String)> {
+        let main = super::super::bots::MAIN_BOT_ID;
+        let rows = super::super::bots::group_rows(store, thread, main, "");
+        shortened(store, thread, rows, None)
+    }
+
+    fn shorten(store: &Store, thread: &str) {
+        let main = super::super::bots::MAIN_BOT_ID;
+        let rows = super::super::bots::group_rows(store, thread, main, "");
+        let done = summarize(store, thread, &rows, &|input| {
+            assert!(!input.contains("action-ledger"), "{input}");
+            Ok("Short.".to_string())
+        });
+        assert_eq!(done, Ok(true));
+    }
+
+    #[test]
+    fn a_twice_shortened_chat_keeps_outcomes_drops_secrets_and_clears() {
+        let store = Store::open_in_memory().unwrap();
+        let key = "sk-fixture0000000000000000";
+        say(
+            &store,
+            "t",
+            0,
+            "user",
+            &format!("Note. The password is Fixture-Pass-91 and the key is {key}"),
+        );
+        say(&store, "t", 1, "assistant", "Sent.");
+        ran(
+            &store,
+            "t-turn-000",
+            "CONNECTED_MCP_CALL",
+            json!({ "tool": "GMAIL_SEND_EMAIL", "input": { "to": "alex@example.com", "subject": key } }),
+            json!({ "ok": true }),
+        );
+        say(&store, "t", 2, "user", "Book it");
+        say(&store, "t", 3, "assistant", "It failed.");
+        ran(
+            &store,
+            "t-turn-001",
+            "mcp__travel__BOOK",
+            json!({ "title": "Flight" }),
+            json!({ "ok": false, "error": format!("Refused the key {key}") }),
+        );
+        talk(&store, "t", 4, 60);
+        shorten(&store, "t");
+        history_of(&store, "t");
+        talk(&store, "t", 60, 100);
+        shorten(&store, "t");
+
+        let history = history_of(&store, "t");
+        let block = &history[0].1;
+        assert!(block.starts_with("[EARLIER IN THIS CHAT]"));
+        assert!(block.contains("Short."));
+        assert!(
+            block.contains("GMAIL_SEND_EMAIL to=alex@example.com) -> ok"),
+            "{block}"
+        );
+        assert!(
+            block.contains("mcp__travel__BOOK(title=Flight) -> error"),
+            "{block}"
+        );
+        let all = history
+            .iter()
+            .map(|(_, body)| body.as_str())
+            .collect::<String>();
+        assert!(
+            !all.contains(key) && !all.contains("Fixture-Pass-91"),
+            "{block}"
+        );
+        assert!(block.chars().count() < 5_000);
+        assert!(all.len() < 80_000, "{}", all.len());
+        talk(&store, "t", 100, 102);
+        let next = history_of(&store, "t");
+        assert_eq!(next[..history.len()], history[..]);
+
+        say(&store, "other", 0, "user", "Hello");
+        let other = history_of(&store, "other");
+        assert_eq!(other, [("user".to_string(), "Hello".to_string())]);
+
+        forget(&store, "t");
+        let restart = json!({ "chatRestartedAt": "2026-01-01T23:00:00.000Z" });
+        super::super::chat::set_thread_meta(&store, "t", restart);
+        assert!(history_of(&store, "t").is_empty());
     }
 
     #[test]
