@@ -144,6 +144,7 @@ export interface MemoryView {
   addedSkills: AddedSkill[];
   builtInSkills: BuiltInSkill[];
   maintenanceFailure: { message: string; at: string } | null;
+  upkeepNeedsModel?: boolean;
 }
 
 export interface MemoryImported {

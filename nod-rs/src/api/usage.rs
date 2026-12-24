@@ -196,7 +196,14 @@ fn recorded_call_until(
             StreamEvent::Waiting { .. } => waiting(),
             _ => {}
         },
-    )?;
+    )
+    .map_err(|error| {
+        if error == crate::opencode::NOT_HERE {
+            super::owner_language::of_owner(store).say("opencode.not_here", &[])
+        } else {
+            error
+        }
+    })?;
     record_usage(store, live, call, &outcome, None);
     Ok(outcome.text)
 }
