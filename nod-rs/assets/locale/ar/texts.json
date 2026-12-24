@@ -497,7 +497,7 @@
   "card.why.unasked_change": "لم تطلب رسالتك هذا التغيير بوضوح.",
   "card.why.unnamed_sign_in": "لم تذكر رسالتك هذا الموقع بوضوح.",
   "opencode.command.title": "تشغيل أمر على هذا الكمبيوتر",
-  "opencode.command.preview": "المجلد: {folder}\nالمهلة بالثواني: {seconds}\n\nالأمر:\n{command}",
+  "opencode.command.preview": "يُشغَّل على هذا الكمبيوتر، لا في كمبيوتر Nod الخاص.\nالمجلد: {folder}\nالمهلة بالثواني: {seconds}\n\nالأمر:\n{command}",
   "opencode.edit.title": "تعديل ملف على هذا الكمبيوتر",
   "opencode.edit.preview": "الملف: {path}\n\nالنص الحالي:\n{old}\n\nالنص الجديد:\n{new}",
   "opencode.edit.preview_all": "الملف: {path}\n\nالنص المطلوب استبداله في كل موضع يرد فيه:\n{old}\n\nالنص الجديد:\n{new}",
