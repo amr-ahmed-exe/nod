@@ -53,7 +53,8 @@ const REASON_CHARS: usize = 500;
 const ACTION_CHARS: usize = 20_000;
 const LIST_LIMIT: usize = 20;
 const CARD_LOOKBACK: i64 = 40;
-const UNREAD_PAGE: &str = "The page that step opened has not been read yet. Read it before you open another address.";
+const UNREAD_PAGE: &str =
+    "The page that step opened has not been read yet. Read it before you open another address.";
 const FAILED_STEP: &str = "That step did not succeed. Before anything else, tell me in one or two plain sentences, in the language of my own messages and not the language of the result, what failed and why, using its Result. If the next step needs my approval, say what failed before you ask.";
 const NOT_SHOWN_IN_FULL: &str = "The arguments of this app action are too long or malformed to show in full on a card, so it cannot be approved.";
 
