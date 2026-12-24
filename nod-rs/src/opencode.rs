@@ -689,6 +689,7 @@ struct Heard {
     refused: Option<String>,
     used_tools: bool,
     reported: bool,
+    paused: bool,
     first: Option<Instant>,
     tools: Duration,
     seen: HashMap<String, (String, Value)>,
@@ -705,6 +706,14 @@ fn hear<E: FnMut(StreamEvent<'_>)>(heard: &mut Heard, update: &Value, on_event: 
     }
     match update["sessionUpdate"].as_str() {
         Some("agent_message_chunk") if !chunk.is_empty() => {
+            if std::mem::take(&mut heard.paused)
+                && !heard.text.is_empty()
+                && !heard.text.ends_with('\n')
+                && !chunk.starts_with('\n')
+            {
+                heard.text.push_str("\n\n");
+                on_event(StreamEvent::Delta("\n\n"));
+            }
             heard.text.push_str(chunk);
             on_event(StreamEvent::Delta(chunk));
         }
@@ -714,6 +723,7 @@ fn hear<E: FnMut(StreamEvent<'_>)>(heard: &mut Heard, update: &Value, on_event: 
         }
         Some("tool_call") => {
             heard.used_tools = true;
+            heard.paused = true;
             if let (Some(id), Some(tool)) =
                 (update["toolCallId"].as_str(), update["title"].as_str())
             {
@@ -1110,6 +1120,7 @@ where
         refused: None,
         used_tools: false,
         reported: false,
+        paused: false,
         first: None,
         tools: Duration::ZERO,
         seen: HashMap::new(),
@@ -1407,6 +1418,13 @@ async function prompt(blocks) {
     const line = `timestamp=2026-01-01T00:00:00.000Z level=ERROR run=0 message="stream error" providerID=opencode modelID=m session.id=${session} small=false agent=nod mode=primary error.error="AI_APICallError: Free usage limit reached, retry in 3 hours https://opencode.example/go?upgrade=1 Free models work in OpenCode ${process.env.OPENCODE_SERVER_PASSWORD}"\n`;
     return process.stderr.write(line + line);
   }
+  if (word === 'steps') {
+    chunk('Checked one.');
+    update({ sessionUpdate: 'tool_call', toolCallId: 'call-2', title: 'websearch', kind: 'search', status: 'pending', rawInput: {} });
+    chunk('Now ');
+    chunk('the next.');
+    return end('end_turn');
+  }
   if (word === 'env') {
     chunk(JSON.stringify({ env: process.env, cwd: process.cwd() }));
     return end('end_turn');
@@ -1646,6 +1664,8 @@ mod tests {
         let third = turn(&store, &edited, &never).answer.unwrap().text;
         assert!(third.starts_with("new ses_"), "{third}");
         assert!(third.contains("other"), "{third}");
+
+        assert_eq!(said(&store, "steps"), "Checked one.\n\nNow the next.");
     }
 
     #[test]

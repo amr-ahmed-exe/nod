@@ -53,6 +53,8 @@ const REASON_CHARS: usize = 500;
 const ACTION_CHARS: usize = 20_000;
 const LIST_LIMIT: usize = 20;
 const CARD_LOOKBACK: i64 = 40;
+const UNREAD_PAGE: &str =
+    "The page that step opened has not been read yet. Read it before you open another address.";
 const FAILED_STEP: &str = "That step did not succeed. Before anything else, tell me in one or two plain sentences, in the language of my own messages and not the language of the result, what failed and why, using its Result. If the next step needs my approval, say what failed before you ask.";
 const NOT_SHOWN_IN_FULL: &str = "The arguments of this app action are too long or malformed to show in full on a card, so it cannot be approved.";
 
@@ -543,14 +545,11 @@ pub(super) fn answered_prompt(store: &Store, id: &str) -> String {
         "I allowed the step \"{}\". How it ended is in [APPROVALS IN THIS CHAT]. Continue my earlier request from there, and do not run that step again.",
         title_of(store, id)
     );
-    let ended = store
-        .get(COLLECTION, id)
-        .map(|approval| text(&approval, "status"))
-        .unwrap_or_default();
-    if matches!(ended.as_str(), "failed" | "uncertain") {
-        format!("{allowed} {FAILED_STEP}")
-    } else {
-        allowed
+    let card = store.get(COLLECTION, id).unwrap_or_default();
+    match (text(&card, "status").as_str(), text(&card, "kind").as_str()) {
+        ("failed" | "uncertain", _) => format!("{allowed} {FAILED_STEP}"),
+        ("done", "browser_open") => format!("{allowed} {UNREAD_PAGE}"),
+        _ => allowed,
     }
 }
 
@@ -970,6 +969,18 @@ mod tests {
             assert!(said(id).contains("do not run that step again"), "{id}");
         }
         assert!(said("bad").contains("Run command"));
+
+        for kind in ["browser_open", "browser_click"] {
+            store
+                .put(
+                    COLLECTION,
+                    kind,
+                    &json!({ "id": kind, "owner": crate::api::OWNER, "threadId": "t1", "kind": kind, "status": "done" }),
+                )
+                .unwrap();
+        }
+        assert!(said("browser_open").contains(UNREAD_PAGE));
+        assert!(!said("browser_click").contains(UNREAD_PAGE));
     }
 
     #[test]
