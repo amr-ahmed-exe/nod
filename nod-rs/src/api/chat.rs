@@ -997,10 +997,11 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
         }
         None => None,
     };
-    let continues = answered
-        .as_ref()
-        .is_some_and(|(id, allow)| *allow && !super::approvals::executing(ctx.store, id))
-        && !room.is_group
+    let continues = answered.as_ref().is_some_and(|(id, allow)| {
+        *allow
+            && !super::approvals::executing(ctx.store, id)
+            && !super::approvals::answers_a_waiting_reply(ctx.store, id)
+    }) && !room.is_group
         && room.room_id.is_none()
         && !super::approvals::waiting(ctx.store, &thread);
     if answered.is_some() && !continues {
@@ -4109,12 +4110,11 @@ where
         super::ego_browser::augment(&mut tools);
         kept_tools.extend(["browser".to_string(), "browser_run".to_string()]);
     }
-    let program_chat = (ego_owner
+    let program_chat = ego_owner
         && bot_id == bots::MAIN_BOT_ID
         && super::browser_handoff::in_app_turn(store, turn_id)
-        && !bots::is_room_thread(store, thread))
-    .then_some(crate::opencode::Chat { store, thread });
-    if program_chat.is_some()
+        && !bots::is_room_thread(store, thread);
+    if program_chat
         && super::selected_model_override(store, primary_override).is_some_and(|(connection, _)| {
             connection["provider"] == json!(crate::opencode::PROVIDER)
         })
@@ -5074,6 +5074,31 @@ where
         owner_started && !is_schedule_run && !task_session,
         owner_prompt,
     );
+    let program_step = |step: &super::opencode_step::Step<'_>| {
+        let stopped = || store.exists("stopped-turns", turn_id);
+        let decided = super::opencode_step::decide(
+            &super::opencode_step::Turn {
+                store,
+                live,
+                thread,
+                stopped: &stopped,
+            },
+            step,
+        );
+        if decided.read_private && !read_private.replace(true) {
+            super::turn_state::mark_read_private(store, thread, turn_id);
+        }
+        if decided.read_outside {
+            note_outside();
+        }
+        decided.verdict
+    };
+    let program_chat = program_chat.then_some(crate::opencode::Chat {
+        store,
+        live,
+        thread,
+        step: &program_step,
+    });
     let mut on_calls = |calls: &[crate::llm::ToolCallRequest]| {
         tool_guard.begin_batch();
         let many = calls.len() > 1;
@@ -8508,6 +8533,125 @@ mod tests {
         let refused = run(true).err().expect("a schedule never reaches OpenCode");
         assert!(refused.contains(crate::opencode::NOT_HERE), "{refused}");
         assert!(acted.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_opencode_step_runs_only_behind_its_own_card_and_only_once() {
+        let _fake = crate::opencode::test_support::fake();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        crate::opencode::test_support::connect(&store);
+        crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "program-chat");
+        let live = Arc::new(Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        let mut query = std::collections::HashMap::new();
+        query.insert("botId".to_string(), bots::MAIN_BOT_ID.to_string());
+        let answer = |id: &str, approved: bool| {
+            crate::api::dispatch(&Ctx {
+                method: "POST",
+                path: "/api/messages",
+                query: &query,
+                body: json!({
+                    "threadId": "program-chat",
+                    "text": if approved { "Allow once" } else { "Deny" },
+                    "approvalAnswer": { "approvalId": id, "approved": approved }
+                }),
+                body_bytes: &[],
+                content_type: "application/json",
+                store: &store,
+                live: &live,
+                runtime: &runtime,
+                owner: crate::api::OWNER,
+            })
+        };
+        let run = |turn: &str, approved: bool| {
+            store
+                .put(
+                    "turns",
+                    turn,
+                    &json!({ "id": turn, "threadId": "program-chat", "status": "running" }),
+                )
+                .unwrap();
+            let message = "gate quarterly numbers";
+            std::thread::scope(|scope| {
+                let asked = scope.spawn(|| {
+                    for _ in 0..600 {
+                        let pending = store
+                            .all("approvals")
+                            .into_iter()
+                            .find(|card| text(card, "status") == "pending");
+                        if let Some(card) = pending {
+                            let reply = answer(&text(&card, "id"), approved);
+                            assert_eq!(reply.status, 200, "{:?}", reply.body);
+                            return card;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    panic!("no card was shown");
+                });
+                let done = run_agent_with_tools(
+                    &store,
+                    &live,
+                    turn,
+                    "program-chat",
+                    bots::MAIN_BOT_ID,
+                    false,
+                    None,
+                    true,
+                    false,
+                    message,
+                    None,
+                    None,
+                    Some("You are Nod."),
+                    &[("user".to_string(), message.to_string())],
+                    |_| {},
+                )
+                .unwrap_or_else(|error| panic!("{error}"));
+                (asked.join().unwrap(), done.outcome.text)
+            })
+        };
+
+        let (card, said) = run("allowed-turn", true);
+        assert_eq!(said, "once once reject");
+        assert_eq!(text(&card, "kind"), crate::api::opencode_step::KIND);
+        assert!(
+            text(&card, "preview").contains("quarterly numbers"),
+            "{card}"
+        );
+        let after = store.get("approvals", &text(&card, "id")).unwrap();
+        assert_eq!(text(&after, "status"), "failed", "{after}");
+        assert!(text(&after["result"], "error").contains("search service was down"));
+        assert_eq!(answer(&text(&card, "id"), true).status, 409);
+        assert_eq!(store.all("approvals").len(), 1);
+        assert!(
+            store
+                .all("turns")
+                .iter()
+                .all(|turn| text(turn, "status") != "queued")
+        );
+
+        let (card, said) = run("denied-turn", false);
+        assert_eq!(said, "reject reject reject");
+        assert_eq!(
+            text(
+                &store.get("approvals", &text(&card, "id")).unwrap(),
+                "status"
+            ),
+            "denied"
+        );
+
+        let left = crate::api::approvals::request(
+            &store,
+            "program-chat",
+            crate::api::opencode_step::KIND,
+            "Run",
+            "Run",
+            json!({ "threadId": "program-chat", "nonce": "from-before-a-restart" }),
+        )
+        .unwrap();
+        assert_eq!(answer(&text(&left, "id"), true).status, 200);
+        let left = store.get("approvals", &text(&left, "id")).unwrap();
+        assert_eq!(text(&left, "status"), "failed", "{left}");
     }
 
     #[test]

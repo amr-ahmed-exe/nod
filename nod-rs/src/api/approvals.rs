@@ -338,7 +338,10 @@ pub(super) fn card_view(store: &Store, approval: &Value) -> Value {
             view["bodyCut"] = json!(true);
         }
     }
-    if kind == super::sign_in::KIND || kind.starts_with("browser_") {
+    if kind == super::sign_in::KIND
+        || kind == super::opencode_step::KIND
+        || kind.starts_with("browser_")
+    {
         view["approve"] = json!(lang.say("phone.allow_once", &[]));
     }
     if status == "failed" {
@@ -403,6 +406,12 @@ pub(super) fn waiting_in_turn(store: &Store, thread: &str, turn_id: &str) -> boo
         .filter(|id| !id.is_empty())
         .filter_map(|id| store.get(COLLECTION, &id))
         .any(|approval| text(&approval, "status") == "pending" && !is_expired(&approval))
+}
+
+pub(super) fn answers_a_waiting_reply(store: &Store, id: &str) -> bool {
+    store
+        .get(COLLECTION, id)
+        .is_some_and(|approval| text(&approval, "kind") == super::opencode_step::KIND)
 }
 
 pub(super) fn executing(store: &Store, id: &str) -> bool {
@@ -525,6 +534,16 @@ fn decide_as(ctx: &Ctx, id: &str, decision: &str, reason: &str) -> Result<Value,
             Err(ApprovalClaimError::Conflict(msg)) => return Err((409, msg)),
             Err(ApprovalClaimError::Internal(msg)) => return Err((500, msg)),
         };
+    if receipt.kind() == super::opencode_step::KIND {
+        let id = receipt.id().to_string();
+        super::opencode_step::deliver(ctx.store, ctx.live.as_ref(), receipt);
+        ctx.refresh();
+        return ctx
+            .store
+            .get(COLLECTION, &id)
+            .map(|approval| public_view(&approval))
+            .ok_or_else(|| (404, "Approval not found.".to_string()));
+    }
     let delegated = receipt.kind() == super::cli_delegate::KIND;
     if delegated || super::workspace_command::is_plan(receipt.action()) {
         let id = receipt.id().to_string();

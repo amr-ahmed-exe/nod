@@ -263,21 +263,43 @@ Turning it on sends no message to any model. Remove the connection to turn it of
 
 - Only your own messages in a chat of your main Nod. Schedules, tasks, background work, Telegram, WhatsApp, other bots and rooms don't use it, and it can't be a backup model or the model of a schedule, task or bot.
 - While OpenCode is your chat model, work that would use your chat model uses your [backup models](#backup-models). Without a backup it stops and says why. This covers tasks, **Same as chat** schedules, chat summaries, memory upkeep and reading a typed answer to a card. Choose another model beside **Schedules and tasks**, add a backup, and answer cards with their buttons.
-- Of Nod's tools, only the [browser](/use/browser/) tools work. OpenCode can't use your email, apps, files, memory, schedules or Vault.
+- Of Nod's tools, only the [browser](/use/browser/) tools work. OpenCode can't use your email, apps, Nod's file tools, memory, schedules or Vault.
+- OpenCode's [own tools](#opencodes-own-tools-on-your-computer) can work on your computer, within the rules below.
 
 ### How it is kept in bounds
 
 - Every browser step runs as it does for any other model: the same checks and [approval](/trust/approvals/) cards, **Stop**, outside-content marking and usage records. A step that needs a card doesn't run until you allow it.
-- All of OpenCode's own tools are turned off, including reading files. It works in an empty folder of its own, and a permission request from it is refused.
+- OpenCode's own tools ask Nod before they act, and Nod answers each request by the [rules for your computer](#opencodes-own-tools-on-your-computer).
 - The program keeps its own copy of each chat it answered. Clearing the chat with `/clear` or starting a new one deletes that copy, and removing the connection deletes all of them. See [where it is kept](/trust/security-model/#opencode-chat-copy).
 - Usage records count every step of a reply. When a reply stops or fails, the numbers the service never reported, such as those of a step cut off midway, are missing.
-- It starts with a cleared environment and its own data, settings and cache folders inside Nod's data folder. Your own OpenCode sessions and settings are not read or changed. Neither is your sign-in, so Nod's copy can reach a limit while your own OpenCode still answers. On first use the program downloads parts it needs, more than 100 MB, into those folders. The first reply can take a few minutes while it does.
+- It starts with a cleared environment and its own data, settings and cache folders inside Nod's data folder. Your own OpenCode sessions, settings and sign-in are not read or changed. On first use the program downloads parts it needs, more than 100 MB, into those folders. The first reply can take a few minutes while it does.
 - Nod reaches the free models only through the program. It never calls their address itself or reads OpenCode's keys.
 - Nod gives it a short instruction of its own, not Nod's full instructions. Each chat keeps one OpenCode session, so a new message sends only what is new. A new session gets the recent part of that chat, unless the chat has read private data.
 
+### OpenCode's own tools on your computer
+
+OpenCode is not kept in the sandbox. It runs on your computer and has tools of its own for files and the web. Nod decides each request:
+
+| What OpenCode wants to do                                                                                                      | What happens                                         |
+| ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| Read or search in Desktop, Documents or Downloads while [local files](/connect/local-files/) are on, or in its own work folder | Runs at once                                         |
+| Write, edit or patch a file                                                                                                    | Waits on a card with the file and the exact change   |
+| Fetch a web page or search the web                                                                                             | Waits on a card with the address or the search words |
+| Read or search anywhere else, including through a link that leads out of those folders                                         | Waits on a card                                      |
+| Search the contents of a folder that holds private files or links, or more than 20,000 items                                   | Waits on a card                                      |
+| Run a command                                                                                                                  | Refused                                              |
+| Read or change a file whose name marks it as [private](/connect/local-files/), a folder you kept out, or Nod's data folder     | Refused                                              |
+| Fetch an address on your computer or your network, start a sub-agent, load a skill or use any tool Nod doesn't know            | Refused                                              |
+
+Nod turns OpenCode's shell off because the program runs some commands, including ones that change files, without asking anyone. A list of names, by reading a folder or searching for file names, can include the names of private files. Their contents stay closed.
+
+**Allow once** runs that one request and **Deny** refuses it, then the reply goes on. The reply waits while the card is open. The card expires after 10 minutes, **Stop** closes it, and you can allow it only in a Nod client. A change too long to show in full is refused.
+
+With local files off, no folder of yours is open: reading one waits on a card.
+
 ### What leaves your computer
 
-Your messages, the pictures you attach and the pages it reads go to OpenCode's model service. The model list marks a model whose messages may be logged or used for training. Read [OpenCode's data terms](https://opencode.ai/docs/zen/) before choosing one.
+Your messages, the pictures you attach, the pages it reads and what its own tools read or print go to OpenCode's model service. The model list marks a model whose messages may be logged or used for training. Read [OpenCode's data terms](https://opencode.ai/docs/zen/) before choosing one.
 
 The free service has limits of its own. When it refuses a request, the chat shows its reason and Nod stops the reply instead of waiting through the program's retries. The message also names the other OpenCode models you can pick. Nod doesn't switch by itself. **Stop** ends the reply, and Nod closes the program if it doesn't stop within a few seconds. It also closes it after five idle minutes.
 
