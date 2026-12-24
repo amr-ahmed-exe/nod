@@ -1,0 +1,53 @@
+:root[data-ios] :is(input, textarea, select, [contenteditable='true']) {
+  font-size: max(16px, 1em) !important;
+}
+
+:root[data-ios='app'] .app-shell {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+@media (min-width: 761px) {
+  :root[data-ios='app'] .app-shell {
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+  }
+  :root[data-ios='app'] .app-shell .sidebar {
+    padding-inline-start: 12px;
+  }
+}
+:root[data-ios='app'] .ob {
+  padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+}
+:root[data-ios='app'] .dialog-content:not(.phone-sheet) {
+  --dialog-viewport-height: calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px));
+  top: calc(env(safe-area-inset-top, 0px) + var(--dialog-viewport-height) / 2);
+}
+:root[data-ios='app'] .settings-dialog[data-phone-view] {
+  --dialog-viewport-height: var(--app-height, 100dvh);
+  top: calc(var(--dialog-viewport-height) / 2);
+  padding-top: env(safe-area-inset-top, 0px);
+  background: var(--color-bg-page);
+}
+:root[data-ios='app'] [data-phone-view] .settings-main {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+:root[data-ios='app'] .trace-drawer.is-expanded {
+  padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+}
+@media (max-width: 1100px) {
+  :root[data-ios='app'] .bot-panel {
+    padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+  }
+}
+@media (max-width: 640px) {
+  :root[data-ios='app'] .artifact-drawer {
+    padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+  }
+}
+
+:root[data-keyboard] .app-shell {
+  height: var(--app-height);
+}
+:root[data-keyboard] .app-shell .workspace-frame {
+  padding-bottom: 0 !important;
+}

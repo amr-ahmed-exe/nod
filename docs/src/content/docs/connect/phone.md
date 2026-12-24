@@ -1,13 +1,13 @@
 ---
-title: Your Android phone
-description: Use Nod on an Android phone, connected to your own server or to the Nod desktop app.
+title: Your phone
+description: Use Nod on an Android phone or an iPhone, connected to your own server or to the Nod desktop app.
 sidebar:
   order: 9
 ---
 
 You can open Nod on an Android phone. The app connects to one of two places: your own [self-hosted server](/deploy/self-host/), or the Nod desktop app on your computer.
 
-The app works with Android 9 or newer on 64-bit ARM phones, which most phones are. It is in English or Arabic, following your phone's language. There is no iPhone app.
+The app works with Android 9 or newer on 64-bit ARM phones, which most phones are. It is in English or Arabic, following your phone's language. There is no iPhone app; [on an iPhone](#on-an-iphone), you add your server to the Home Screen instead.
 
 ## Install the app
 
@@ -54,6 +54,18 @@ A server can't reach your computer, so these don't exist there, on the phone or 
 - [Your Chrome browser](/connect/personal-chrome/) and [your ego lite browser](/connect/ego-lite/).
 - [Chat with OpenCode](/connect/models/#chat-with-opencode).
 - [Computer use](/connect/computer-use/).
+
+## On an iPhone
+
+An iPhone can add your own server to its Home Screen and open it full screen, with the same phone screens. This needs a server with [HTTPS](/deploy/self-host/#add-public-https). It doesn't work with the desktop app on a home computer. It hasn't been tried on a real iPhone yet, and there are no notifications yet.
+
+1. In Safari, open your server's address, such as `https://nod.example.com`.
+2. Tap **Share**, then **Add to Home Screen**. If Safari shows **Open as Web App**, leave it on. Tap **Add**.
+3. Open **Nod** from the Home Screen and enter your authentication token. The Home Screen app keeps its own sign-in, apart from Safari's, for up to 30 days.
+
+Links to other sites open outside Nod. Without a connection to your server, nothing is available, because nothing is stored on the phone for offline use.
+
+The same works in Chrome on an Android phone, if you don't want the Android app: open the menu, then tap **Add to Home screen** or **Install and create shortcut**.
 
 ## Connect to your computer
 

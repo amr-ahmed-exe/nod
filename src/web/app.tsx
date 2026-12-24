@@ -569,7 +569,9 @@ function AccountApp({
   if (!session?.user || !session.settings)
     return (
       <main className="initial-loading">
-        <Notice>{sessionState.error || uiText('shell.nod_3')}</Notice>
+        <Notice>
+          {uiText('shell.nod_3')} <bdi>{sessionState.error}</bdi>
+        </Notice>
         <Button variant="outline" onClick={() => void sessionState.refresh()}>
           {uiText('common.try')}
         </Button>

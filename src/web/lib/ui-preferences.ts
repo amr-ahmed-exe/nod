@@ -7,6 +7,7 @@ type UiPreference =
   | 'nod.artifacts-sort'
   | 'nod.trace-open'
   | 'nod.trace-width'
+  | 'nod.home-screen-hint'
   | `nod.feedback.discovery.${string}`
   | `nod.feedback.report.${string}`
   | `nod.panel-first.${string}`;
