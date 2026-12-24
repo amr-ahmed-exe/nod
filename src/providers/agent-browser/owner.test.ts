@@ -281,6 +281,15 @@ describe('reading a page', () => {
   });
 });
 
+describe('an element ref written as the snapshot shows it', () => {
+  it('names the same element as @eN', async () => {
+    const { computer, daemon } = await ready();
+    await computer.act('thread-a', { action: 'open', url: page });
+    await computer.act('thread-a', { action: 'click', selector: '[ref=e7]' });
+    expect(daemon.find(({ request }) => request.action === 'click')?.request.selector).toBe('@e7');
+  });
+});
+
 describe('a key press bound for approval', () => {
   it('runs with nothing focused and is refused once a control takes the focus', async () => {
     const { computer } = await ready();

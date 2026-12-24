@@ -777,6 +777,17 @@ fn selector_argument(args: &Value) -> Result<String, String> {
         .ok_or_else(|| "That step needs selector: an @eN ref from the last snapshot, or CSS.".to_string())
 }
 
+fn element_ref(value: &str) -> bool {
+    value
+        .trim_start_matches(['[', '@'])
+        .trim_start_matches("ref=")
+        .trim_end_matches(']')
+        .strip_prefix('e')
+        .is_some_and(|digits| {
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
 fn points_argument(args: &Value) -> Result<Option<Value>, String> {
     let Some(value) = args.get("points") else {
         return Ok(None);
@@ -954,6 +965,12 @@ pub(super) fn browser_input(args: &Value, action: &str) -> Result<Value, String>
             let key = raw_argument(args, "key", 50)?
                 .filter(|value| !value.trim().is_empty())
                 .ok_or_else(|| "Pressing a key needs its name.".to_string())?;
+            if element_ref(&key) {
+                return Err(
+                    "press sends a key such as Enter to the focused control, not to a ref. Click or fill that control first, then press the key."
+                        .to_string(),
+                );
+            }
             input.insert("key".to_string(), json!(key));
             insert_wait(&mut input, args);
         }
@@ -1354,7 +1371,14 @@ fn bound_to_page(mut input: Value, page: &Value) -> Result<(Value, Value), Bridg
         .get("target")
         .and_then(Value::as_str)
         .is_some_and(|target| !target.is_empty());
-    if !identified || (input.get("selector").is_some() && !named) {
+    if let Some(selector) = input["selector"].as_str()
+        && !named
+    {
+        return Err(BridgeError::unavailable(format!(
+            "Nothing on this page matches {selector}. Use an @eN ref from the latest snapshot."
+        )));
+    }
+    if !identified {
         return Err(BridgeError::unavailable(
             "Nod could not identify what this step would act on. Take a new snapshot before asking.",
         ));
@@ -2638,6 +2662,9 @@ mod tests {
 
         let press = browser_input(&json!({ "action": "press", "key": "Enter" }), "press").unwrap();
         assert_eq!(press["key"], json!("Enter"));
+        for key in ["@e5", "e5", "[ref=e5]"] {
+            assert!(browser_input(&json!({ "action": "press", "key": key }), "press").is_err());
+        }
         assert!(
             browser_input(
                 &json!({ "action": "type", "selector": "#password", "text": "synthetic" }),

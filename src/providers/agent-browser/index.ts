@@ -553,11 +553,12 @@ export function createAgentBrowserComputer(options: {
   function selector(value: string | undefined): string {
     if (!value?.trim() || value.includes('\0'))
       throw new Error('A valid observed selector or element reference is required.');
-    return value;
+    const ref = referenceOf(value);
+    return ref ? `@${ref}` : value;
   }
 
   const referenceOf = (value: string | undefined) =>
-    /^@?(?:ref=)?(e\d+)$/.exec(value?.trim() ?? '')?.[1];
+    /^@?(?:ref=)?(e\d+)$/.exec(value?.trim().replace(/^\[(ref=e\d+)\]$/, '$1') ?? '')?.[1];
 
   async function shutDown(state: BrowserState) {
     const socket = state.socket ?? (await daemonSocket(state).catch(() => undefined));
