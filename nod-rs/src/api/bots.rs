@@ -910,6 +910,10 @@ fn system_prompt(store: &Store, bot_id: &str, is_group: bool, hidden: &HashSet<S
         ));
     }
 
+    if let Some(skills) = skills_section(store) {
+        sections.push(skills);
+    }
+
     sections.push(format!(
         "{}\nThe sections below describe this workspace and conversation as they are now.",
         crate::llm::CURRENT_CONTEXT
@@ -975,10 +979,6 @@ fn system_prompt(store: &Store, bot_id: &str, is_group: bool, hidden: &HashSet<S
             }
             sections.push(lines.join("\n"));
         }
-    }
-
-    if let Some(skills) = skills_section(store) {
-        sections.push(skills);
     }
 
     let apps_ctx = super::apps::connected_apps_summary(store);

@@ -18,16 +18,17 @@ The short version: `nod-rs/src/api/chat.rs` runs a turn. It sends the saved hist
 - how Nod works on a request (understand, act, check, report), the workspace rules, the map of what Nod can do and the conversation style. For a draft or research it gives a first version and says what it assumed instead of asking, and it asks at most one question in a reply. For research it runs several searches at once, opens the best two or three sources and gives the date of facts that change. It shows a plan only for work with three or more real steps;
 - the bot's name, handle, role and description;
 - its owner-written instructions;
-- the connected apps and skills the bot may use, when the bot limits them.
+- the connected apps and skills the bot may use, when the bot limits them;
+- learned, added and built-in skills, one line each. A new or changed skill breaks the cache once.
 
 A `[CURRENT CONTEXT]` section holds what changes between turns. `nod-rs/src/llm.rs` sends it after the owner's text in the newest message instead of in the system prompt, labelled as written by the server. The owner's text itself stays exactly as it is saved, so the system prompt, the tools and every earlier message are byte-for-byte what the previous turn sent and a provider’s prompt cache keeps working across turns:
 
 - its memory notes, and shared notes when the bot uses `own_and_shared`;
 - for the main bot, a read-only list of secondary bots and their saved summaries;
-- learned skills and connected apps. Tool names are listed for the smallest apps first, up to 40 in all; a larger app shows how many tools it has, and the model finds them with `SEARCH_TOOLS`;
+- connected apps. Tool names are listed for the smallest apps first, up to 40 in all; a larger app shows how many tools it has, and the model finds them with `SEARCH_TOOLS`;
 - short samples of the latest owner and Nod messages, used only to pick the reply language;
 - the current day, time and time zone of the owner;
-- how the latest approvals in this chat ended: allowed and finished, failed, uncertain, refused, expired or still waiting, with the start of the result. Up to 8 from the last 7 days, and none from before `/clear`. The results are marked as untrusted data and the list grants no permission;
+- how the latest approvals in this chat ended: allowed and finished, failed, uncertain, refused, expired or still waiting, with the start of the result. Up to 8 from the last 7 days, and none from before `/clear`. The newest long result is also sent in full, up to 8,000 characters, until one answered turn has seen it. The results are marked as untrusted data and the list grants no permission;
 - the tools run in the last six turns of this chat, with the file, page or address each one was about and whether it failed or still waits for you. Earlier messages reach the model as text only, so without this record it can believe it did something it only wrote about. Contents and address parameters are left out;
 - calls that change things from turns before those six, when the summary of a long chat doesn't cover them yet: at most about 2,000 characters, each with its target and outcome;
 - when the turn before this one failed or was stopped, its reason.

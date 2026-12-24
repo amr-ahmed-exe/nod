@@ -7270,11 +7270,9 @@ mod tests {
             "{} characters of core tools",
             tool_chars(&core)
         );
-        assert!(
-            system.len() - context <= 12_000,
-            "{} characters of fixed prompt",
-            system.len() - context
-        );
+        let skills = bots::skills_section(&store).map_or(0, |section| section.len());
+        let fixed = system.len() - context - skills;
+        assert!(fixed <= 12_000, "{fixed} characters of fixed prompt");
         let names: Vec<&str> = core.iter().map(|tool| tool.name.as_str()).collect();
         for name in [
             "present",

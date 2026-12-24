@@ -20,6 +20,7 @@ const CAUSE_CHARS: usize = 160;
 const APP_NAME_CHARS: usize = 40;
 const OLDER_TURNS: i64 = 100;
 const OLDER_CHARS: usize = 2_000;
+const ANSWER_TURNS: i64 = 12;
 
 pub fn with_state(store: &Store, thread: &str, turn_id: &str, system: &str) -> String {
     if !system.contains(crate::llm::CURRENT_CONTEXT) {
@@ -27,7 +28,7 @@ pub fn with_state(store: &Store, thread: &str, turn_id: &str, system: &str) -> S
     }
     let mut sections = vec![system.to_string(), clock(store)];
     let since = text(&chat::thread_meta(store, thread), "chatRestartedAt");
-    sections.extend(approvals(store, thread, &since));
+    sections.extend(approvals(store, thread, turn_id, &since));
     sections.extend(owner_edits(store, thread, &since));
     sections.extend(older_changes(store, thread, turn_id, &since));
     sections.extend(earlier_turns(store, thread, turn_id, &since));
@@ -49,7 +50,8 @@ pub fn browser_context(store: &Store, thread: &str, answered: &str) -> String {
     let restarted = text(&chat::thread_meta(store, thread), "chatRestartedAt");
     let since = restarted.as_str().max(answered);
     let mut sections = vec![clock(store)];
-    sections.extend(approvals_where(store, thread, |row| {
+    let never_seen = |_: &str| false;
+    sections.extend(approvals_where(store, thread, never_seen, |row| {
         let decided = text(row, "decidedAt");
         text(row, "kind").starts_with("browser_")
             && (text(row, "createdAt").as_str() >= since
@@ -58,9 +60,10 @@ pub fn browser_context(store: &Store, thread: &str, answered: &str) -> String {
     sections.join("\n\n")
 }
 
-fn approvals(store: &Store, thread: &str, since: &str) -> Option<String> {
+fn approvals(store: &Store, thread: &str, turn_id: &str, since: &str) -> Option<String> {
     let oldest = iso(now() - chrono::Duration::days(APPROVAL_DAYS));
-    approvals_where(store, thread, |row| {
+    let seen = |decided: &str| answered_since(store, thread, turn_id, decided);
+    approvals_where(store, thread, seen, |row| {
         let at = text(row, "createdAt");
         at >= oldest && at.as_str() >= since
     })
@@ -73,7 +76,26 @@ fn bot_of(store: &Store, turn_id: &str) -> String {
         .unwrap_or_default()
 }
 
-fn approvals_where(store: &Store, thread: &str, keep: impl Fn(&Value) -> bool) -> Option<String> {
+fn answered_since(store: &Store, thread: &str, turn_id: &str, decided: &str) -> bool {
+    let bot = bot_of(store, turn_id);
+    !decided.is_empty()
+        && store
+            .newest_in_thread("turns", thread, ANSWER_TURNS)
+            .iter()
+            .any(|turn| {
+                text(turn, "id") != turn_id
+                    && text(turn, "botId") == bot
+                    && text(turn, "status") == "succeeded"
+                    && text(turn, "createdAt").as_str() >= decided
+            })
+}
+
+fn approvals_where(
+    store: &Store,
+    thread: &str,
+    seen: impl Fn(&str) -> bool,
+    keep: impl Fn(&Value) -> bool,
+) -> Option<String> {
     let mut rows = store.newest_in_thread("approvals", thread, APPROVALS);
     rows.retain(|row| keep(row));
     if rows.is_empty() {
@@ -87,6 +109,7 @@ fn approvals_where(store: &Store, thread: &str, keep: impl Fn(&Value) -> bool) -
     let newest = rows
         .iter()
         .max_by_key(|row| text(row, "decidedAt"))
+        .filter(|row| !seen(&text(row, "decidedAt")))
         .map(|row| (text(row, "title"), outcome(row)))
         .filter(|(_, result)| result.chars().count() > OUTCOME_CHARS || result.contains('\n'));
     if let Some((title, result)) = newest {
@@ -770,6 +793,37 @@ mod tests {
             "{seen}"
         );
         assert!(!seen.contains("private") && !seen.contains("secret"));
+    }
+
+    #[test]
+    fn a_full_result_is_sent_until_one_answered_turn_has_seen_it() {
+        let store = Store::open_in_memory().unwrap();
+        let long = format!("first line\n{}", "y".repeat(2_000));
+        approval(
+            &store,
+            "read",
+            "chat-a",
+            "done",
+            json!({ "ok": true, "result": long }),
+        );
+        let turn = |id: &str, status: &str| {
+            store
+                .put(
+                    "turns",
+                    id,
+                    &json!({ "id": id, "threadId": "chat-a", "status": status, "createdAt": crate::util::iso_now() }),
+                )
+                .unwrap();
+        };
+        turn("broken", "failed");
+        turn("now", "running");
+        let full = "Full result of the newest one";
+        assert!(with_state(&store, "chat-a", "now", SYSTEM).contains(full));
+        turn("now", "succeeded");
+        turn("later", "running");
+        let seen = with_state(&store, "chat-a", "later", SYSTEM);
+        assert!(!seen.contains(full), "{seen}");
+        assert!(seen.contains("Step read: allowed and finished. Result: first line"));
     }
 
     #[test]
