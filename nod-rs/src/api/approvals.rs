@@ -510,9 +510,13 @@ pub(super) fn waiting_in_turn(store: &Store, thread: &str, turn_id: &str) -> boo
         .iter()
         .filter(|message| text(message, "turnId") == turn_id)
         .map(|message| text(message, "approvalId"))
-        .filter(|id| !id.is_empty())
-        .filter_map(|id| store.get(COLLECTION, &id))
-        .any(|approval| text(&approval, "status") == "pending" && !is_expired(&approval))
+        .any(|id| is_open(store, &id))
+}
+
+pub(super) fn is_open(store: &Store, id: &str) -> bool {
+    store
+        .get(COLLECTION, id)
+        .is_some_and(|approval| text(&approval, "status") == "pending" && !is_expired(&approval))
 }
 
 pub(super) fn answers_a_waiting_reply(store: &Store, id: &str) -> bool {

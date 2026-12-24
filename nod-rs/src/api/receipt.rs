@@ -400,7 +400,12 @@ pub fn settle(store: &Store, thread: &str, message: &mut Value) {
     else {
         return;
     };
-    calls.retain(|call| call["outcome"] != WAITING);
+    calls.retain(|call| {
+        call["outcome"] != WAITING
+            || call["ledger"]["approval"]
+                .as_str()
+                .is_some_and(|id| super::approvals::is_open(store, id))
+    });
     match from_calls(owner_language::of_thread(store, thread), &calls) {
         Some(receipt) => message["receipt"] = receipt,
         None => {
@@ -616,6 +621,19 @@ mod tests {
         let mut shown = reply.clone();
         settle(&store, "t1", &mut shown);
         assert_eq!(shown["receipt"]["waiting"], json!(1));
+
+        let mut asked = app_call("CONNECTED_MCP_CALL", WAITING, "LinkedIn", false);
+        asked["ledger"] = json!({ "approval": "a1" });
+        store
+            .put(
+                "turns",
+                "again",
+                &json!({ "id": "again", "toolCalls": [asked] }),
+            )
+            .unwrap();
+        let mut repeated = json!({ "turnId": "again", "receipt": reply["receipt"].clone() });
+        settle(&store, "t1", &mut repeated);
+        assert_eq!(repeated["receipt"]["waiting"], json!(1));
 
         store.put("approvals", "a1", &card("denied")).unwrap();
         settle(&store, "t1", &mut reply);
