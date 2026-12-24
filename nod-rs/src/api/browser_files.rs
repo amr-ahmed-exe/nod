@@ -366,7 +366,7 @@ fn card_rows(
     if !page.is_empty() {
         rows.push((labels.page, page));
     }
-    let element = element_words(&seen["controls"]);
+    let element = element_words(lang, &seen["controls"]);
     let selector = value_text(input, "selector");
     rows.push((
         labels.control,

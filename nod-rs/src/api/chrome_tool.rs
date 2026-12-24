@@ -27,7 +27,6 @@ const LABEL_CHARS: usize = 120;
 const MOST_CONTROLS: usize = 120;
 const ERROR_CHARS: usize = 400;
 const STATUS_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-const WHERE: &str = "your signed-in Chrome";
 const APPROVAL_NOTE: &str = "Approve one attempt with these exact details. If the page or the control changed, Nod does nothing and will not retry. Take a new snapshot afterwards.";
 const NOT_ON: &str = "Your Chrome browser is off or not available. The owner can turn it on in Settings, Computer use, in the desktop app.";
 const STALE: &str = "The page or the control changed since you were asked, so Nod did nothing. Take a new snapshot and ask again.";
@@ -694,9 +693,11 @@ fn open_or_navigate(env: &Env, thread: &str, args: &Args) -> ToolExecResult {
         Ok(address) => address,
         Err(error) => return failure(error),
     };
+    let lang = super::owner_language::of_thread(env.store, thread);
+    let line = |key: &str, value: &str| lang.say(key, &[("value", value)]);
     let mut lines = vec![
-        format!("Where: {WHERE}"),
-        format!("Address: {}", line_text(address.as_str())),
+        lang.say("card.where.chrome", &[]),
+        line("card.address", &line_text(address.as_str())),
     ];
     if args.action == "open" {
         let action = json!({ "threadId": thread, "url": address.as_str() });
@@ -714,10 +715,7 @@ fn open_or_navigate(env: &Env, thread: &str, args: &Args) -> ToolExecResult {
             "Nod can use only tabs it opened or tabs the owner shared with this chat. Open the address in a new tab, or adopt this tab first.",
         );
     }
-    lines.insert(
-        1,
-        format!("Now on: {}", line_text(&text(&described, "url"))),
-    );
+    lines.insert(1, line("card.now_on", &line_text(&text(&described, "url"))));
     let action = json!({ "threadId": thread, "tabId": tab_id, "url": address.as_str() });
     card(env, thread, "chrome_navigate", action, &lines)
 }
@@ -748,11 +746,13 @@ fn adopt(env: &Env, thread: &str, args: &Args) -> ToolExecResult {
     if let Some(reason) = kept_out(env.store, &host_of(&address)) {
         return failure(reason);
     }
+    let lang = super::owner_language::of_thread(env.store, thread);
+    let line = |key: &str, value: &str| lang.say(key, &[("value", value)]);
     let lines = vec![
-        format!("Where: {WHERE}"),
-        format!("Tab: {}", line_text(address.as_str())),
-        format!("Title: {}", line_text(&text(&described, "title"))),
-        "Nod will read this page and act on it only after you approve each step.".to_string(),
+        lang.say("card.where.chrome", &[]),
+        line("card.tab", &line_text(address.as_str())),
+        line("card.title", &line_text(&text(&described, "title"))),
+        lang.say("card.adopt_note", &[]),
     ];
     let action = json!({ "threadId": thread, "tabId": tab_id, "url": address.as_str() });
     card(env, thread, "chrome_adopt", action, &lines)
@@ -887,38 +887,42 @@ fn control_step(env: &Env, thread: &str, args: &Args) -> ToolExecResult {
         "role": control.role,
         "label": control.label,
     });
+    let lang = super::owner_language::of_thread(env.store, thread);
+    let line = |key: &str, value: &str| lang.say(key, &[("value", value)]);
+    let named = format!(
+        "{} \"{}\"",
+        line_text(&control.role),
+        line_text(&control.label)
+    );
     let mut lines = vec![
-        format!("Where: {WHERE}"),
-        format!("Page: {}", line_text(&snapshot.url)),
-        format!(
-            "Control: {} \"{}\"",
-            line_text(&control.role),
-            line_text(&control.label)
-        ),
+        lang.say("card.where.chrome", &[]),
+        line("card.page", &line_text(&snapshot.url)),
+        line("card.control", &named),
     ];
     match args.action.as_str() {
         "type" => {
             action["text"] = json!(typed);
-            lines.push(format!("Text: {}", quoted(&typed)));
+            lines.push(line("card.text", &quoted(&typed)));
         }
         "press" => {
             action["key"] = json!(key);
-            lines.push(format!("Key: {}", quoted(&key)));
+            lines.push(line("card.key", &quoted(&key)));
         }
         _ => {}
     }
     if let Some(href) = &href {
         action["href"] = json!(href);
-        lines.push(format!("Goes to: {}", line_text(href)));
+        lines.push(line("card.goes_to", &line_text(href)));
     }
     if let Some(form) = &form {
         action["form"] = json!(form);
         action["method"] = json!(method);
-        lines.push(format!(
-            "Sends a form: {} {}",
+        let sent = format!(
+            "{} {}",
             line_text(&method.to_ascii_uppercase()),
             line_text(form)
-        ));
+        );
+        lines.push(line("card.form", &sent));
     }
     card(env, thread, &kind, action, &lines)
 }

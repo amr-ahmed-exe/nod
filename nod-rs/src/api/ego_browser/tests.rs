@@ -471,7 +471,7 @@ fn a_click_by_position_needs_a_screenshot_of_the_same_page_and_a_card() {
         rig.pending()[0]["preview"]
             .as_str()
             .unwrap()
-            .contains("100, 50 of 1280 x 640")
+            .contains("100, 50 of 1280 x 640 (marked in chat)")
     );
     rig.set(json!({ "url": "https://example.com/moved" }));
     let approval = rig.pending().pop().unwrap();

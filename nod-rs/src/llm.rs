@@ -2085,6 +2085,16 @@ fn probe_limit(limit: Duration) -> Duration {
     limit
 }
 
+impl ModelCandidate {
+    fn label(&self) -> String {
+        if self.provider == crate::opencode::PROVIDER {
+            self.name.clone()
+        } else {
+            format!("{}/{}", self.provider, self.model_id)
+        }
+    }
+}
+
 fn connection_of<'a>(connections: &'a [Value], candidate: &ModelCandidate) -> Option<&'a Value> {
     connections
         .iter()
@@ -2765,9 +2775,8 @@ where
             )));
             switch_said = true;
             errors.push(format!(
-                "{}/{}: {} {}",
-                candidate.provider,
-                candidate.model_id,
+                "{}: {} {}",
+                candidate.label(),
                 rest.reason
                     .unwrap_or_else(|| format!("The model {}.", rest.kind.phrase())),
                 model_health::skipped_recently()
@@ -2938,10 +2947,7 @@ where
                         Basis::Refused,
                     );
                 }
-                errors.push(format!(
-                    "{}/{}: {}",
-                    candidate.provider, candidate.model_id, err.message
-                ));
+                errors.push(format!("{}: {}", candidate.label(), err.message));
                 if index == 0 && is_context_overflow_message(&err.message) {
                     return Err(err.message);
                 }

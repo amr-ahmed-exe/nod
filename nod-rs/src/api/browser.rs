@@ -1,4 +1,5 @@
 use super::chrome_redact::sign_in_address;
+use super::locale::Lang;
 use super::screen_point::{CHANGED, Shot};
 use super::trust::{
     Gate, TrustCheckInput, TrustGuard, browser_step_gate, browser_step_runs_unasked,
@@ -1107,7 +1108,7 @@ pub(super) fn page_words(value: &str) -> String {
         .collect()
 }
 
-pub(super) fn element_words(controls: &Value) -> String {
+pub(super) fn element_words(lang: Lang, controls: &Value) -> String {
     controls
         .as_array()
         .into_iter()
@@ -1121,21 +1122,60 @@ pub(super) fn element_words(controls: &Value) -> String {
         })
         .take(3)
         .collect::<Vec<_>>()
-        .join(" in ")
+        .join(&lang.say("card.inside", &[]))
 }
 
-fn approval_preview(action: &str, input: &Value, seen: &Value) -> String {
+fn action_name(lang: Lang, action: &str) -> String {
+    let key = match action {
+        "open" => "card.act.open",
+        "click" => "card.act.click",
+        "click_at" => "card.act.click_at",
+        "fill" => "card.act.fill",
+        "type" => "card.act.type",
+        "press" => "card.act.press",
+        "select" => "card.act.select",
+        "check" => "card.act.check",
+        "uncheck" => "card.act.uncheck",
+        "hover" => "card.act.hover",
+        "drag" => "card.act.drag",
+        "evaluate" => "card.act.evaluate",
+        "accept_dialog" => "card.act.accept_dialog",
+        "dismiss_dialog" => "card.act.dismiss_dialog",
+        _ => return action.to_string(),
+    };
+    lang.say(key, &[])
+}
+
+fn point_words(lang: Lang, picture: &Value) -> Option<String> {
+    let number = |key: &str| picture[key].as_u64().map(|value| value.to_string());
+    Some(lang.say(
+        "card.point",
+        &[
+            ("x", &number("x")?),
+            ("y", &number("y")?),
+            ("width", &number("width")?),
+            ("height", &number("height")?),
+        ],
+    ))
+}
+
+fn approval_preview(lang: Lang, action: &str, input: &Value, seen: &Value) -> String {
+    let line = |key: &str, value: &str| lang.say(key, &[("value", value)]);
     let mut lines = Vec::new();
     if super::ego_browser::chosen(input) {
-        lines.push("Where: your signed-in ego lite browser".to_string());
-        for (label, key) in [("Site", "site"), ("Position", "picture")] {
-            if let Some(value) = input.get(key).and_then(Value::as_str) {
-                lines.push(format!("{label}: {value}"));
-            }
+        lines.push(lang.say("card.where.ego", &[]));
+        if let Some(site) = input["site"].as_str() {
+            lines.push(line("card.site", site));
         }
-        for (label, key) in [("Element", "element"), ("Target element", "target")] {
+        if let Some(position) = point_words(lang, &input["picture"]) {
+            lines.push(line("card.position", &position));
+        }
+        for (label, key) in [
+            ("card.element", "element"),
+            ("card.target_element", "target"),
+        ] {
             if let Some(element) = seen[key].as_str() {
-                lines.push(format!("{label}: {element}"));
+                lines.push(line(label, element));
             }
         }
     }
@@ -1144,60 +1184,66 @@ fn approval_preview(action: &str, input: &Value, seen: &Value) -> String {
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
     {
-        lines.push(format!("Page: {url}"));
+        lines.push(line("card.page", url));
     }
-    if let Some(position) = seen["picture"].as_str() {
-        lines.push(format!("Position: {position}"));
+    if let Some(position) = point_words(lang, &seen["picture"]) {
+        lines.push(line("card.position", &position));
     }
-    lines.push(format!("Action: {action}"));
+    lines.push(line("card.action", &action_name(lang, action)));
     if let Some(url) = input.get("url").and_then(Value::as_str) {
-        lines.push(format!("Address: {url}"));
+        lines.push(line("card.address", url));
     }
     if action == "press" {
-        let focused = element_words(&seen["controls"]);
-        lines.push(format!(
-            "Focused control: {}",
-            if focused.is_empty() { "none" } else { &focused }
+        let focused = element_words(lang, &seen["controls"]);
+        let none = lang.say("card.none", &[]);
+        lines.push(line(
+            "card.focused",
+            if focused.is_empty() { &none } else { &focused },
         ));
     }
     for (label, key, controls) in [
-        ("Control", "selector", "controls"),
-        ("Target", "targetSelector", "dropTarget"),
+        ("card.control", "selector", "controls"),
+        ("card.target", "targetSelector", "dropTarget"),
     ] {
-        let element = element_words(&seen[controls]);
+        let element = element_words(lang, &seen[controls]);
         match input.get(key).and_then(Value::as_str) {
-            Some(selector) if element.is_empty() => lines.push(format!("{label}: {selector}")),
-            Some(selector) => lines.push(format!("{label}: {element} ({selector})")),
+            Some(selector) if element.is_empty() => lines.push(line(label, selector)),
+            Some(selector) => lines.push(line(label, &format!("{element} ({selector})"))),
             None if matches!(action, "drag" | "click_at") && !element.is_empty() => {
-                lines.push(format!("{label}: {element}"));
+                lines.push(line(label, &element));
             }
             None => {}
         }
     }
     if let Some(message) = seen["dialog"].as_str() {
-        lines.push(format!("Dialog: {}", page_words(message)));
+        lines.push(line("card.dialog", &page_words(message)));
     }
     let submits = &seen["submits"];
     if let Some(to) = submits["to"].as_str() {
-        lines.push(format!(
-            "Sends a form: {} {}",
+        let sent = format!(
+            "{} {}",
             page_words(&value_text(submits, "method")),
             page_words(to)
-        ));
+        );
+        lines.push(line("card.form", &sent));
     } else if submits == "unknown" {
-        lines.push("Sends a form: Nod could not tell".to_string());
+        lines.push(lang.say("card.form_unknown", &[]));
     }
-    for (label, key) in [("Text", "text"), ("Key", "key"), ("Script", "script")] {
+    for (label, key) in [
+        ("card.text", "text"),
+        ("card.key", "key"),
+        ("card.script", "script"),
+    ] {
         if let Some(value) = input.get(key).and_then(Value::as_str)
             && !value.is_empty()
         {
-            lines.push(format!("{label}: {value}"));
+            lines.push(line(label, value));
         }
     }
     if let Some(points) = input.get("points").and_then(Value::as_array) {
-        lines.push(format!(
-            "Points: {}",
-            points
+        lines.push(line(
+            "card.points",
+            &points
                 .iter()
                 .filter_map(|point| {
                     Some(format!(
@@ -1207,7 +1253,7 @@ fn approval_preview(action: &str, input: &Value, seen: &Value) -> String {
                     ))
                 })
                 .collect::<Vec<_>>()
-                .join(" ")
+                .join(" "),
         ));
     }
     lines.join("\n")
@@ -1312,12 +1358,12 @@ fn aim(
     if !shot.same_place(&seen["view"]) {
         return Err(refused(CHANGED.to_string()));
     }
-    let (picture, words) = shot
+    let (picture, point) = shot
         .mark(store, thread, (x, y), "browser-click")
         .map_err(refused)?;
     attachments.push(picture);
     input["action"] = json!("click_at");
-    seen["picture"] = words;
+    seen["picture"] = point;
     Ok((input, seen))
 }
 
@@ -1493,7 +1539,7 @@ pub(super) fn request_browser_approval(
             lang.say("approval.browser.summary", &[("page", page)]),
         )
     };
-    let preview = approval_preview(action, &input, &seen);
+    let preview = approval_preview(lang, action, &input, &seen);
     match super::approvals::request_with_preview(
         store,
         thread,
@@ -1585,7 +1631,7 @@ pub fn execute_approved(
         Ok(result) => {
             let mut body = json!({ "ok": true, "url": value_text(&result, "url") });
             if action_name == "click_at" {
-                let hit = element_words(&action["seen"]["controls"]);
+                let hit = element_words(Lang::English, &action["seen"]["controls"]);
                 body["hit"] = json!(hit.chars().take(HIT_CHARS).collect::<String>());
             }
             if action_name == "open" {
@@ -2742,6 +2788,60 @@ mod tests {
         let other: Value = serde_json::from_str(&other.content).unwrap();
         assert_ne!(first["approvalId"], other["approvalId"]);
         assert_eq!(first["title"], json!("Click a page control"));
+    }
+
+    #[test]
+    fn a_card_in_another_language_binds_the_same_action_and_keeps_addresses_exact() {
+        let store = crate::db::Store::open_in_memory().unwrap();
+        for (id, thread, words) in [
+            (
+                "en",
+                "thread-en",
+                "please open the account page".to_string(),
+            ),
+            ("ar", "thread-ar", Lang::Arabic.say("chat.cleared", &[])),
+        ] {
+            store
+                .put(
+                    "messages",
+                    id,
+                    &json!({ "id": id, "threadId": thread, "role": "user", "text": words, "createdAt": crate::util::iso_now() }),
+                )
+                .unwrap();
+        }
+        let selector = "#main > a[href='/x?a=1&b=2']";
+        let address = "https://example.com/a/very/long/path?query=1#part";
+        let asked = |thread: &str| {
+            request_browser_approval(
+                &store,
+                thread,
+                "click",
+                json!({ "action": "click", "selector": selector, "expectUrl": address }),
+                Value::Null,
+            );
+            store
+                .all("approvals")
+                .into_iter()
+                .find(|card| card["threadId"] == json!(thread))
+                .unwrap()
+        };
+        let english = asked("thread-en");
+        let arabic = asked("thread-ar");
+        assert_eq!(english["action"]["input"], arabic["action"]["input"]);
+        assert_eq!(english["action"]["seen"], arabic["action"]["seen"]);
+        assert_eq!(
+            value_text(&english, "preview"),
+            format!("Page: {address}\nAction: click\nControl: {selector}")
+        );
+        let preview = value_text(&arabic, "preview");
+        let lines: Vec<&str> = preview.lines().collect();
+        assert!(
+            lines.contains(&address) && lines.contains(&selector),
+            "{preview}"
+        );
+        for label in ["Page:", "Action:", "Control:"] {
+            assert!(!preview.contains(label), "{preview}");
+        }
     }
 
     #[test]

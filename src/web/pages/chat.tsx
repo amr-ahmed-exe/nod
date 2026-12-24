@@ -3762,8 +3762,10 @@ export function Chat({
               }
               onStop={
                 working ||
-                state.tasks?.some((task) =>
-                  ['queued', 'working', 'needs_you'].includes(task.status),
+                state.tasks?.some(
+                  (task) =>
+                    (task.work ?? 'chat') === 'chat' &&
+                    ['queued', 'working', 'needs_you'].includes(task.status),
                 )
                   ? () => void stop()
                   : undefined

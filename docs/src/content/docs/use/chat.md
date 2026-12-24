@@ -161,6 +161,8 @@ The message box stays open while Nod works, so you can send another message at a
 | "Gemini 3.8 Flash failed, trying again (1 of 3)"                        | Your model returned an error, such as being overloaded, and Nod is sending the same request again. The line moves on when the model answers; if the last try fails, Nod says so.              |
 | **· 3 min** at the end                                                  | Nothing new has happened for that long. Slow models and websites can take minutes; **Stop** ends it.                                                                                          |
 
+While an OpenCode step or a command waits on its card, the line says Nod is waiting for your approval.
+
 The line describes the work instead of showing internal tool names. When Nod hasn't named a step, it names the app, website or kind of work that's active, or the model Nod is waiting for. It never counts seconds or guesses when Nod will finish. When Nod answers, the answer takes its place. It clears when Nod asks you something or stops, and hides while the app reconnects. A failed send clears the line and shows an error. Steps come from Nod's own short descriptions, which appear as soon as Nod starts the tool they describe, and, when your model shares a summary of its reasoning, from that summary's heading, such as "Researching Málaga travel ideas".
 
 In the web and desktop apps, a small model from your model's connection writes the short line about your request. When you answer Nod's question, it also gets that question. The line stays until Nod names a step, shares a reasoning heading or retries, with the active app or kind of work beside it. It is never posted as a message, never reaches the model doing the work and never claims a result. Messages that go to a task and replies to an approval get none. Nod skips it past your monthly limit, or when your connection has no small model with a known price. Each line is one small model request, shown in Usage.
@@ -221,6 +223,8 @@ Choose **Enable notifications** after the first introduction, or turn them on in
 
 If your browser resets or blocks permission, the switch turns off. Once your browser allows requests again, turn on **Notifications** in **Settings → Notifications** to ask for permission. The switch stays off until permission is granted. Dismissing the request leaves it off; you can try again with the same switch. When enabled, **Send test notification** lets you check delivery.
 
+On desktop, Nod notifies you of a new reply while its window is not in front, is minimized or is closed to the tray.
+
 On desktop, enabling notifications sends a confirmation. If it does not appear, allow Nod in your computer’s notification settings and check Focus or Do Not Disturb.
 
 Notifications use Nod's name and icon. In the web app, they announce a new reply without showing its contents. Keep the Nod tab open to receive them while it is in the background. Select a notification to return to its message. Ordinary browser tabs may also show the browser’s name; the operating system controls that attribution.
@@ -253,9 +257,9 @@ Nod has one main chat. `/clear` does not create a second conversation or delete 
 
 While Nod works, the status line under the chat shows its work on your messages. When Nod isn't replying, it shows an open task, and a badge on Nod's avatar counts the other tasks.
 
-While the message box is empty, **Stop** appears beside the send button while Nod is working. Select it to stop Nod. The send button stays in place and becomes available when you type a message.
+While the message box is empty, **Stop** appears beside the send button while Nod is replying or a task you started from this chat is open and working or waiting for you. Select it to stop both. The send button stays in place and becomes available when you type a message.
 
-The main Stop control ends active work, cancels queued messages and open questions, and closes all open tasks. In a room, Stop also keeps the bots that have not answered yet from starting, and it ends work the bot handed to another bot. To stop only one task, open its preview and select **Stop**. Your schedules stay configured. Stop can't undo something that already happened, such as a file it already saved.
+In the main chat, Stop ends the running reply, cancels queued messages and open questions, and stops every open task started from that chat, including the tasks you gave bots and all their parts. In a bot's chat, it stops that bot's reply and that bot's open tasks. Other chats, rooms and schedules stay as they are. Stopped work writes nothing more and no summary follows. In a room, Stop also keeps the bots that have not answered yet from starting, and it ends work the bot handed to another bot. To stop only one task, open its preview and select **Stop**. Your schedules stay configured. Stop can't undo something that already happened, such as a file it already saved.
 
 A request you stop, or one you started whose model request fails at the provider, stays in the chat, but Nod doesn't pick it up again on its own and your words in it no longer allow an action. To continue it, select **Continue** or ask again. See [Stop and failures](/how-it-works/threads-and-turns/#stop-and-failures).
 

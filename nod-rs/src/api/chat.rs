@@ -67,6 +67,28 @@ pub(super) fn clear_working(live: &Live, thread_id: &str, id: &str) {
     }
 }
 
+pub(super) fn while_waiting<T>(
+    live: &Live,
+    thread_id: &str,
+    step: &str,
+    wait: impl FnOnce() -> T,
+) -> T {
+    let before = thread_activity(thread_id);
+    if before.is_empty() {
+        return wait();
+    }
+    let mut shown = before.clone();
+    for item in &mut shown {
+        item["step"] = json!(step);
+    }
+    set_thread_activity(live, thread_id, shown.clone());
+    let done = wait();
+    if thread_activity(thread_id) == shown {
+        set_thread_activity(live, thread_id, before);
+    }
+    done
+}
+
 fn show_plan(live: &Live, thread_id: &str, turn_id: &str, items: &[Value]) {
     let mut shown = thread_activity(thread_id);
     for item in shown
@@ -78,7 +100,7 @@ fn show_plan(live: &Live, thread_id: &str, turn_id: &str, items: &[Value]) {
     set_thread_activity(live, thread_id, shown);
 }
 
-fn thread_activity(thread_id: &str) -> Vec<Value> {
+pub(super) fn thread_activity(thread_id: &str) -> Vec<Value> {
     active_activities()
         .lock()
         .ok()
@@ -5815,6 +5837,7 @@ fn finish_turn(store: &Store, turn_id: &str, status: &str, error: Option<&str>) 
 fn stop_thread(ctx: &Ctx) -> Reply {
     let thread = room_for_ctx(ctx, false).thread_id;
     let cancelled = stop_work(ctx.store, ctx.live.as_ref(), &thread);
+    super::task_handoff::stop_chat(ctx.store, ctx.live.as_ref(), &thread);
     set_thread_activity(ctx.live.as_ref(), &thread, Vec::new());
     ctx.refresh();
     Reply::ok(json!({ "ok": true, "cancelled": cancelled }))
@@ -9041,6 +9064,50 @@ mod tests {
         assert_eq!(answer(&text(&left, "id"), true).status, 200);
         let left = store.get("approvals", &text(&left, "id")).unwrap();
         assert_eq!(text(&left, "status"), "failed", "{left}");
+    }
+
+    #[test]
+    fn a_free_model_limit_names_the_model_and_leaves_out_the_upgrade_address() {
+        let _fake = crate::opencode::test_support::fake();
+        let store = Store::open_in_memory().unwrap();
+        crate::api::seed(&store);
+        crate::opencode::test_support::connect(&store);
+        crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "program-chat");
+        store
+            .put(
+                "turns",
+                "limited",
+                &json!({ "id": "limited", "threadId": "program-chat", "status": "running" }),
+            )
+            .unwrap();
+        let failure = run_agent_with_tools(
+            &store,
+            &Live::default(),
+            "limited",
+            "program-chat",
+            bots::MAIN_BOT_ID,
+            false,
+            None,
+            true,
+            false,
+            "limited",
+            None,
+            None,
+            Some("You are Nod."),
+            &[("user".to_string(), "limited".to_string())],
+            |_| {},
+        )
+        .err()
+        .expect("the limit is a failure");
+        assert!(
+            failure.starts_with("One: OpenCode's model service answered: Free usage limit"),
+            "{failure}"
+        );
+        assert!(failure.contains("retry in 3 hours"), "{failure}");
+        assert!(
+            !failure.contains("opencode-cli") && !failure.contains("://"),
+            "{failure}"
+        );
     }
 
     #[test]
