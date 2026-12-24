@@ -76,6 +76,8 @@ A company LinkedIn shows as "Example Co, now Something Else", "Example Co, forme
 
 Search postings by title, company or place, and companies by any of their names. The numbers on the filters count what matches, and **Show more** goes on until every match is shown.
 
+Unsaved edits to a CV, the profile, the templates or a prepared message stay while you move between the Jobs tabs, a dot marks the tab that has them, and Nod asks before you leave the Jobs page with them. What you type while a save is on its way is kept too.
+
 ## Job mail
 
 Choose the Gmail account linked to your LinkedIn on the **Sources** tab. When you or your **Job mail** schedule ask, Nod reads new mail from LinkedIn, hiring systems and the companies you applied to, using the connected Gmail app as a read:

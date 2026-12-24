@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { Artifact } from '../../shared/contracts';
 import {
   jobPlaceholders,
@@ -25,6 +25,8 @@ import { languageOptions, languageSelect, textDirection } from './jobs-language'
 import { Automation, automationPath } from './jobs-automation';
 import { Helper, helperPath } from './jobs-helper';
 import { Postings, refreshPostings, Sources } from './jobs-postings';
+import { UnsavedJobs, useUnsaved, useUnsavedJobs } from './jobs-unsaved';
+import { keptEdits, sameValue } from '../lib/kept-edits';
 import './jobs.css';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
@@ -216,6 +218,10 @@ function CvCard({ cv }: { cv: JobCv }) {
   const [editing, setEditing] = useState<{ base: number; label: string; markdown: string } | null>(
     null,
   );
+  useUnsaved(
+    `cvs:${cv.id}`,
+    Boolean(editing && (editing.label !== cv.label || editing.markdown !== cv.markdown)),
+  );
   const [history, setHistory] = useState(false);
   const [confirming, setConfirming] = useState<'archive' | 'delete' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -283,16 +289,22 @@ function CvCard({ cv }: { cv: JobCv }) {
           className="form-stack"
           onSubmit={async (event) => {
             event.preventDefault();
-            if (
-              await act(() =>
-                send(`/api/jobs/cvs/${cv.id}`, 'PATCH', {
+            let base = editing.base;
+            const saved = await act(async () => {
+              base = (
+                await send<JobCv>(`/api/jobs/cvs/${cv.id}`, 'PATCH', {
                   label: editing.label,
                   markdown: editing.markdown,
                   revision: editing.base,
-                }),
-              )
-            )
-              setEditing(null);
+                })
+              ).revision;
+            });
+            if (saved)
+              setEditing((now) =>
+                now && (now.label !== editing.label || now.markdown !== editing.markdown)
+                  ? { ...now, base }
+                  : null,
+              );
           }}
         >
           {cv.revision !== editing.base && (
@@ -466,12 +478,13 @@ function Cvs() {
         </Button>
       </div>
       {message && <Notice kind={message.kind}>{message.text}</Notice>}
-      {cvs.error ? (
+      {cvs.error && (
         <Notice>
           {uiText('jobs.cvs_failed')} {cvs.error}
         </Notice>
-      ) : !cvs.data ? (
-        <Loading label={uiText('jobs.loading_cvs')} />
+      )}
+      {!cvs.data ? (
+        !cvs.error && <Loading label={uiText('jobs.loading_cvs')} />
       ) : cvs.data.length ? (
         <div className="saved-plan-list">
           {cvs.data.map((cv) => (
@@ -588,17 +601,31 @@ function fromForm(form: ProfileForm, applyLimits: JobProfile['applyLimits']): Jo
 }
 
 function useDraft<T, D>(data: T | null, revision: (value: T) => number, draft: (value: T) => D) {
-  const [state, setState] = useState<{ base: number; value: D; dirty: boolean } | null>(null);
+  const [state, setState] = useState<{ base: number; value: D; saved: D } | null>(null);
+  const load = (value: T) => {
+    const saved = draft(value);
+    setState({ base: revision(value), value: saved, saved });
+  };
+  const unsaved = Boolean(state && !sameValue(state.value, state.saved));
   useEffect(() => {
-    if (data && (!state || (!state.dirty && revision(data) !== state.base)))
-      setState({ base: revision(data), value: draft(data), dirty: false });
-  }, [data, state, revision, draft]);
+    if (data && (!state || (!unsaved && revision(data) !== state.base))) load(data);
+  }, [data, state, unsaved, revision, draft]);
   return {
     state,
+    unsaved,
     stale: Boolean(data && state && revision(data) !== state.base),
-    edit: (value: D) => state && setState({ ...state, value, dirty: true }),
-    reset: () => data && setState({ base: revision(data), value: draft(data), dirty: false }),
-    replace: (value: T) => setState({ base: revision(value), value: draft(value), dirty: false }),
+    edit: (value: D) => state && setState({ ...state, value }),
+    reset: () => data && load(data),
+    replace: load,
+    keep: (value: T, sent: D) =>
+      setState((now) => {
+        const saved = draft(value);
+        return {
+          base: revision(value),
+          value: now ? keptEdits(now.value, sent, saved) : saved,
+          saved,
+        };
+      }),
   };
 }
 
@@ -608,18 +635,23 @@ const profileDraft = (view: JobProfileView) => toForm(view.profile);
 function Profile() {
   useInterfaceLanguage();
   const data = usePageData<JobProfileView>('/api/jobs/profile');
-  const { state, stale, edit, reset, replace } = useDraft(data.data, profileRevision, profileDraft);
+  const { state, unsaved, stale, edit, reset, replace, keep } = useDraft(
+    data.data,
+    profileRevision,
+    profileDraft,
+  );
+  useUnsaved('profile', unsaved);
   const [saving, setSaving] = useState(false);
   const [history, setHistory] = useState(false);
   const [message, setMessage] = useState<Message>(null);
   const [otherLanguage, setOtherLanguage] = useState(false);
-  if (data.error)
-    return (
-      <Notice>
-        {uiText('jobs.profile_failed')} {data.error}
-      </Notice>
-    );
-  if (!state || !data.data) return <Loading label={uiText('jobs.loading_profile')} />;
+  const problem = data.error && (
+    <Notice>
+      {uiText('jobs.profile_failed')} {data.error}
+    </Notice>
+  );
+  if (!state || !data.data)
+    return problem || <Loading label={uiText('jobs.loading_profile')} />;
   const form = state.value;
   const customLanguage =
     otherLanguage ||
@@ -661,7 +693,7 @@ function Profile() {
           });
           setMessage({ kind: 'success', text: uiText('jobs.profile_saved') });
           await pageDataCache.refresh('/api/jobs/profile', true);
-          replace(saved);
+          keep(saved, form);
           refreshAll();
         } catch (cause) {
           setMessage({ kind: 'error', text: errorMessage(cause) });
@@ -670,6 +702,7 @@ function Profile() {
         }
       }}
     >
+      {problem}
       <p className="muted">{uiText('jobs.profile_hint')}</p>
       {stale && (
         <Notice kind="info">
@@ -785,21 +818,22 @@ const savedTemplate = ({ language, body, greetings }: TemplateDraft): JobTemplat
 function Templates() {
   useInterfaceLanguage();
   const data = usePageData<JobTemplatesView>('/api/jobs/templates');
-  const { state, stale, edit, reset, replace } = useDraft(
+  const { state, unsaved, stale, edit, reset, keep } = useDraft(
     data.data,
     templatesRevision,
     templatesDraft,
   );
+  useUnsaved('templates', unsaved);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<Message>(null);
   const areas = useRef<Array<HTMLTextAreaElement | null>>([]);
-  if (data.error)
-    return (
-      <Notice>
-        {uiText('jobs.templates_failed')} {data.error}
-      </Notice>
-    );
-  if (!state || !data.data) return <Loading label={uiText('jobs.loading_templates')} />;
+  const problem = data.error && (
+    <Notice>
+      {uiText('jobs.templates_failed')} {data.error}
+    </Notice>
+  );
+  if (!state || !data.data)
+    return problem || <Loading label={uiText('jobs.loading_templates')} />;
   const list = state.value;
   const change = (index: number, value: Partial<TemplateDraft>) =>
     edit(list.map((entry, position) => (position === index ? { ...entry, ...value } : entry)));
@@ -829,7 +863,7 @@ function Templates() {
           });
           setMessage({ kind: 'success', text: uiText('jobs.templates_saved_short') });
           await pageDataCache.refresh('/api/jobs/templates', true);
-          replace(saved);
+          keep(saved, list);
           refreshAll();
         } catch (cause) {
           setMessage({ kind: 'error', text: errorMessage(cause) });
@@ -838,6 +872,7 @@ function Templates() {
         }
       }}
     >
+      {problem}
       <p className="muted">
         {uiText('jobs.templates_intro')}
         {data.data.examples && uiText('jobs.examples')}
@@ -945,10 +980,20 @@ function Templates() {
         >
           {uiText('jobs.add_language')}
         </Button>
+        <Button type="button" size="sm" variant="ghost" disabled={!unsaved} onClick={reset}>
+          {uiText('jobs.undo_changes')}
+        </Button>
       </div>
     </form>
   );
 }
+
+const kept: Array<{ name: View; panel: ReactNode }> = [
+  { name: 'companies', panel: <Companies /> },
+  { name: 'cvs', panel: <Cvs /> },
+  { name: 'profile', panel: <Profile /> },
+  { name: 'templates', panel: <Templates /> },
+];
 
 export function Jobs() {
   useInterfaceLanguage();
@@ -957,6 +1002,18 @@ export function Jobs() {
   const setup = usePageData<JobSetup>('/api/jobs/setup');
   const cvs = usePageData<JobCv[]>('/api/jobs/cvs');
   const view = chosen ?? (cvs.data?.length ? 'postings' : 'cvs');
+  const unsaved = useUnsavedJobs();
+  const [opened, setOpened] = useState<ReadonlySet<View>>(new Set());
+  if (!opened.has(view)) setOpened(new Set([...opened, view]));
+  const label = (tab: View, name: string) =>
+    unsaved.ids.some((id) => id.split(':')[0] === tab) ? (
+      <>
+        {name}{' '}
+        <span className="jobs-unsaved" role="img" aria-label={uiText('common.unsaved')} />
+      </>
+    ) : (
+      name
+    );
   useEffect(
     () =>
       subscribeAppEvents(undefined, {
@@ -979,26 +1036,33 @@ export function Jobs() {
         value={view}
         items={[
           { value: 'postings', label: uiText('jobs.postings') },
-          { value: 'companies', label: uiText('jobs.companies') },
-          { value: 'cvs', label: uiText('jobs.cvs_tab'), count: cvs.data?.length },
-          { value: 'profile', label: uiText('jobs.profile') },
+          { value: 'companies', label: label('companies', uiText('jobs.companies')) },
+          { value: 'cvs', label: label('cvs', uiText('jobs.cvs_tab')), count: cvs.data?.length },
+          { value: 'profile', label: label('profile', uiText('jobs.profile')) },
           { value: 'automation', label: uiText('jobs.automation') },
-          { value: 'templates', label: uiText('jobs.templates') },
+          { value: 'templates', label: label('templates', uiText('jobs.templates')) },
           { value: 'sources', label: uiText('jobs.sources') },
           { value: 'helper', label: uiText('common.helper') },
         ]}
         onValueChange={setView}
       />
       <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${view}`}>
-        {view === 'cvs' && <Cvs />}
-        {view === 'profile' && <Profile />}
+        <UnsavedJobs.Provider value={unsaved.mark}>
+          {kept.map(
+            ({ name, panel }) =>
+              opened.has(name) && (
+                <div key={name} hidden={view !== name}>
+                  {panel}
+                </div>
+              ),
+          )}
+        </UnsavedJobs.Provider>
         {view === 'automation' && <Automation onSaved={refreshAll} />}
-        {view === 'templates' && <Templates />}
         {view === 'postings' && <Postings />}
-        {view === 'companies' && <Companies />}
         {view === 'sources' && <Sources />}
         {view === 'helper' && <Helper />}
       </div>
+      {unsaved.dialog}
     </div>
   );
 }

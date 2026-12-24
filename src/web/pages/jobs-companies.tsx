@@ -27,6 +27,7 @@ import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { languageName, textDirection } from './jobs-language';
 import { DeleteButton, JobSearch, useKept } from './jobs-list';
+import { useUnsaved } from './jobs-unsaved';
 import { AddPerson, MergeCompany } from './jobs-manage';
 import { OpeningSelect, openingHint } from './jobs-opening';
 import { PostingCard } from './jobs-postings';
@@ -362,6 +363,7 @@ function DraftBox({
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const languageId = useId();
+  useUnsaved(`companies:${person.id}`, editing !== null && editing !== draft?.raw);
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError('');
@@ -395,7 +397,7 @@ function DraftBox({
         method: 'PUT',
         body: JSON.stringify({ text, draftRevision: person.draftRevision }),
       });
-      setEditing(null);
+      setEditing((now) => (now === text ? null : now));
     });
   const choices = [...new Set([...languages, ...(person.language ? [person.language] : [])])];
   return (
@@ -826,20 +828,16 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
       </Button>
     </div>
   );
-  if (data.error)
-    return (
-      <div className="jobs-panel">
-        {back}
-        <Notice>
-          {uiText('jobs.company_failed')} {data.error}
-        </Notice>
-      </div>
-    );
+  const problem = data.error && (
+    <Notice>
+      {uiText('jobs.company_failed')} {data.error}
+    </Notice>
+  );
   if (!data.data)
     return (
       <div className="jobs-panel">
         {back}
-        <Loading label={uiText('jobs.company_loading')} />
+        {problem || <Loading label={uiText('jobs.company_loading')} />}
       </div>
     );
   const company = data.data;
@@ -848,6 +846,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
   return (
     <div className="jobs-panel">
       {back}
+      {problem}
       <section className="saved-plan jobs-company-head" aria-labelledby={`${id}-title`}>
         <div className="saved-plan-title">
           <h2 id={`${id}-title`} dir="auto">
