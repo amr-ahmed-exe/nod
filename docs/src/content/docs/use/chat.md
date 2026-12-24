@@ -253,9 +253,9 @@ Nod has one main chat. `/clear` does not create a second conversation or delete 
 
 While Nod works, the status line under the chat shows its work on your messages. When Nod isn't replying, it shows an open task, and a badge on Nod's avatar counts the other tasks.
 
-While the message box is empty, **Stop** appears beside the send button while Nod is working. Select it to stop Nod. The send button stays in place and becomes available when you type a message.
+While the message box is empty, **Stop** appears beside the send button while Nod is replying or a task you started from this chat is open and working or waiting for you. Select it to stop both. The send button stays in place and becomes available when you type a message.
 
-The main Stop control ends active work, cancels queued messages and open questions, and closes all open tasks. In a room, Stop also keeps the bots that have not answered yet from starting, and it ends work the bot handed to another bot. To stop only one task, open its preview and select **Stop**. Your schedules stay configured. Stop can't undo something that already happened, such as a file it already saved.
+In the main chat, Stop ends the running reply, cancels queued messages and open questions, and stops every open task started from that chat, including the tasks you gave bots and all their parts. In a bot's chat, it stops that bot's reply and that bot's open tasks. Other chats, rooms and schedules stay as they are. Stopped work writes nothing more and no summary follows. In a room, Stop also keeps the bots that have not answered yet from starting, and it ends work the bot handed to another bot. To stop only one task, open its preview and select **Stop**. Your schedules stay configured. Stop can't undo something that already happened, such as a file it already saved.
 
 A request you stop, or one you started whose model request fails at the provider, stays in the chat, but Nod doesn't pick it up again on its own and your words in it no longer allow an action. To continue it, select **Continue** or ask again. See [Stop and failures](/how-it-works/threads-and-turns/#stop-and-failures).
 

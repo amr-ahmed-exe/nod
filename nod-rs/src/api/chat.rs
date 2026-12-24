@@ -5815,6 +5815,7 @@ fn finish_turn(store: &Store, turn_id: &str, status: &str, error: Option<&str>) 
 fn stop_thread(ctx: &Ctx) -> Reply {
     let thread = room_for_ctx(ctx, false).thread_id;
     let cancelled = stop_work(ctx.store, ctx.live.as_ref(), &thread);
+    super::task_handoff::stop_chat(ctx.store, ctx.live.as_ref(), &thread);
     set_thread_activity(ctx.live.as_ref(), &thread, Vec::new());
     ctx.refresh();
     Reply::ok(json!({ "ok": true, "cancelled": cancelled }))

@@ -1043,6 +1043,25 @@ pub(super) fn stop_parts(store: &Store, task: &Value, reason: &str) {
     }
 }
 
+fn from_chat(task: &Value, thread: &str) -> bool {
+    let source = text(task, "source");
+    (text(task, "threadId") == thread || text(task, "mainThreadId") == thread)
+        && source != "schedule"
+        && source != "event"
+        && text(task, "activityKey").is_empty()
+}
+
+pub(super) fn stop_chat(store: &Store, live: &Live, thread: &str) {
+    let mut targets = open_tasks(store);
+    targets.retain(|task| from_chat(task, thread));
+    targets.sort_by_key(|task| parts(task).is_empty());
+    for task in targets {
+        let id = text(&task, "id");
+        chat::stop_work(store, live, &id);
+        stop_for(store, &id, "owner_stopped");
+    }
+}
+
 fn stop_bot(call: &Call<'_>, who: &str) -> ToolExecResult {
     if !text(call.args, "id").trim().is_empty() {
         return error("Stop a task by its id or a bot's tasks by botId, not both.");
@@ -1587,6 +1606,100 @@ mod tests {
         assert_eq!(text(&store.get("tasks", &id).unwrap(), "state"), "open");
         assert!(!finish("Tout est pret").is_error);
         assert_eq!(text(&store.get("tasks", &id).unwrap(), "state"), "done");
+    }
+
+    #[test]
+    fn the_stop_control_ends_the_chats_tasks_and_leaves_other_chats_and_schedules() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        crate::api::seed(&store);
+        let main = text(&bots::main_bot(&store).unwrap(), "threadId");
+        let bot = "11111111-1111-4111-8111-111111111111";
+        store
+            .put(
+                "bots",
+                bot,
+                &json!({ "id": bot, "name": "Scout", "role": "secondary", "threadId": "bot-thread" }),
+            )
+            .unwrap();
+        for (id, extra) in [
+            (
+                "lead",
+                json!({ "threadId": main, "source": "chat", "parts": ["part"] }),
+            ),
+            (
+                "part",
+                json!({ "threadId": "bot-thread", "mainThreadId": main, "source": "chat" }),
+            ),
+            (
+                "asked-there",
+                json!({ "threadId": "bot-thread", "source": "chat" }),
+            ),
+            ("planned", json!({ "threadId": main, "source": "schedule" })),
+            (
+                "room-task",
+                json!({ "threadId": "room-thread", "source": "chat" }),
+            ),
+        ] {
+            let mut task = json!({ "id": id, "state": "open", "title": id });
+            crate::db::merge(&mut task, &extra);
+            store.put("tasks", id, &task).unwrap();
+        }
+        for (turn, thread, task) in [
+            ("reply", main.as_str(), ""),
+            ("part-turn", "part", "part"),
+            ("there-turn", "asked-there", "asked-there"),
+            ("planned-turn", "planned", "planned"),
+        ] {
+            store
+                .put(
+                    "turns",
+                    turn,
+                    &json!({ "id": turn, "threadId": thread, "taskId": task, "status": "running" }),
+                )
+                .unwrap();
+        }
+        let stop = |body: Value| {
+            let reply = crate::api::dispatch(&crate::api::Ctx {
+                method: "POST",
+                path: "/api/thread/stop",
+                query: &std::collections::HashMap::new(),
+                body,
+                body_bytes: &[],
+                content_type: "application/json",
+                store: &store,
+                live: &live,
+                runtime: &runtime,
+                owner: crate::api::OWNER,
+            });
+            assert_eq!(reply.status, 200, "{:?}", reply.body);
+        };
+        let state = |id: &str| text(&store.get("tasks", id).unwrap(), "state");
+
+        stop(json!({}));
+        release_joined(&store);
+        for id in ["lead", "part"] {
+            assert_eq!(state(id), "cancelled", "{id}");
+            assert_eq!(
+                store.get("tasks", id).unwrap()["cancelReason"],
+                json!("owner_stopped")
+            );
+        }
+        for id in ["asked-there", "planned", "room-task"] {
+            assert_eq!(state(id), "open", "{id}");
+        }
+        assert!(store.exists("stopped-turns", "reply"));
+        assert!(store.exists("stopped-turns", "part-turn"));
+        assert!(!store.exists("stopped-turns", "there-turn"));
+        assert!(!store.exists("stopped-turns", "planned-turn"));
+        assert_eq!(store.all("turns").len(), 4);
+
+        stop(json!({ "botId": bot }));
+        assert_eq!(state("asked-there"), "cancelled");
+        assert!(store.exists("stopped-turns", "there-turn"));
+        assert_eq!(state("planned"), "open");
+        assert_eq!(state("room-task"), "open");
     }
 
     fn settle_all(store: &Store) {
