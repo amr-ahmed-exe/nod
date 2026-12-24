@@ -286,7 +286,7 @@ fn assign(
         "reaction": Value::Null
     });
     let work_turn = uuid();
-    let turn = json!({
+    let mut turn = json!({
         "id": work_turn,
         "owner": super::OWNER,
         "taskId": task_id,
@@ -311,6 +311,9 @@ fn assign(
         .is_none()
         .then(|| ack_message(store, handed, &ack_id, &task_id, part.line, &now));
     store.put("tasks", &task_id, &task)?;
+    if part.ask.is_some() {
+        super::turn_state::hand_over_reads(store, main_thread, turn_id, &task_id, Some(&mut turn));
+    }
     let written = ack
         .as_ref()
         .map_or(Ok(()), |ack| store.put("messages", &ack_id, ack))

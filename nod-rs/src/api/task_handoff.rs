@@ -532,7 +532,7 @@ fn start(call: &Call<'_>) -> ToolExecResult {
     if call.limited {
         task["limited"] = json!(true);
     }
-    let turn = json!({
+    let mut turn = json!({
         "id": turn_id,
         "owner": super::OWNER,
         "taskId": id,
@@ -550,6 +550,7 @@ fn start(call: &Call<'_>) -> ToolExecResult {
         call.store.delete("tasks", &id);
         return error(failure);
     }
+    super::turn_state::hand_over_reads(call.store, call.thread, call.turn_id, &id, Some(&mut turn));
     if let Err(failure) = super::phone_turn::create_turn(
         call.store,
         turn,
@@ -967,6 +968,7 @@ fn reply_to(call: &Call<'_>) -> ToolExecResult {
         {
             continue;
         }
+        super::turn_state::hand_over_reads(call.store, call.thread, call.turn_id, &id, None);
         if !busy
             && !awaits_parts(call.store, &task)
             && let Err(error) = queue_turn(call.store, &id, false, &uuid())

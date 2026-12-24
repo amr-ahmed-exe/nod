@@ -933,3 +933,69 @@ fn only_the_main_chat_gives_work_and_only_to_the_owners_own_bots() {
         .unwrap();
     assert_eq!(text(&ack, "text"), "Scout is on it.");
 }
+
+#[test]
+fn handed_over_work_keeps_the_private_and_outside_reads_of_this_request_only() {
+    use crate::api::turn_state;
+    let (rig, _handle) = rig(vec![]);
+    let scout = rig.bot("Scout");
+    let link = "https://docs.test/next";
+    let ask = |message: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let thread = rig.owner_asks(message, "look into it");
+        rig.store
+            .put(
+                "turns",
+                "main-turn",
+                &json!({ "id": "main-turn", "threadId": thread, "createdAt": iso_now() }),
+            )
+            .unwrap();
+        thread
+    };
+    let start = |title: &str, bot: Option<&Value>| {
+        let mut args = json!({ "action": "start", "title": title, "doneWhen": "Listed", "message": "On it.", "brief": "Look it up" });
+        if let Some(bot) = bot {
+            args["botId"] = bot["id"].clone();
+        }
+        let result = rig.task_tool(bots::MAIN_BOT_ID, args);
+        assert!(!result.is_error, "{}", result.content);
+        let task = rig
+            .tasks()
+            .into_iter()
+            .find(|task| text(task, "title") == title)
+            .unwrap();
+        text(&task, "id")
+    };
+    let marks = |task: &str| {
+        let turn = text(&rig.turns_of(task)[0], "id");
+        let reads = turn_state::private_reads(&rig.store, task, &turn);
+        let rules = crate::api::trust::AddressRules::new("")
+            .after_earlier_private_reads(reads.earlier_request);
+        rules.saw_page(link);
+        (
+            rules
+                .unknown(reads.this_request, vec![link.to_string()])
+                .is_some(),
+            turn_state::request_read_outside(&rig.store, task, &turn),
+        )
+    };
+
+    let thread = ask("ask-1");
+    turn_state::mark_read_private(&rig.store, &thread, "main-turn");
+    turn_state::mark_read_outside(&rig.store, &thread, "main-turn");
+    assert_eq!(marks(&start("Bot work", Some(&scout))), (true, true));
+    assert_eq!(marks(&start("Own work", None)), (true, true));
+
+    ask("ask-2");
+    let clean = start("Clean bot work", Some(&scout));
+    assert_eq!(marks(&clean), (false, false));
+    assert_eq!(marks(&start("Clean own work", None)), (false, false));
+
+    turn_state::mark_read_private(&rig.store, &thread, "main-turn");
+    let replied = rig.task_tool(
+        bots::MAIN_BOT_ID,
+        json!({ "action": "reply", "ids": [&clean], "request": "Use what you found" }),
+    );
+    assert!(!replied.is_error, "{}", replied.content);
+    assert!(marks(&clean).0);
+}
