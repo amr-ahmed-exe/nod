@@ -365,6 +365,7 @@ function AuthenticatedApp({
         <Suspense fallback={<SetupProgress title={uiText('common.opening_3')} />}>
           <Onboarding
             user={session.user!}
+            server={session.capabilities.server}
             onFeedback={openFeedback}
             onComplete={async () => {
               setFinishingOnboarding(true);
