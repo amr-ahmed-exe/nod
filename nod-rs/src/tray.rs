@@ -146,8 +146,8 @@ mod platform {
                     };
                     copy_wide_fixed(&mut nid.szInfoTitle, &title);
                     copy_wide_fixed(&mut nid.szInfo, &body);
-                    unsafe {
-                        Shell_NotifyIconW(NIM_MODIFY, &nid);
+                    if unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) } == 0 {
+                        eprintln!("Windows did not accept the desktop notification.");
                     }
                 }
                 return 0;

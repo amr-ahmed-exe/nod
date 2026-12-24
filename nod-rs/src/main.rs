@@ -832,7 +832,7 @@ mod desktop_app {
                 let preferences = shutdown_runtime.get_preferences();
                 let on = |key: &str| preferences.get(key).and_then(Value::as_bool).unwrap_or(false);
                 if let Some(tray) = loop_tray.as_ref()
-                    && !window.is_focused()
+                    && (!window.is_focused() || window.is_minimized() || !window.is_visible())
                     && on("notifications")
                 {
                     tray.show_notification("Nod", &body, on("notificationSound"));
