@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import type { Activity, AppState } from '../../shared/contracts';
 import { api, errorMessage, post } from '../lib/api';
-import { initialStreamState, streamReducer, type StreamDelta } from '../lib/streams';
+import {
+  initialStreamState,
+  persistedStreams,
+  streamReducer,
+  type StreamDelta,
+} from '../lib/streams';
 import { sessionStore } from '../lib/session';
 import { shareState } from '../lib/share-state';
 import { pageDataCache } from '../lib/page-data-cache';
@@ -114,17 +119,7 @@ export function useAppState(accountId?: string) {
         setChatLanguage(next.language);
         advanceThread(next.threadId);
         flushDeltas();
-        dispatchStream({
-          type: 'persisted',
-          threadId: next.threadId,
-          streamIds: next.messages.flatMap((message) =>
-            message.streamId ? [message.streamId] : [],
-          ),
-          discardedTurnIds: next.turns
-            .filter((turn) => turn.status === 'failed' || turn.status === 'cancelled')
-            .map((turn) => turn.id),
-          activeBotIds: (next.bots ?? []).map((bot) => bot.id),
-        });
+        dispatchStream(persistedStreams(next));
         setState((current) =>
           shareState(
             current,

@@ -2231,6 +2231,7 @@ pub struct AgentRunResult {
     pub question: Option<PendingQuestion>,
     pub read_failure: Option<String>,
     pub unread_app: Option<String>,
+    pub read_a_source: bool,
 }
 
 static READ_RETRY_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -2258,11 +2259,15 @@ fn call_scheduled_read(
     let Err(refusal) = &first else {
         return first;
     };
-    let Some(coded) = super::apps::service_refusal(refusal) else {
-        return first;
+    let retries = match super::apps::service_refusal(refusal) {
+        Some(coded) => coded,
+        None if super::apps::transient_app_failure(refusal) => {
+            super::apps::service_pause_notice().is_none()
+        }
+        None => return first,
     };
     let failure = super::schedules::redact_failure(refusal);
-    if !coded
+    if !retries
         || scheduled_side_effect_started(store, thread)
         || !wait_for_scheduled_retry(store, turn_id, delay)
         || scheduled_side_effect_started(store, thread)
@@ -4131,6 +4136,7 @@ where
     let unread_apps: Mutex<std::collections::BTreeMap<String, String>> =
         Mutex::new(std::collections::BTreeMap::new());
     let fallback_succeeded = std::sync::atomic::AtomicBool::new(false);
+    let read_a_source = std::sync::atomic::AtomicBool::new(false);
     let ended_on_error = std::sync::atomic::AtomicBool::new(false);
     let read_outside = std::cell::Cell::new(super::turn_state::request_read_outside(
         store, thread, turn_id,
@@ -4228,10 +4234,14 @@ where
                 );
             }
         }
+        let through_service = text(&conn, "kind") == "composio_proxy";
         if (is_schedule_run || !owner_started)
-            && text(&conn, "kind") == "composio_proxy"
+            && through_service
             && let Some(notice) = super::apps::service_pause_notice()
         {
+            if is_schedule_run && let Ok(mut unread) = unread_apps.lock() {
+                unread.insert(cid.to_string(), app_unread(&text(&conn, "name"), &notice));
+            }
             return tool_error(notice);
         }
         let workspace = super::app_files::ThreadWorkspace { live, thread };
@@ -4242,7 +4252,7 @@ where
             super::apps::call_connected_mcp_tool_detailed(store, cid, tool_name, input, &context)
                 .map_err(String::from)
         };
-        let called = if is_schedule_run {
+        let called = if is_schedule_run && through_service {
             call_scheduled_read(store, turn_id, thread, scheduled_read_delay(), || {
                 call(args.clone())
             })
@@ -4256,14 +4266,15 @@ where
             return refused_scheduled_read(&read_failure, failure.clone());
         }
         if is_schedule_run && let Ok(mut unread) = unread_apps.lock() {
-            let failure = called.as_ref().err().cloned();
-            match failure {
-                None => unread.remove(cid),
-                Some(failure) => unread.insert(
-                    cid.to_string(),
-                    format!("{} could not be read: {failure}", text(&conn, "name")),
-                ),
-            };
+            match &called {
+                Ok(_) => {
+                    read_a_source.store(true, std::sync::atomic::Ordering::Relaxed);
+                    unread.remove(cid);
+                }
+                Err(failure) => {
+                    unread.insert(cid.to_string(), app_unread(&text(&conn, "name"), failure));
+                }
+            }
         }
         match called {
             Ok(res) => {
@@ -5002,6 +5013,15 @@ where
                 super::apps::search_connected_tools(store, super::OWNER, &q, filter, false)
             };
             let mut res = res;
+            if is_schedule_run && let Ok(mut unread) = unread_apps.lock() {
+                match res.get("error").and_then(Value::as_str) {
+                    Some(error) => unread.insert(
+                        "SEARCH_TOOLS".to_string(),
+                        app_unread("The connected apps search", error),
+                    ),
+                    None => unread.remove("SEARCH_TOOLS"),
+                };
+            }
             if limited {
                 super::phone_turn::without_local_apps(store, &mut res);
             }
@@ -5196,6 +5216,13 @@ where
             {
                 fallback_succeeded.store(true, std::sync::atomic::Ordering::Relaxed);
             }
+            if !result.is_error
+                && req.name != "CONNECTED_MCP_CALL"
+                && !mcp_aliases.contains_key(&req.name)
+                && super::trust::brings_outside_content(&req.name)
+            {
+                read_a_source.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             if trace_enabled && trace_calls.len() < super::traces::CALL_LIMIT {
                 trace_calls.push(json!({
                     "tool": req.name.clone(),
@@ -5336,7 +5363,12 @@ where
             .lock()
             .ok()
             .and_then(|unread| unread.values().next().cloned()),
+        read_a_source: read_a_source.load(std::sync::atomic::Ordering::Relaxed),
     })
+}
+
+fn app_unread(name: &str, failure: &str) -> String {
+    format!("{name} could not be read: {failure}")
 }
 
 struct TurnOutcomeTarget<'a> {
@@ -5840,6 +5872,24 @@ mod tests {
         assert_eq!(calls, 1);
         let (_, calls) = retry_run(&store, "t4", vec![Err("Missing MCP endpoint.".to_string())]);
         assert_eq!(calls, 1);
+        let dropped = "The app connection service did not answer within 60 seconds.";
+        let (result, calls) = retry_run(
+            &store,
+            "t5",
+            vec![Err(dropped.to_string()), Ok(json!("rows"))],
+        );
+        assert_eq!((result.unwrap(), calls), (json!("rows"), 2));
+        let broken = "App request failed (HTTP 502). MAIL_FETCH did not complete: bad gateway";
+        let (result, calls) = retry_run(
+            &store,
+            "t6",
+            vec![
+                Err(broken.to_string()),
+                Err(broken.to_string()),
+                Ok(json!("late")),
+            ],
+        );
+        assert_eq!((result.unwrap_err().as_str(), calls), (broken, 2));
     }
 
     #[test]
@@ -7020,6 +7070,11 @@ mod tests {
             })
             .collect();
         steps.push(MODEL_DONE.to_string());
+        steps.push(model_call(
+            "CONNECTED_MCP_CALL",
+            json!({ "connectionId": "app-docs", "tool": "list_docs", "input": {} }),
+        ));
+        steps.push(MODEL_DONE.to_string());
         let (store, live, handle) = scripted_model(steps);
         store
             .put(
@@ -7045,7 +7100,9 @@ mod tests {
             )
             .unwrap();
         run_scripted_turn(&store, &live, Starter::Owner, "list my docs");
-        let last = last_request(handle);
+        let (_, scheduled) =
+            run_scripted_turn(&store, &live, Starter::Schedule, "Summarize my docs");
+        let last = handle.join().unwrap().swap_remove(6);
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = app.join();
         assert!(
@@ -7053,6 +7110,12 @@ mod tests {
             "{last}"
         );
         assert!(last.contains("failed 5 times in a row"), "{last}");
+        let unread = scheduled.unread_app.unwrap_or_default();
+        assert!(
+            unread.starts_with("Docs could not be read: ") && unread.contains("Quota used up"),
+            "{unread}"
+        );
+        assert!(!scheduled.read_a_source);
     }
 
     #[test]

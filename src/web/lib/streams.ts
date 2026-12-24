@@ -1,3 +1,5 @@
+import type { AppState } from '../../shared/contracts';
+
 export interface ActiveStream {
   turnId: string;
   botId: string | null;
@@ -9,6 +11,7 @@ interface StreamState {
   threadId: string;
   active: Record<string, ActiveStream>;
   completed: string[];
+  clearedAt?: string | null;
 }
 
 export type StreamDelta = {
@@ -28,6 +31,8 @@ export type StreamAction =
       streamIds: string[];
       discardedTurnIds?: string[];
       activeBotIds?: string[];
+      clearedAt?: string | null;
+      finishedTurnIds?: string[];
       botId?: string;
       threadId?: string;
     }
@@ -96,6 +101,22 @@ function applyDelta(state: StreamState, action: StreamDelta): StreamState {
   };
 }
 
+export function persistedStreams(state: AppState): StreamAction {
+  return {
+    type: 'persisted',
+    threadId: state.threadId,
+    streamIds: state.messages.flatMap((message) => (message.streamId ? [message.streamId] : [])),
+    discardedTurnIds: state.turns
+      .filter((turn) => turn.status === 'failed' || turn.status === 'cancelled')
+      .map((turn) => turn.id),
+    activeBotIds: (state.bots ?? []).map((bot) => bot.id),
+    clearedAt: state.chatClearedAt ?? null,
+    finishedTurnIds: state.turns
+      .filter((turn) => turn.status === 'succeeded')
+      .map((turn) => turn.id),
+  };
+}
+
 export function streamReducer(state: StreamState, action: StreamAction): StreamState {
   if (action.type === 'deltas') {
     let next = state;
@@ -112,6 +133,12 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
     const discarded = new Set(action.discardedTurnIds ?? []);
     const activeBots = action.activeBotIds ? new Set(action.activeBotIds) : null;
     const onlyBot = action.botId;
+    const cleared =
+      action.clearedAt !== undefined &&
+      state.clearedAt !== undefined &&
+      action.clearedAt !== state.clearedAt;
+    const finished = new Set(action.finishedTurnIds ?? []);
+    if (action.clearedAt !== undefined) state = { ...state, clearedAt: action.clearedAt };
     return closeStreams(state, [
       ...action.streamIds,
       ...Object.entries(state.active)
@@ -119,6 +146,7 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
           if (onlyBot !== undefined && stream.botId !== onlyBot) return false;
           return (
             discarded.has(stream.turnId) ||
+            (cleared && stream.botId === null && finished.has(stream.turnId)) ||
             (activeBots !== null && stream.botId !== null && !activeBots.has(stream.botId))
           );
         })

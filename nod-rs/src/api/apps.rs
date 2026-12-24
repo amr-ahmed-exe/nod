@@ -547,6 +547,16 @@ pub fn service_refusal(error: &str) -> Option<bool> {
     Some(rest[3..].starts_with(" (code "))
 }
 
+pub fn transient_app_failure(error: &str) -> bool {
+    error.starts_with("The app connection service did not answer within")
+        || error.starts_with("Could not reach app connection service")
+        || error.starts_with("App connection service returned HTTP 5")
+        || error.starts_with("App request failed (HTTP 5")
+        || error.starts_with("App request was rate limited (HTTP ")
+}
+
+pub const UNKNOWN_ACTION: &str = "The connection service did not know";
+
 #[derive(Clone, Copy)]
 enum ProxyTimeouts {
     Quick,
@@ -5162,7 +5172,8 @@ fn status_code(value: &Value) -> Option<u16> {
     }
 }
 
-fn limited_status(result: &Value) -> Option<u16> {
+fn transient_status(result: &Value) -> Option<u16> {
+    let transient = |code: &u16| *code == 429 || (500..600).contains(code);
     let data = result.get("data");
     let nested = data.and_then(|data| data.get("error"));
     let by_field = [data, nested]
@@ -5171,7 +5182,7 @@ fn limited_status(result: &Value) -> Option<u16> {
         .flat_map(|object| ["status", "status_code", "code"].map(|key| object.get(key)))
         .flatten()
         .filter_map(status_code)
-        .find(|code| matches!(code, 429 | 503));
+        .find(transient);
     let by_line = || {
         [result.get("error"), nested]
             .into_iter()
@@ -5182,9 +5193,7 @@ fn limited_status(result: &Value) -> Option<u16> {
                 let code = lower
                     .strip_prefix("http ")
                     .or_else(|| lower.strip_prefix("status "))?;
-                [429, 503]
-                    .into_iter()
-                    .find(|limit| code.starts_with(&limit.to_string()))
+                code.get(..3)?.parse().ok().filter(transient)
             })
     };
     let slack_limited = nested.and_then(Value::as_str) == Some("ratelimited");
@@ -5297,8 +5306,12 @@ pub fn failure_of(tool: &str, result: &Value) -> Option<CallError> {
         message.push(' ');
         message.push_str(SCOPE_FAILURE_NOTE);
     }
-    if let Some(status) = limited_status(result) {
-        message = format!("App request was rate limited (HTTP {status}). {message}");
+    if let Some(status) = transient_status(result) {
+        let what = match status {
+            429 | 503 => "was rate limited",
+            _ => "failed",
+        };
+        message = format!("App request {what} (HTTP {status}). {message}");
     }
     Some(CallError::Failed(message))
 }
@@ -5385,7 +5398,7 @@ fn execute_failure(tool: &str, error: String, read_only: bool) -> CallError {
         .and_then(|code| code.parse::<u16>().ok());
     match status {
         Some(404) => CallError::NotRun(format!(
-            "{error} The connection service did not know {tool}. If this action name did not come from SEARCH_TOOLS, find the exact name there before calling it again."
+            "{error} {UNKNOWN_ACTION} {tool}. If this action name did not come from SEARCH_TOOLS, find the exact name there before calling it again."
         )),
         Some(code) if code >= 500 => CallError::Unknown(error),
         Some(_) => CallError::NotRun(error),
@@ -7570,6 +7583,16 @@ pub(super) mod tests {
                 "GMAIL_SEND_EMAIL"
             ),
             CallError::NotRun(_)
+        ));
+        let down = kind(
+            &json!({ "successful": false, "error": "bad gateway", "data": { "status_code": 502 } }),
+            "GMAIL_FETCH_EMAILS",
+        );
+        assert!(
+            matches!(&down, CallError::Failed(text) if text.starts_with("App request failed (HTTP 502).") && transient_app_failure(text))
+        );
+        assert!(!transient_app_failure(
+            "GMAIL_FETCH_EMAILS did not complete: invalid query"
         ));
         let mcp = kind(
             &json!({ "isError": true, "content": [{ "type": "text", "text": "Quota used up" }] }),
