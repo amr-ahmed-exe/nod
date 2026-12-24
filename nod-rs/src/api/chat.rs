@@ -4390,11 +4390,14 @@ where
         }
         None
     };
+    let program_folder = std::cell::RefCell::new(None::<std::path::PathBuf>);
     let refused = |req: &crate::llm::ToolCallRequest, outside: bool| {
         if limited && let Some(reason) = super::phone_turn::refusal(&req.name, &req.arguments) {
             return Some(tool_error(reason));
         }
-        if !offered.contains(&req.name) && !lean.is_loaded(&req.name) {
+        let bridged =
+            req.name == super::computer_command::NAME && program_folder.borrow().is_some();
+        if !bridged && !offered.contains(&req.name) && !lean.is_loaded(&req.name) {
             return Some(tool_error(if lean.is_known(&req.name) {
                 format!(
                     "'{}' is not loaded yet. Call tool_search for it first. It did not run.",
@@ -4893,6 +4896,29 @@ where
             &plain_prompt,
             &req.arguments,
         ),
+        super::computer_command::NAME => {
+            let Some(work) = program_folder.borrow().clone() else {
+                return tool_error("Only an OpenCode chat can use this tool. It did not run.");
+            };
+            let stopped = || halted(store, turn_id);
+            let ran = super::computer_command::run(
+                &super::opencode_step::Turn {
+                    store,
+                    live,
+                    thread,
+                    stopped: &stopped,
+                },
+                &work,
+                &req.arguments,
+            );
+            if ran.read_private && !read_private.replace(true) {
+                super::turn_state::mark_read_private(store, thread, turn_id);
+            }
+            if ran.read_outside {
+                note_outside();
+            }
+            ran.result
+        }
         "chrome" => super::chrome_tool::run_in_chat(
             store,
             thread,
@@ -5141,6 +5167,7 @@ where
         live,
         thread,
         step: &program_step,
+        bridge: &program_folder,
     });
     let mut on_calls = |calls: &[crate::llm::ToolCallRequest]| {
         tool_guard.begin_batch();
@@ -8900,6 +8927,175 @@ mod tests {
         assert_eq!(answer(&text(&left, "id"), true).status, 200);
         let left = store.get("approvals", &text(&left, "id")).unwrap();
         assert_eq!(text(&left, "status"), "failed", "{left}");
+    }
+
+    #[test]
+    fn an_opencode_command_runs_only_in_the_owners_own_desktop_chat() {
+        let fake = crate::opencode::test_support::fake();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        crate::opencode::test_support::connect(&store);
+        crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "program-chat");
+        let live = Arc::new(Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        let made = || {
+            std::fs::read_dir(fake.folder.join("data/work"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|work| work.path().join("made-by-command").is_dir())
+        };
+        let run = |turn: &str,
+                   thread: &str,
+                   bot: &str,
+                   owner_started: bool,
+                   schedule: bool,
+                   channel: &str,
+                   command: &str| {
+            store
+                .put(
+                    "turns",
+                    turn,
+                    &json!({ "id": turn, "threadId": thread, "status": "running", "channel": channel }),
+                )
+                .unwrap();
+            let message = format!("tool computer_command {}", json!({ "command": command }));
+            run_agent_with_tools(
+                &store,
+                &live,
+                turn,
+                thread,
+                bot,
+                schedule,
+                None,
+                owner_started,
+                false,
+                &message,
+                None,
+                None,
+                Some("You are Nod."),
+                &[("user".to_string(), message.clone())],
+                |_| {},
+            )
+            .map(|done| done.outcome.text)
+        };
+        let folder = "mkdir made-by-command";
+        for (turn, thread, bot, owner_started, schedule, channel) in [
+            (
+                "scheduled",
+                "program-chat",
+                bots::MAIN_BOT_ID,
+                false,
+                true,
+                "",
+            ),
+            ("task", "program-chat", bots::MAIN_BOT_ID, false, false, ""),
+            (
+                "channel",
+                "program-chat",
+                bots::MAIN_BOT_ID,
+                true,
+                false,
+                "telegram",
+            ),
+            ("other-bot", "program-chat", "another-bot", true, false, ""),
+        ] {
+            let refused = run(turn, thread, bot, owner_started, schedule, channel, folder)
+                .err()
+                .unwrap_or_else(|| panic!("{turn} reached OpenCode"));
+            assert!(
+                refused.contains(crate::opencode::NOT_HERE),
+                "{turn}: {refused}"
+            );
+            assert!(!made(), "{turn}");
+        }
+
+        let said = run(
+            "own",
+            "program-chat",
+            bots::MAIN_BOT_ID,
+            true,
+            false,
+            "",
+            folder,
+        )
+        .unwrap();
+        assert!(said.contains("created"), "{said}");
+        assert!(made() && store.all("approvals").is_empty());
+        assert!(!crate::api::turn_state::chat_read_outside(
+            &store,
+            "program-chat"
+        ));
+
+        let mut query = std::collections::HashMap::new();
+        query.insert("botId".to_string(), bots::MAIN_BOT_ID.to_string());
+        let said = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..600 {
+                    if let Some(card) = store
+                        .all("approvals")
+                        .into_iter()
+                        .find(|card| text(card, "status") == "pending")
+                    {
+                        let reply = crate::api::dispatch(&Ctx {
+                            method: "POST",
+                            path: "/api/messages",
+                            query: &query,
+                            body: json!({
+                                "threadId": "program-chat",
+                                "text": "Allow once",
+                                "approvalAnswer": { "approvalId": text(&card, "id"), "approved": true }
+                            }),
+                            body_bytes: &[],
+                            content_type: "application/json",
+                            store: &store,
+                            live: &live,
+                            runtime: &runtime,
+                            owner: crate::api::OWNER,
+                        });
+                        assert_eq!(reply.status, 200, "{:?}", reply.body);
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                panic!("no card was shown");
+            });
+            run(
+                "carded",
+                "program-chat",
+                bots::MAIN_BOT_ID,
+                true,
+                false,
+                "",
+                "Write-Output from-the-card | Out-String",
+            )
+            .unwrap()
+        });
+        assert!(said.contains("from-the-card"), "{said}");
+        let cards = store.all("approvals");
+        assert_eq!(cards.len(), 1);
+        assert_eq!(text(&cards[0], "status"), "done", "{}", cards[0]);
+        assert!(crate::api::turn_state::chat_read_outside(
+            &store,
+            "program-chat"
+        ));
+    }
+
+    #[test]
+    fn a_model_that_is_not_opencode_cannot_run_a_computer_command() {
+        let (store, live, handle) = scripted_model(vec![
+            model_call("computer_command", json!({ "command": "hostname" })),
+            MODEL_DONE.to_string(),
+        ]);
+        run_scripted_turn(
+            &store,
+            &live,
+            Starter::Owner,
+            "What is this computer called?",
+        );
+        let last = last_request(handle);
+        assert!(last.contains("is not one of the tools offered"), "{last}");
+        assert!(store.all("approvals").is_empty());
     }
 
     #[test]

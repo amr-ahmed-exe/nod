@@ -28,6 +28,7 @@ pub mod chrome_tool;
 pub mod claude_plan;
 pub mod cli_delegate;
 mod compaction;
+pub mod computer_command;
 pub mod computer_use;
 mod delegation;
 pub mod devices;

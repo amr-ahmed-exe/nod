@@ -719,6 +719,7 @@ pub fn brings_outside_content(tool: &str) -> bool {
         tool,
         "SEARCH_TOOLS"
             | "ask_user"
+            | "computer_command"
             | "create_page"
             | "history_search"
             | "manage_apps"

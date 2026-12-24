@@ -1199,7 +1199,7 @@ pub(crate) fn tool_step(name: &str) -> &'static str {
             "Looking through files\u{2026}"
         }
         "workspace_write" | "workspace_edit" => "Writing a file\u{2026}",
-        "workspace_bash" => "Running a command\u{2026}",
+        "workspace_bash" | "computer_command" => "Running a command\u{2026}",
         "workspace_job" => "Checking a command\u{2026}",
         "create_page" => "Making a page\u{2026}",
         "present" => "Making a card\u{2026}",

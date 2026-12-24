@@ -220,7 +220,7 @@ fn waiting() -> MutexGuard<'static, BTreeMap<String, Option<ApprovalReceipt>>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn ask(turn: &Turn<'_>, step: &Step<'_>, title: &str, preview: &str) -> Verdict {
+pub(super) fn ask(turn: &Turn<'_>, step: &Step<'_>, title: &str, preview: &str) -> Verdict {
     if preview.chars().count() > SHOWN_CHARS {
         return Verdict::Refused;
     }
@@ -334,15 +334,20 @@ pub fn finish(store: &Store, live: &Live, receipt: ApprovalReceipt, ran: Result<
 }
 
 pub fn unknown(store: &Store, live: &Live, receipt: ApprovalReceipt) {
+    uncertain(
+        store,
+        live,
+        receipt,
+        "The reply ended before OpenCode said how this step went.",
+    );
+}
+
+pub(super) fn uncertain(store: &Store, live: &Live, receipt: ApprovalReceipt, why: &str) {
     settle(
         store,
         live,
         receipt,
-        json!({
-            "ok": false,
-            "uncertain": true,
-            "error": "The reply ended before OpenCode said how this step went."
-        }),
+        json!({ "ok": false, "uncertain": true, "error": why }),
     );
 }
 

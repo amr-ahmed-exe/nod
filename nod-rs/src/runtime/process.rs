@@ -91,14 +91,54 @@ pub fn kill_tree(child: &mut Child) {
     let _ = child.wait();
 }
 
+#[derive(Default)]
+struct Kept {
+    head: Vec<u8>,
+    tail: Vec<u8>,
+    dropped: usize,
+}
+
+impl Kept {
+    fn take(&mut self, bytes: &[u8], head: usize, cap: usize) {
+        let first = bytes.len().min(head.saturating_sub(self.head.len()));
+        self.head.extend_from_slice(&bytes[..first]);
+        self.tail.extend_from_slice(&bytes[first..]);
+        if self.tail.len() > cap {
+            let excess = self.tail.len() - cap;
+            self.tail.drain(..excess);
+            self.dropped += excess;
+        }
+    }
+
+    fn text(&self) -> String {
+        if self.head.is_empty() {
+            return String::from_utf8_lossy(&self.tail).into_owned();
+        }
+        if self.dropped == 0 {
+            let whole = [self.head.as_slice(), self.tail.as_slice()].concat();
+            return String::from_utf8_lossy(&whole).into_owned();
+        }
+        format!(
+            "{}\n[{} bytes left out]\n{}",
+            String::from_utf8_lossy(&self.head),
+            self.dropped,
+            String::from_utf8_lossy(&self.tail)
+        )
+    }
+}
+
 pub struct Capture {
-    buffer: Arc<Mutex<Vec<u8>>>,
+    buffer: Arc<Mutex<Kept>>,
     handle: JoinHandle<()>,
 }
 
 impl Capture {
-    pub fn start(mut reader: impl Read + Send + 'static, cap: usize) -> Self {
-        let buffer = Arc::new(Mutex::new(Vec::new()));
+    pub fn start(reader: impl Read + Send + 'static, cap: usize) -> Self {
+        Self::keeping(reader, 0, cap)
+    }
+
+    fn keeping(mut reader: impl Read + Send + 'static, head: usize, cap: usize) -> Self {
+        let buffer = Arc::new(Mutex::new(Kept::default()));
         let shared = Arc::clone(&buffer);
         let handle = std::thread::spawn(move || {
             let mut chunk = [0_u8; 8192];
@@ -106,28 +146,26 @@ impl Capture {
                 if read == 0 {
                     break;
                 }
-                let mut held = shared.lock().unwrap_or_else(|p| p.into_inner());
-                held.extend_from_slice(&chunk[..read]);
-                if held.len() > cap {
-                    let excess = held.len() - cap;
-                    held.drain(..excess);
-                }
+                shared
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .take(&chunk[..read], head, cap);
             }
         });
         Self { buffer, handle }
     }
 
-    pub fn text(self) -> String {
+    fn settled(self) -> (String, bool) {
         let deadline = Instant::now() + Duration::from_secs(1);
         while !self.handle.is_finished() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
-        self.so_far()
+        let held = self.buffer.lock().unwrap_or_else(|p| p.into_inner());
+        (held.text(), held.dropped > 0)
     }
 
     pub fn so_far(&self) -> String {
-        let held = self.buffer.lock().unwrap_or_else(|p| p.into_inner());
-        String::from_utf8_lossy(&held).into_owned()
+        self.buffer.lock().unwrap_or_else(|p| p.into_inner()).text()
     }
 }
 
@@ -142,11 +180,13 @@ pub struct Ran {
     pub ended: Ended,
     pub stdout: String,
     pub stderr: String,
+    pub cut: bool,
 }
 
 pub struct Watch<'a> {
     pub input: Option<String>,
     pub limit: Duration,
+    pub head: usize,
     pub cap: usize,
     pub contain: bool,
     pub spare_children: bool,
@@ -175,11 +215,11 @@ pub fn run_capped(mut child: Child, watch: Watch<'_>) -> std::io::Result<Ran> {
     let stdout = child
         .stdout
         .take()
-        .map(|pipe| Capture::start(pipe, watch.cap));
+        .map(|pipe| Capture::keeping(pipe, watch.head, watch.cap));
     let stderr = child
         .stderr
         .take()
-        .map(|pipe| Capture::start(pipe, watch.cap));
+        .map(|pipe| Capture::keeping(pipe, watch.head, watch.cap));
     let started = Instant::now();
     let ended = loop {
         match child.try_wait() {
@@ -215,9 +255,12 @@ pub fn run_capped(mut child: Child, watch: Watch<'_>) -> std::io::Result<Ran> {
         kill_tree(&mut child);
     }
     drop(writer);
+    let (stdout, stdout_cut) = stdout.map(Capture::settled).unwrap_or_default();
+    let (stderr, stderr_cut) = stderr.map(Capture::settled).unwrap_or_default();
     Ok(Ran {
         ended,
-        stdout: stdout.map(Capture::text).unwrap_or_default(),
-        stderr: stderr.map(Capture::text).unwrap_or_default(),
+        stdout,
+        stderr,
+        cut: stdout_cut || stderr_cut,
     })
 }

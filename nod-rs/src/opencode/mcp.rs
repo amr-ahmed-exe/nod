@@ -9,7 +9,7 @@ use std::time::Duration;
 
 pub const SERVER: &str = "nod";
 const BODY_CAP: u64 = 1024 * 1024;
-pub const CALL_WAIT: Duration = Duration::from_secs(600);
+pub const CALL_WAIT: Duration = Duration::from_secs(21 * 60);
 
 struct Turn {
     secret: String,
