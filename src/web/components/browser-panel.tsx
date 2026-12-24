@@ -4,11 +4,15 @@ import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 import { BrowserScreen } from './browser-screen';
 import { X } from './icons';
 import { LiveLine } from './live-line';
+import { TakeOverButton } from './take-over-button';
 import { Button } from './ui';
 import '../pages/browser.css';
 import './browser-panel.css';
 
 export function BrowserPanel({
+  threadId,
+  canTakeOver,
+  onError,
   browser,
   handoff,
   activity,
@@ -19,6 +23,9 @@ export function BrowserPanel({
   onStop,
   onClose,
 }: {
+  threadId: string;
+  canTakeOver: boolean;
+  onError(message: string): void;
   browser: CurrentBrowser | null;
   handoff: boolean;
   activity?: Activity;
@@ -91,7 +98,18 @@ export function BrowserPanel({
           ) : (
             <>
               {activity && <LiveLine item={activity} quiet={false} history={false} />}
-              <BrowserScreen data={browser ? { currentBrowser: browser } : null} />
+              {canTakeOver && (
+                <TakeOverButton
+                  key={threadId}
+                  threadId={threadId}
+                  working={working}
+                  onError={onError}
+                />
+              )}
+              <BrowserScreen
+                threadId={threadId}
+                data={browser ? { currentBrowser: browser } : null}
+              />
             </>
           )}
         </div>

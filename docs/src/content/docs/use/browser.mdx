@@ -54,9 +54,9 @@ The script runs apart from the browser, on the desktop app's private computer or
 
 ## Watch the browser beside the chat
 
-In a wide window you can watch Nod's browser while you keep chatting. When Nod uses it for the open chat, **Open browser** appears under the progress line and a browser button appears in the chat toolbar. The panel opens at the side of the chat, on the right in English and on the left in Arabic, with a picture of the page that refreshes about once a second, the step Nod is on and **Stop**, which stops the chat's work. Close it with the close button or Escape. The panel loads no pictures while it is closed or the window is hidden.
+In a wide window you can watch Nod's browser while you keep chatting. While the open chat has a page in the browser, a browser button appears in the chat toolbar, and while Nod is using it, **Open browser** appears under the progress line. The panel opens at the side of the chat, on the right in English and on the left in Arabic, with a picture of the page that refreshes about once a second, the step Nod is on and **Stop**, which stops the chat's work. Close it with the close button or Escape. The panel loads no pictures while it is closed or the window is hidden.
 
-The panel only shows the page of the open chat. If Nod has since used the browser for another chat, the panel closes. It opens by itself only when Nod hands the browser to you; you then use the page in the panel. Closing the panel leaves the handoff open and puts the browser back in the chat. In a narrow window and on a phone there is no panel, and a handoff shows in the chat.
+Each chat has its own page, and the panel shows only the open chat's. A browser that has closed is shown as closed, never as its last picture. The panel opens by itself only when the browser is handed to you; you then use the page in the panel. Closing the panel leaves the handoff open and puts the browser back in the chat. In a narrow window and on a phone there is no panel, and a handoff shows in the chat.
 
 ## Hand the browser to you
 
@@ -67,6 +67,15 @@ What you click and type in the browser goes only to the page. Nod doesn't read i
 A handoff ends when you return the browser or cancel, press **Stop**, send a new message, start a new chat or leave it for 30 minutes. A second click on **Return to Nod** resumes Nod only once. A handoff works only in work you started in the Nod app. A schedule, a background task, a helper bot or a message from a phone chat can't hand the browser over; Nod says what you have to do by hand instead.
 
 If you save a login you typed in a handoff, **Save login to Vault** appears after you return the browser. Nod's browser keeps the session for that bot, so a site you signed in to stays signed in for the bot's later chats.
+
+## Take over the browser
+
+You don't have to wait for Nod to hand the browser over. **Take over the browser** is in the panel, and in a narrow window or on a phone it is in the chat, whenever the open chat has a page in Nod's browser.
+
+- **While Nod is replying**, it finishes the step it is on, pauses before the next one and hands you the browser. **Return to Nod** continues the reply, and Nod takes a fresh snapshot first. **Cancel** ends it. If the reply finishes before Nod can pause, you still get the browser, and returning it starts nothing.
+- **While Nod is idle**, returning the browser only gives it back. No model is called.
+
+Taking over during a reply works where Nod's own handoff does: in work you started in the Nod app, including from a phone paired with it or on a self-hosted server. While a schedule, a background task, a helper bot or a message from a phone chat is working in the chat, take over after it finishes. Everything else is as in a [handoff](#hand-the-browser-to-you): Nod can't see what you do, and the same things end it. Restarting Nod also ends a take-over.
 
 ## Sign in with a saved login
 

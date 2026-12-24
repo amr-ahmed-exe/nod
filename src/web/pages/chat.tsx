@@ -1,6 +1,7 @@
 import { Tooltip } from '../components/tooltip';
 import { HandoffDock } from '../components/handoff-dock';
 import { useBrowserPanel } from '../hooks/use-browser-panel';
+import { TakeOverButton } from '../components/take-over-button';
 import { usePhone } from '../hooks/use-phone';
 const ResetChat = lazy(() =>
   import('../components/reset-chat').then((m) => ({ default: m.ResetChat })),
@@ -3186,7 +3187,8 @@ export function Chat({
   );
   const phone = usePhone();
   const browserPanel = useBrowserPanel({
-    enabled: visible && !phone,
+    visible,
+    phone,
     threadId,
     turns: state.turns,
     activity: connected ? live : [],
@@ -3276,6 +3278,9 @@ export function Chat({
           browserPanel.open ? (
             <Suspense fallback={null}>
               <BrowserPanel
+                threadId={threadId}
+                canTakeOver={browserPanel.canTakeOver}
+                onError={setError}
                 browser={browserPanel.browser}
                 handoff={Boolean(browserPanel.handoff)}
                 activity={connected ? live.find((item) => !item.background) : undefined}
@@ -3462,6 +3467,7 @@ export function Chat({
                   sentAt={sentAt?.at}
                   action={
                     browserPanel.available &&
+                    (browserPanel.browsing || browserPanel.handoff) &&
                     !browserPanel.open && (
                       <Button
                         variant="ghost"
@@ -3477,6 +3483,14 @@ export function Chat({
                   writing={Boolean(streamEntries.length) && finishing?.doing !== 'tool'}
                   quiet={!streamEntries.length}
                   tasks={openTasks}
+                />
+              )}
+              {phone && browserPanel.canTakeOver && (
+                <TakeOverButton
+                  key={threadId}
+                  threadId={threadId}
+                  working={working}
+                  onError={setError}
                 />
               )}
             </div>
