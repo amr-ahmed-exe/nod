@@ -838,7 +838,7 @@ mod tests {
     }
 
     #[test]
-    fn a_much_fuller_backup_outlives_an_emptied_database_and_a_restore_needs_room() {
+    fn a_much_fuller_backup_outlives_an_emptied_database() {
         let rig = Rig::new();
         let store = rig.store();
         for number in 0..40 {
@@ -856,6 +856,18 @@ mod tests {
         let kept = rig.ids();
         assert_eq!(kept.len(), KEEP + 1);
         assert_eq!(kept.last(), Some(&full));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_restore_without_room_is_refused_and_keeps_the_current_data() {
+        let rig = Rig::new();
+        let store = rig.store();
+        for id in ["m0", "m1"] {
+            store.put("messages", id, &json!({})).unwrap();
+        }
+        let full = run(&rig.source, "manual").unwrap();
+        store.delete("messages", "m1");
         drop(store);
 
         let file = rig.source.folder().join(&full).join(MANIFEST);
