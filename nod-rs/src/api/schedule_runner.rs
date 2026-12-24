@@ -596,7 +596,13 @@ fn begin_run(
                             Ok(trimmed.to_string())
                         }
                         .and_then(|body| {
-                            fail_quiet_run(body, worker_may_decline, agent_run.unread_app)
+                            fail_unread_run(
+                                body,
+                                worker_may_decline,
+                                agent_run.unread_app,
+                                agent_run.read_a_source,
+                                &mut partial,
+                            )
                         })
                     }
                 }
@@ -709,13 +715,19 @@ fn finish_run(
     live.broadcast(&json!({ "type": "refresh" }));
 }
 
-fn fail_quiet_run(
+fn fail_unread_run(
     body: String,
     may_decline: bool,
     unread_app: Option<String>,
+    read_a_source: bool,
+    partial: &mut Option<String>,
 ) -> Result<String, String> {
     match unread_app {
         Some(failure) if quiet(&body, may_decline) => Err(failure),
+        Some(failure) if !read_a_source => {
+            *partial = Some(body);
+            Err(failure)
+        }
         _ => Ok(body),
     }
 }
@@ -1902,14 +1914,22 @@ mod tests {
     }
 
     #[test]
-    fn a_quiet_run_that_could_not_read_an_app_fails_with_the_reason() {
+    fn a_run_that_could_not_read_an_app_is_done_only_with_news_from_another_source() {
         let failure = || Some("Mail could not be read: HTTP 500".to_string());
+        let ends = |body: &str, unread: Option<String>, read_a_source: bool| {
+            let mut partial = None;
+            let result =
+                fail_unread_run(body.to_string(), false, unread, read_a_source, &mut partial);
+            (result.is_ok(), partial)
+        };
+        assert_eq!(ends("NO_REPLY", failure(), true), (false, None));
+        assert_eq!(ends("\u{23f3}", failure(), true), (false, None));
+        assert_eq!(ends("NO_REPLY", None, false), (true, None));
+        assert_eq!(ends("Calendar is clear.", failure(), true), (true, None));
         assert_eq!(
-            fail_quiet_run("NO_REPLY".to_string(), false, failure()),
-            Err("Mail could not be read: HTTP 500".to_string())
+            ends("Nothing needs you.", failure(), false),
+            (false, Some("Nothing needs you.".to_string()))
         );
-        assert!(fail_quiet_run("NO_REPLY".to_string(), false, None).is_ok());
-        assert!(fail_quiet_run("Calendar is clear.".to_string(), false, failure()).is_ok());
     }
 
     #[test]

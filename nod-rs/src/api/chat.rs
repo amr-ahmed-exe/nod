@@ -2231,6 +2231,7 @@ pub struct AgentRunResult {
     pub question: Option<PendingQuestion>,
     pub read_failure: Option<String>,
     pub unread_app: Option<String>,
+    pub read_a_source: bool,
 }
 
 static READ_RETRY_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -4135,6 +4136,7 @@ where
     let unread_apps: Mutex<std::collections::BTreeMap<String, String>> =
         Mutex::new(std::collections::BTreeMap::new());
     let fallback_succeeded = std::sync::atomic::AtomicBool::new(false);
+    let read_a_source = std::sync::atomic::AtomicBool::new(false);
     let ended_on_error = std::sync::atomic::AtomicBool::new(false);
     let read_outside = std::cell::Cell::new(super::turn_state::request_read_outside(
         store, thread, turn_id,
@@ -4261,14 +4263,15 @@ where
             return refused_scheduled_read(&read_failure, failure.clone());
         }
         if is_schedule_run && let Ok(mut unread) = unread_apps.lock() {
-            let failure = called.as_ref().err().cloned();
-            match failure {
-                None => unread.remove(cid),
-                Some(failure) => unread.insert(
-                    cid.to_string(),
-                    format!("{} could not be read: {failure}", text(&conn, "name")),
-                ),
-            };
+            match &called {
+                Ok(_) => {
+                    read_a_source.store(true, std::sync::atomic::Ordering::Relaxed);
+                    unread.remove(cid);
+                }
+                Err(failure) => {
+                    unread.insert(cid.to_string(), app_unread(&text(&conn, "name"), failure));
+                }
+            }
         }
         match called {
             Ok(res) => {
@@ -5201,6 +5204,13 @@ where
             {
                 fallback_succeeded.store(true, std::sync::atomic::Ordering::Relaxed);
             }
+            if !result.is_error
+                && req.name != "CONNECTED_MCP_CALL"
+                && !mcp_aliases.contains_key(&req.name)
+                && super::trust::brings_outside_content(&req.name)
+            {
+                read_a_source.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             if trace_enabled && trace_calls.len() < super::traces::CALL_LIMIT {
                 trace_calls.push(json!({
                     "tool": req.name.clone(),
@@ -5341,7 +5351,12 @@ where
             .lock()
             .ok()
             .and_then(|unread| unread.values().next().cloned()),
+        read_a_source: read_a_source.load(std::sync::atomic::Ordering::Relaxed),
     })
+}
+
+fn app_unread(name: &str, failure: &str) -> String {
+    format!("{name} could not be read: {failure}")
 }
 
 struct TurnOutcomeTarget<'a> {
@@ -7043,6 +7058,11 @@ mod tests {
             })
             .collect();
         steps.push(MODEL_DONE.to_string());
+        steps.push(model_call(
+            "CONNECTED_MCP_CALL",
+            json!({ "connectionId": "app-docs", "tool": "list_docs", "input": {} }),
+        ));
+        steps.push(MODEL_DONE.to_string());
         let (store, live, handle) = scripted_model(steps);
         store
             .put(
@@ -7068,7 +7088,9 @@ mod tests {
             )
             .unwrap();
         run_scripted_turn(&store, &live, Starter::Owner, "list my docs");
-        let last = last_request(handle);
+        let (_, scheduled) =
+            run_scripted_turn(&store, &live, Starter::Schedule, "Summarize my docs");
+        let last = handle.join().unwrap().swap_remove(6);
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = app.join();
         assert!(
@@ -7076,6 +7098,12 @@ mod tests {
             "{last}"
         );
         assert!(last.contains("failed 5 times in a row"), "{last}");
+        let unread = scheduled.unread_app.unwrap_or_default();
+        assert!(
+            unread.starts_with("Docs could not be read: ") && unread.contains("Quota used up"),
+            "{unread}"
+        );
+        assert!(!scheduled.read_a_source);
     }
 
     #[test]

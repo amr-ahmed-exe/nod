@@ -43,6 +43,8 @@ A schedule that comes due while Nod was stopped runs once when Nod starts again,
 
 A read of an app connected through the connection service is tried one more time after 15 to 45 seconds, and only before any outside action has started in the run, when the service refuses it with a known code. The same happens, unless the service is paused, when the app answers HTTP 429 or a 5xx error, or the service can't be reached or doesn't answer in time. A write is never retried. If the read stays refused, the run fails with the service's own reason unless another tool finished the work.
 
+Any other failed app read or tool search counts until a later one works, and so does an app skipped while the connection service is paused. A run that would have stayed quiet then fails with that reason, so a broken connection never looks like nothing new. A run that has something to say fails too when no app read, web search, page or file read succeeded in it: you get what Nod wrote, followed by the reason. A run that read at least one other source delivers what it found.
+
 Each run also gets the last result the same schedule delivered, up to 2,000 characters, so it can say what changed.
 
 The first time you connect an app, Nod plans one **Your first morning brief** for the next 08:00 in your time zone. It runs once, is hidden from the Scheduled page, and ends by offering the brief every morning. Saying yes saves a daily schedule. On the desktop app Nod shows a one-time notice that schedules need the computer awake, offering to open Nod at login and keep the computer awake when plugged in.
