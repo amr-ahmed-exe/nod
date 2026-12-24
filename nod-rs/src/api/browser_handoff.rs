@@ -99,6 +99,7 @@ fn expired(doc: &Value) -> bool {
     parse_iso(&at).is_some_and(|at| at <= crate::util::now())
 }
 
+#[cfg(any(feature = "desktop", test))]
 pub fn computer_in_use(store: &Store) -> bool {
     let working = ["queued".to_string(), "running".to_string()];
     !store.matching_field("turns", "status", &working).is_empty()

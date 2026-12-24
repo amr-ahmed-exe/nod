@@ -313,6 +313,7 @@ pub fn settle_onboarding(store: &Store) {
     store.set_setting("session", &fresh);
 }
 
+#[cfg(feature = "desktop")]
 pub use browser_handoff::computer_in_use;
 
 pub fn onboarding_completed(store: &Store) -> bool {
