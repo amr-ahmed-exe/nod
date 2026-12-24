@@ -1,5 +1,6 @@
 use super::job_sources::fold;
 use regex::Regex;
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -45,6 +46,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("england", "GB"),
     ("us", "US"),
     ("usa", "US"),
+    ("u.s.", "US"),
     ("america", "US"),
     ("turkey", "TR"),
     ("czech republic", "CZ"),
@@ -454,6 +456,65 @@ pub(super) fn scan_places(regions: &[String], home: &str) -> Vec<String> {
     )
 }
 
+pub(super) fn scan_location_filter(regions: &[String], home: &str) -> Value {
+    let allow = scan_places(regions, home);
+    let mut filter = json!({ "allow": allow, "remote_title_fallback": false });
+    let named: Vec<String> = regions
+        .iter()
+        .map(String::as_str)
+        .chain(home.split([',', '/', '\u{b7}', '|']))
+        .map(fold)
+        .collect();
+    let own: HashSet<&str> = COUNTRIES
+        .iter()
+        .filter(|(code, _, cities)| {
+            named.iter().any(|place| {
+                country(place).is_some_and(|found| found.0 == *code)
+                    || cities.iter().any(|city| fold(city) == *place)
+                    || AREAS.iter().any(|(labels, list)| {
+                        labels.iter().any(|label| fold(label) == *place)
+                            && list.split(' ').any(|listed| listed == *code)
+                    })
+            })
+        })
+        .map(|(code, _, _)| *code)
+        .collect();
+    if own.is_empty() {
+        return filter;
+    }
+    let kept: Vec<&String> = allow
+        .iter()
+        .filter(|place| !OPEN_TO_ALL.iter().any(|open| fold(open) == fold(place)))
+        .collect();
+    let names = COUNTRIES
+        .iter()
+        .filter(|(code, _, _)| !own.contains(code))
+        .flat_map(|(_, name, cities)| std::iter::once(name).chain(cities.iter()))
+        .map(|name| name.to_string())
+        .chain(
+            ALIASES
+                .iter()
+                .filter(|(_, code)| !own.contains(code))
+                .map(|(alias, _)| match alias.len() {
+                    ..=3 => alias.to_uppercase(),
+                    _ => alias.to_string(),
+                }),
+        );
+    let arabic = names
+        .clone()
+        .filter_map(|name| ARABIC_PLACES.get(&name))
+        .flatten()
+        .cloned();
+    let block = unique(
+        names
+            .chain(arabic)
+            .filter(|name| !(kept.contains(&name) || own.contains("US") && name == "Georgia")),
+    );
+    filter["always_allow"] = json!(kept);
+    filter["block"] = json!(block);
+    filter
+}
+
 pub(super) fn scan_titles(roles: &[String]) -> Vec<String> {
     static SPECIFIC: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\p{Ll}\p{Lu}|^[\p{Lu}0-9+#.]{2,}$").expect("title pattern"));
@@ -489,7 +550,9 @@ pub(super) fn scan_titles(roles: &[String]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{scan_places, scan_titles};
+    use super::{scan_location_filter, scan_places, scan_titles};
+    use regex::Regex;
+    use serde_json::Value;
 
     fn list(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| value.to_string()).collect()
@@ -545,6 +608,62 @@ mod tests {
             scan_places(&list(&["Germany"]), "")
                 .iter()
                 .all(|place| place.is_ascii())
+        );
+    }
+
+    fn passes(filter: &Value, location: &str) -> bool {
+        let named = |key: &str| {
+            filter[key].as_array().is_some_and(|words| {
+                words.iter().filter_map(Value::as_str).any(|word| {
+                    let code =
+                        word.len() == 2 && word.bytes().all(|byte| byte.is_ascii_uppercase());
+                    let flag = if code { "" } else { "(?i)" };
+                    let edged = format!(r"{flag}(?:^|[^\p{{L}}\p{{N}}]){}", regex::escape(word));
+                    let end = if word.ends_with('.') {
+                        ""
+                    } else {
+                        r"(?:$|[^\p{L}\p{N}])"
+                    };
+                    Regex::new(&(edged + end)).unwrap().is_match(location)
+                })
+            })
+        };
+        named("always_allow") || !named("block") && named("allow")
+    }
+
+    #[test]
+    fn a_remote_job_for_another_country_does_not_pass_the_scan() {
+        let egypt = scan_location_filter(&list(&["Egypt", "Remote"]), "Cairo, Egypt");
+        let two = scan_location_filter(&list(&["Egypt", "Germany"]), "");
+        let gulf = scan_location_filter(&list(&["GCC"]), "");
+        for (filter, location, kept) in [
+            (&egypt, "Brazil; Remote", false),
+            (&egypt, "Remote - US", false),
+            (&egypt, "France (Remote)", false),
+            (&egypt, "Remote (London)", false),
+            (&egypt, "Remote, Saudi Arabia", false),
+            (&egypt, "Remote", true),
+            (&egypt, "Worldwide", true),
+            (&egypt, "Anywhere", true),
+            (&egypt, "Remote, join us", true),
+            (&egypt, "Remote, Egypt / Germany", true),
+            (&egypt, "Remote - EMEA", true),
+            (&egypt, "MENA (Remote)", true),
+            (&egypt, "Middle East, Remote", true),
+            (&egypt, "Remote, Africa", true),
+            (&two, "Remote - Germany", true),
+            (&two, "Remote, Egypt", true),
+            (&two, "Remote - US", false),
+            (&gulf, "Remote - Saudi Arabia", true),
+            (&gulf, "Remote - GCC", true),
+            (&gulf, "Remote - India", false),
+        ] {
+            assert_eq!(passes(filter, location), kept, "{location}");
+        }
+        assert!(
+            scan_location_filter(&list(&["Synthetic City"]), "")
+                .get("block")
+                .is_none()
         );
     }
 

@@ -18,7 +18,7 @@ Ask Nod to look for roles, or add sources on the **Sources** tab. Nod reads only
 
 Every address goes through the same guard as the browser and web tools: private, local and internal addresses are refused, and the reply keeps its size and time limits. A posting seen twice, by link or by company, title and place, is merged and keeps each source. Nod tracks the company of each posting; placeholder names such as "Confidential" are not tracked.
 
-The scan settings Nod writes for `career-ops` keep a title with one of your target roles or a looser form of it, such as `DevOps` for a DevOps engineer. When your profile has regions, they keep a place that names one of them, a main city of its country such as Cairo or Riyadh, a wider area such as EMEA, or remote work open to everyone. For Egypt and the Gulf states they also keep a place written in Arabic.
+The scan settings Nod writes for `career-ops` keep a title with one of your target roles or a looser form of it, such as `DevOps` for a DevOps engineer. When your profile has regions, they keep a place that names one of them, a main city of its country such as Cairo or Riyadh, a wider area such as EMEA, or remote work open to everyone. For Egypt and the Gulf states they also keep a place written in Arabic. They leave out a place that names another country or one of its cities, even for remote work, unless it also names one of yours or a wider area that holds it.
 
 ### Job scanners
 
@@ -29,7 +29,7 @@ Nod can also scan for postings with [career-ops](https://github.com/career-ops-h
 
 A scan is a command in the private computer that uses the internet, so it runs only in work you start, after you allow it on a card. A schedule can't run it: the Job radar uses your other sources. The scanners send no CV, name or contact details, and call no model. A few boards you might add yourself, for jobs in Belgium, Brazil, Canada, the Czech Republic, Singapore or Sweden, are searched with your target role names.
 
-For a person in Egypt or the Gulf, expect little: the six boards and the sweep list mostly remote and foreign jobs, and a posting marked remote for another country, such as `Brazil; Remote`, can pass the location filter. No board in career-ops is a local job site such as Wuzzuf or Bayt: for those Nod uses its browser, and for a local employer, follow the company.
+For a person in Egypt or the Gulf, expect little: the six boards and the sweep list mostly remote and foreign jobs, and with Egypt or a Gulf state as your region, the location filter leaves out one marked remote for a country you didn't name, such as `Brazil; Remote`. No board in career-ops is a local job site such as Wuzzuf or Bayt: for those Nod uses its browser, and for a local employer, follow the company.
 
 The scanners come with the workspace image. When the private computer is older, Nod says so and uses the other sources until you [update the private browser](/deploy/desktop-app/#updating-the-private-browser).
 

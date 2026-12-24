@@ -1,5 +1,5 @@
 use super::super::job_openings;
-use super::super::job_scan_filters::{scan_places, scan_titles};
+use super::super::job_scan_filters::{scan_location_filter, scan_titles};
 use super::*;
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -274,10 +274,7 @@ fn scan_config(profile: &Value, portals: &Value) -> Option<Value> {
     if !regions.is_empty() {
         config.insert(
             "location_filter".to_string(),
-            json!({
-                "allow": scan_places(&regions, &text(profile, "location")),
-                "remote_title_fallback": false
-            }),
+            scan_location_filter(&regions, &text(profile, "location")),
         );
     }
     config.insert("tracked_companies".to_string(), json!([]));
