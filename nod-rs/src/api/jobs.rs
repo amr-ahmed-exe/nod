@@ -17,6 +17,7 @@ const CV_MIME_DOCX: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const KEPT_REVISIONS: usize = 20;
 const DAY_MS: i64 = 86_400_000;
+const MOST_LISTED: i64 = 100_000;
 const CV_TEXT_CHARS: usize = 200_000;
 const CV_CONVERSION_PROMPT: &str = "Convert the CV below into clean Markdown for the owner's job search. Preserve every fact, date, role, employer, skill, contact detail and link. Do not invent, summarize away or omit anything. Return only Markdown, without a code fence or commentary.";
 const JOB_PLACEHOLDERS: &[&str] = &[
@@ -2558,8 +2559,8 @@ fn parse_company_query(ctx: &Ctx) -> Result<(String, Option<String>, usize), Str
                 let parsed = value
                     .parse::<i64>()
                     .map_err(|_| "The limit must be a whole number.".to_string())?;
-                if !(1..=500).contains(&parsed) {
-                    return Err("The limit must be between 1 and 500.".to_string());
+                if !(1..=MOST_LISTED).contains(&parsed) {
+                    return Err(format!("The limit must be between 1 and {MOST_LISTED}."));
                 }
                 limit = parsed as usize;
             }
@@ -3846,28 +3847,33 @@ fn posting_order(left: &Value, right: &Value) -> std::cmp::Ordering {
         .then_with(|| text(left, "id").cmp(&text(right, "id")))
 }
 
-fn posting_counts(store: &Store, owner: &str) -> Map<String, Value> {
-    let mut counts = Map::new();
-    for status in POSTING_STATUSES {
-        counts.insert(status.to_string(), json!(0));
-    }
-    for posting in owned_docs(store, "job_postings", owner) {
-        let status = text(&posting, "status");
-        if let Some(value) = counts.get_mut(&status) {
-            let count = value.as_i64().unwrap_or(0) + 1;
-            *value = json!(count);
-        }
-    }
-    counts
+struct PostingQuery {
+    status: String,
+    min_score: Option<f64>,
+    source: Option<String>,
+    words: Vec<String>,
+    limit: usize,
 }
 
-fn parse_posting_query(ctx: &Ctx) -> Result<(String, Option<f64>, Option<String>, usize), String> {
+fn parse_posting_query(ctx: &Ctx) -> Result<PostingQuery, String> {
     let mut status = "new".to_string();
     let mut min_score = None;
     let mut source = None;
+    let mut words = Vec::new();
     let mut limit = 100_usize;
     for (key, value) in ctx.query {
         match key.as_str() {
+            "search" => {
+                let trimmed = value.trim();
+                if trimmed.is_empty() || trimmed.chars().count() > 80 {
+                    return Err("The search must be 1 to 80 characters.".to_string());
+                }
+                words = trimmed
+                    .to_lowercase()
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect();
+            }
             "status" => {
                 if value != "all" && !POSTING_STATUSES.contains(&value.as_str()) {
                     return Err("Choose a valid posting status.".to_string());
@@ -3893,8 +3899,8 @@ fn parse_posting_query(ctx: &Ctx) -> Result<(String, Option<f64>, Option<String>
                 let parsed = value
                     .parse::<i64>()
                     .map_err(|_| "The limit must be a whole number.".to_string())?;
-                if !(1..=500).contains(&parsed) {
-                    return Err("The limit must be between 1 and 500.".to_string());
+                if !(1..=MOST_LISTED).contains(&parsed) {
+                    return Err(format!("The limit must be between 1 and {MOST_LISTED}."));
                 }
                 limit = parsed as usize;
             }
@@ -3905,27 +3911,53 @@ fn parse_posting_query(ctx: &Ctx) -> Result<(String, Option<f64>, Option<String>
             }
         }
     }
-    Ok((status, min_score, source, limit))
+    Ok(PostingQuery {
+        status,
+        min_score,
+        source,
+        words,
+        limit,
+    })
 }
 
 fn list_postings(ctx: &Ctx) -> Reply {
-    let (status, min_score, source, limit) = match parse_posting_query(ctx) {
+    let query = match parse_posting_query(ctx) {
         Ok(query) => query,
         Err(error) => return Reply::error(400, error),
     };
-    let counts = posting_counts(ctx.store, ctx.owner);
-    let total = if status == "all" {
-        counts.values().filter_map(Value::as_i64).sum::<i64>()
-    } else {
-        counts.get(&status).and_then(Value::as_i64).unwrap_or(0)
-    };
+    let mut matching = posting_rows(
+        ctx.store,
+        ctx.owner,
+        "all",
+        query.min_score,
+        query.source.as_deref(),
+        usize::MAX,
+    );
+    matching.retain(|posting| {
+        let shown = ["title", "company", "location"]
+            .map(|field| text(posting, field))
+            .join(" ")
+            .to_lowercase();
+        query.words.iter().all(|word| shown.contains(word))
+    });
+    let mut counts = Map::new();
+    for status in POSTING_STATUSES {
+        let count = matching
+            .iter()
+            .filter(|posting| text(posting, "status") == status)
+            .count();
+        counts.insert(status.to_string(), json!(count));
+    }
+    matching.retain(|posting| query.status == "all" || text(posting, "status") == query.status);
+    let total = matching.len();
+    matching.truncate(query.limit);
     let links: std::collections::HashMap<String, Value> =
         owned_docs(ctx.store, "job_companies", ctx.owner)
             .iter()
             .map(|company| (text(company, "id"), people_link(company)))
             .collect();
     Reply::ok(json!({
-        "postings": posting_rows(ctx.store, ctx.owner, &status, min_score, source.as_deref(), limit)
+        "postings": matching
             .iter()
             .map(|posting| {
                 let mut view = posting_view(ctx.store, ctx.owner, posting);
@@ -5870,6 +5902,40 @@ mod tests {
 
     fn about(who: &str, job: &str, company: &str) -> String {
         format!("Hello {who}, about {job} at {company} (Data track).")
+    }
+
+    #[test]
+    fn a_search_reaches_every_posting_and_the_counts_match_it() {
+        let search = Search::new(json!([]), "Hello");
+        for index in 0..6 {
+            let title = if index % 2 == 0 { "Data Analyst" } else { "Nurse" };
+            let id = search.job("c", title, f64::from(index), "full");
+            search.set("job_postings", &id, "location", json!("Zedland"));
+        }
+        let read = |query: &[(&str, &str)]| {
+            let query = query
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect();
+            let reply = call_as(
+                &search.store,
+                &search.live,
+                &search.runtime,
+                crate::api::OWNER,
+                "GET",
+                "/api/jobs/postings",
+                Value::Null,
+                query,
+            );
+            assert_eq!(reply.status, 200, "{:?}", reply.body);
+            reply.body
+        };
+        let found = read(&[("search", "ANALYST  zedland"), ("minScore", "2"), ("limit", "1")]);
+        assert_eq!(found["total"], json!(2));
+        assert_eq!(found["counts"]["new"], json!(2));
+        assert_eq!(found["postings"].as_array().unwrap().len(), 1);
+        assert_eq!(read(&[("source", "telegram")])["counts"]["new"], json!(0));
+        assert_eq!(read(&[("limit", "501")])["total"], json!(6));
     }
 
     #[test]

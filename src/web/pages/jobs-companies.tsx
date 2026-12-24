@@ -26,7 +26,7 @@ import { copyContent } from '../lib/clipboard';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { languageName, textDirection } from './jobs-language';
-import { DeleteButton } from './jobs-list';
+import { DeleteButton, JobSearch, useKept } from './jobs-list';
 import { AddPerson, MergeCompany } from './jobs-manage';
 import { OpeningSelect, openingHint } from './jobs-opening';
 import { PostingCard } from './jobs-postings';
@@ -277,8 +277,11 @@ function CompanyList({
 }) {
   useInterfaceLanguage();
   const tabsId = useId();
+  const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(100);
-  const path = `/api/jobs/companies?${new URLSearchParams({ filter, limit: String(limit) })}`;
+  const query = new URLSearchParams({ filter, limit: String(limit) });
+  if (search) query.set('search', search);
+  const path = `/api/jobs/companies?${query}`;
   useEffect(() => {
     listPath = path;
     return () => {
@@ -286,6 +289,7 @@ function CompanyList({
     };
   }, [path]);
   const data = usePageData<JobCompaniesView>(path);
+  const view = useKept(data.data, filter);
   return (
     <div className="jobs-panel">
       <AddPerson onAdded={(person) => onOpen(person.companyId)} />
@@ -300,35 +304,42 @@ function CompanyList({
           items={jobCompanyFilters.map((value) => ({
             value,
             label: filterLabels[value],
-            count: data.data?.counts[value],
+            count: view?.counts[value],
           }))}
           onValueChange={(value) => {
             onFilter(value);
             setLimit(100);
           }}
         />
+        <JobSearch
+          label={uiText('jobs.search_companies')}
+          onSearch={(value) => {
+            setSearch(value);
+            setLimit(100);
+          }}
+        />
       </div>
       <div id={`${tabsId}-list`} role="tabpanel" aria-labelledby={`${tabsId}-${filter}`}>
-        {data.data && <p className="jobs-meta jobs-invites">{invitesText(data.data.invites)}</p>}
+        {view && <p className="jobs-meta jobs-invites">{invitesText(view.invites)}</p>}
         {data.error ? (
           <Notice>
             {uiText('jobs.companies_failed')} {data.error}
           </Notice>
-        ) : !data.data ? (
+        ) : !view ? (
           <Loading label={uiText('jobs.companies_loading')} />
-        ) : data.data.companies.length ? (
-          <div className="saved-plan-list">
-            {data.data.companies.map((company) => (
+        ) : view.companies.length ? (
+          <div className="saved-plan-list" aria-busy={!data.data}>
+            {view.companies.map((company) => (
               <CompanyCard key={company.id} company={company} onOpen={onOpen} />
             ))}
-            {data.data.companies.length < data.data.total && limit < 500 && (
+            {view.companies.length < view.total && (
               <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 100)}>
-                {uiText('common.show_6')}
+                {uiText('jobs.show_more_of', { shown: view.companies.length, total: view.total })}
               </Button>
             )}
           </div>
         ) : (
-          <p className="muted">{emptyText[filter]}</p>
+          <p className="muted">{search ? uiText('jobs.no_match') : emptyText[filter]}</p>
         )}
       </div>
     </div>
