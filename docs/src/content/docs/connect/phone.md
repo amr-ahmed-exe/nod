@@ -13,7 +13,7 @@ The app works with Android 9 or newer on 64-bit ARM phones, which most phones ar
 
 The app isn't in an app store. From version 0.5.1, a Nod release carries it as `nod-android-arm64.apk`.
 
-1. On your phone, open the [latest release](https://github.com/amr-ahmed-exe/nod/releases/latest) in your browser and download `nod-android-arm64.apk`. If that release has no APK, take it from the newest release that has one. Your browser may warn about the file type.
+1. On your phone, open the [latest release](https://github.com/amr-ahmed-exe/nod/releases/latest) in your browser and download `nod-android-arm64.apk`. Your browser may warn about the file type.
 2. Open the downloaded file. Android says it can't install apps from your browser yet. Open the setting it offers, allow installs from this source, and go back.
 3. Select **Install**. If Play Protect offers to scan the app first, let it.
 4. Open **Nod**. You can now turn that setting off again until the next update.
