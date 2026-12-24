@@ -797,7 +797,7 @@ pub fn eligible(store: &Store, owner: &str) -> Vec<Eligible> {
             linked
                 .iter()
                 .flat_map(|(_, links)| links)
-                .filter(|link| text(link, "source") != "email")
+                .filter(|link| text(link, "source") != "email" && link["unconfirmed"] != true)
                 .map(|link| text(link, "url")),
         );
         let aliases = super::job_companies::alias_keys(&company);
@@ -2133,6 +2133,18 @@ mod tests {
             .put("job_postings", &text(&posting, "id"), &posting)
             .unwrap();
         let domains = || eligible(&store, "owner").remove(0).domains;
+        assert!(domains().is_empty(), "{:?}", domains());
+        let scheduled = |url: &str| {
+            super::super::job_sources::import_links(
+                &store,
+                "owner",
+                "web",
+                "web",
+                &[alert("web", url)],
+                false,
+            )
+        };
+        scheduled("https://acme-jobs.test/jobs/777-engineer");
         assert!(domains().is_empty(), "{:?}", domains());
         let mut approved = store.get("job_companies", "c1").unwrap();
         approved["applyOrigins"] = json!(["https://acme-careers.test"]);

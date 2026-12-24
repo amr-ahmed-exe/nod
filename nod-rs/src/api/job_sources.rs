@@ -667,6 +667,17 @@ pub fn import_rows(
     detail: &str,
     rows: &[Value],
 ) -> ImportReport {
+    import_links(store, owner, kind, detail, rows, true)
+}
+
+pub(super) fn import_links(
+    store: &Store,
+    owner: &str,
+    kind: &str,
+    detail: &str,
+    rows: &[Value],
+    confirmed: bool,
+) -> ImportReport {
     let _guard = import_guard();
     let mut report = ImportReport {
         read: rows.len(),
@@ -701,6 +712,9 @@ pub fn import_rows(
         let link = link_id(owner, &row.url_key);
         if let Some(mut known) = store.get("job_posting_links", &link) {
             known["lastSeenAt"] = json!(now);
+            if confirmed {
+                known["unconfirmed"] = Value::Null;
+            }
             let _ = store.put("job_posting_links", &link, &known);
             if let Some(mut posting) = store.get("job_postings", &text(&known, "postingId")) {
                 posting["lastSeenAt"] = json!(now);
@@ -830,6 +844,7 @@ pub fn import_rows(
                 "source": kind,
                 "detail": row.detail,
                 "url": row.url,
+                "unconfirmed": (!confirmed).then_some(true),
                 "lastSeenAt": now
             }),
         );

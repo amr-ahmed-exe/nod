@@ -462,6 +462,7 @@ fn dispatch(ctx: &ToolCtx, args: &Value) -> Result<Value, String> {
                 &text(args, "url"),
                 &text(args, "company"),
                 false,
+                ctx.owner_started,
             )
         }
         "telegram" => {
@@ -745,7 +746,8 @@ fn import_file(ctx: &ToolCtx, args: &Value) -> Result<Value, String> {
     let content = String::from_utf8_lossy(&bytes).into_owned();
     let (rows, extra) = parse_import(&source, &content)?;
     let rows = described(ctx, rows)?;
-    let report = job_sources::import_rows(ctx.store, OWNER, &source, &source, &rows);
+    let confirmed = ctx.owner_started || source != "web";
+    let report = job_sources::import_links(ctx.store, OWNER, &source, &source, &rows, confirmed);
     if sweep {
         mark_sweep(ctx.store);
     }
@@ -863,7 +865,14 @@ fn import_web(ctx: &ToolCtx, args: &Value) -> Result<Value, String> {
         return Err("import takes at most 200 postings at a time.".to_string());
     }
     let prepared = described(ctx, job_import::web_rows(rows))?;
-    let report = job_sources::import_rows(ctx.store, OWNER, "web", "web", &prepared);
+    let report = job_sources::import_links(
+        ctx.store,
+        OWNER,
+        "web",
+        "web",
+        &prepared,
+        ctx.owner_started,
+    );
     ctx.live.notify("jobs");
     Ok(report.to_value(SHOWN))
 }
@@ -874,6 +883,7 @@ pub fn scan_careers(
     url: &str,
     company: &str,
     allow_loopback: bool,
+    confirmed: bool,
 ) -> Result<Value, String> {
     if job_sources::job_url(url).is_none() {
         return Err("careers needs a public http or https page address.".to_string());
@@ -898,18 +908,20 @@ pub fn scan_careers(
             "note": "Nod found no job links or JobPosting data on that page. Open it with the browser to find the listings, then add them with import."
         }));
     }
-    let report = job_sources::import_rows(
+    let report = job_sources::import_links(
         store,
         owner,
         "web",
         &job_sources::site_of(&final_url),
         &rows,
+        confirmed,
     );
     let mut value = report.to_value(SHOWN);
     value["page"] = json!(final_url);
     if let Some(company_id) = job_sources::ensure_company(store, owner, company) {
         value["companyId"] = json!(company_id);
         if let Some(mut doc) = store.get("job_companies", &company_id)
+            && confirmed
             && doc.get("careersUrl").is_none_or(Value::is_null)
         {
             doc["careersUrl"] = json!(final_url);
@@ -1787,10 +1799,10 @@ mod tests {
     #[test]
     fn page_reads_refuse_private_addresses_unless_a_test_allows_loopback() {
         let store = Store::open_in_memory().expect("store");
-        let error = scan_careers(&store, "owner", "http://127.0.0.1:9/jobs", "Acme", false)
+        let error = scan_careers(&store, "owner", "http://127.0.0.1:9/jobs", "Acme", false, true)
             .expect_err("loopback is refused");
         assert!(error.contains("Nod could not read"), "{error}");
-        let error = scan_careers(&store, "owner", "file:///etc/passwd", "Acme", false)
+        let error = scan_careers(&store, "owner", "file:///etc/passwd", "Acme", false, true)
             .expect_err("only http and https");
         assert!(error.contains("public http or https"), "{error}");
     }
@@ -1800,13 +1812,18 @@ mod tests {
         let store = Store::open_in_memory().expect("store");
         let page = r#"<html><head><script type="application/ld+json">{"@type":"JobPosting","title":"Backend Engineer","url":"/jobs/8812","hiringOrganization":{"name":"Acme"},"datePosted":"2026-02-01"}</script></head><body><a href="/careers/data-analyst-77441">Data Analyst</a></body></html>"#;
         let (base, handle) = serve(vec![("/careers", "text/html", page.to_string())]);
-        let result =
-            scan_careers(&store, "owner", &format!("{base}/careers"), "Acme", true).expect("scan");
-        assert_eq!(result["new"], json!(2));
-        let again = scan_careers(&store, "owner", &format!("{base}/careers"), "Acme", true)
-            .expect("rescan");
+        let scan = |confirmed| {
+            let url = format!("{base}/careers");
+            scan_careers(&store, "owner", &url, "Acme", true, confirmed).expect("scan")
+        };
+        assert_eq!(scan(false)["new"], json!(2));
+        assert_eq!(store.all("job_companies")[0]["careersUrl"], Value::Null);
+        let untrusted = |link: &Value| link["unconfirmed"] == true;
+        assert!(store.all("job_posting_links").iter().all(untrusted));
+        let again = scan(true);
         assert_eq!(again["new"], json!(0));
         assert_eq!(again["known"], json!(2));
+        assert!(!store.all("job_posting_links").iter().any(untrusted));
         let company = &store.all("job_companies")[0];
         assert_eq!(company["careersUrl"], json!(format!("{base}/careers")));
         drop(handle);
