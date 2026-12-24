@@ -23,6 +23,8 @@ export type JobMailRun = {
   reasons: string[];
 };
 
+export type JobMailFailure = { at: string; reason: string };
+
 export type JobMailView = {
   accounts: Array<{ id: string; address: string }>;
   account: { id: string; address: string } | null;
@@ -30,6 +32,7 @@ export type JobMailView = {
   schedule: { id: string; title: string; enabled: boolean } | null;
   revision: number;
   lastRun: JobMailRun | null;
+  lastFailure: JobMailFailure | null;
 };
 
 export type JobFunnel = {

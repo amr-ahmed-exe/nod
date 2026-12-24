@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import type { JobMailCount, JobMailView } from '../../shared/job-mail';
-import { Field, Loading, Notice } from '../components/ui';
+import { Button, Field, Loading, Notice } from '../components/ui';
 import { usePageData } from '../hooks/use-page-data';
-import { api, errorMessage } from '../lib/api';
+import { api, errorMessage, post } from '../lib/api';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
@@ -33,6 +33,7 @@ export function JobMail() {
   const format = useDateFormat();
   const data = usePageData<JobMailView>(mailPath);
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
   if (data.error)
     return (
@@ -56,6 +57,19 @@ export function JobMail() {
       void data.refresh();
     } finally {
       setBusy(false);
+    }
+  };
+  const check = async () => {
+    setChecking(true);
+    setError('');
+    try {
+      const next = await post<JobMailView>(`${mailPath}/check`);
+      data.update(() => next);
+    } catch (cause) {
+      setError(errorMessage(cause));
+      void data.refresh();
+    } finally {
+      setChecking(false);
     }
   };
   const run = view.lastRun;
@@ -95,10 +109,26 @@ export function JobMail() {
             })
           : uiText('jobs.no_schedule')}
       </p>
+      {view.account && (
+        <div className="jobs-actions">
+          <Button size="sm" variant="secondary" disabled={checking} onClick={() => void check()}>
+            {checking ? uiText('common.checking') : uiText('jobs.check_now')}
+          </Button>
+        </div>
+      )}
+      {view.lastFailure && (
+        <Notice>
+          {uiText('jobs.check_failed', {
+            time: formatDateTime(view.lastFailure.at, format),
+            reason: view.lastFailure.reason,
+          })}
+        </Notice>
+      )}
       {run ? (
         <>
           <p className="jobs-meta">
-            {uiText('jobs.last_run')} {formatDateTime(run.at, format)}:{' '}
+            {uiText(view.lastFailure ? 'jobs.last_good_run' : 'jobs.last_run')}{' '}
+            {formatDateTime(run.at, format)}:{' '}
             {run.counts.emails
               ? `${uiText('jobs.mail_emails', { count: run.counts.emails })}${counts.length ? `, ${counts.join(', ')}` : ''}.`
               : uiText('jobs.no_new_mail')}
@@ -114,7 +144,7 @@ export function JobMail() {
       ) : (
         <p className="muted">{uiText('jobs.never_read')}</p>
       )}
-      {error && <Notice>{error}</Notice>}
+      {error && !view.lastFailure && <Notice>{error}</Notice>}
     </section>
   );
 }
