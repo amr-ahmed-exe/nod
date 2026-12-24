@@ -296,6 +296,8 @@ pub struct PersistedState {
     pub guest: String,
     #[serde(default)]
     pub initializing: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub updating: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub computer_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -313,6 +315,7 @@ impl PersistedState {
             distribution,
             guest: guest_hash,
             initializing: true,
+            updating: false,
             computer_path: None,
             holder_pid: None,
             services_ready: false,
@@ -394,6 +397,7 @@ mod tests {
             distribution: "nod-123456789abc".into(),
             guest: "b".repeat(64),
             initializing: false,
+            updating: false,
             computer_path: Some(r"C:\Nod\wsl".into()),
             holder_pid: None,
             services_ready: true,

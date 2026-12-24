@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { browserEntryCheck, browserRequest } from './protocol.ts';
+import { browserEntryCheck, browserImageNumber, browserRequest } from './protocol.ts';
 
 const identity = { id: randomUUID(), namespace: `sk-${'a'.repeat(24)}` };
 
@@ -31,5 +31,6 @@ describe('browser bridge requests carry the bot', () => {
       browserRequest.parse({ ...identity, method: 'hello', threadId: 'thread-1' }),
     ).toThrow();
     expect(Number.isInteger(browserEntryCheck) && browserEntryCheck >= 1).toBe(true);
+    expect(browserImageNumber).toBeGreaterThanOrEqual(browserEntryCheck);
   });
 });

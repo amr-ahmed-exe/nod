@@ -99,6 +99,16 @@ fn expired(doc: &Value) -> bool {
     parse_iso(&at).is_some_and(|at| at <= crate::util::now())
 }
 
+#[cfg(any(feature = "desktop", test))]
+pub fn computer_in_use(store: &Store) -> bool {
+    let working = ["queued".to_string(), "running".to_string()];
+    !store.matching_field("turns", "status", &working).is_empty()
+        || store
+            .matching_field("browser_handoffs", "status", &["pending".to_string()])
+            .iter()
+            .any(|handoff| !expired(handoff))
+}
+
 pub(super) fn in_app_turn(store: &Store, turn_id: &str) -> bool {
     store
         .get("turns", turn_id)
@@ -967,6 +977,30 @@ mod tests {
     }
 
     #[test]
+    fn the_private_computer_is_in_use_while_a_turn_runs_or_a_take_over_waits() {
+        let rig = Rig::new("https://example.com");
+        assert!(!computer_in_use(&rig.store));
+        for status in ["queued", "running"] {
+            let turn = rig.turn("work", json!({ "status": status }));
+            assert!(computer_in_use(&rig.store), "{status}");
+            rig.store
+                .put("turns", &turn, &json!({ "status": "succeeded" }))
+                .unwrap();
+            assert!(!computer_in_use(&rig.store), "{status}");
+        }
+        let waiting = |expires: &str| json!({ "status": "pending", "expiresAt": expires });
+        for (expires, in_use) in [
+            ("2000-01-01T00:00:00.000Z", false),
+            ("2999-01-01T00:00:00.000Z", true),
+        ] {
+            rig.store
+                .put("browser_handoffs", "held", &waiting(expires))
+                .unwrap();
+            assert_eq!(computer_in_use(&rig.store), in_use, "{expires}");
+        }
+    }
+
+    #[test]
     fn a_take_over_is_refused_without_a_page_a_known_chat_or_a_turn_that_can_pause() {
         let rig = Rig::new("https://example.com");
         let thread = main_thread(&rig);
@@ -1102,7 +1136,7 @@ pub(super) mod rig {
                     Ok(match method {
                         "currentPage" => page(&origin),
                         "hello" => json!({
-                            "protocol": crate::runtime::browser_bridge::entry_check_number()
+                            "protocol": crate::runtime::browser_bridge::image_number()
                         }),
                         "injectCredentials" => json!({ "status": "submitted" }),
                         "upload" => json!({ "url": format!("{origin}/done") }),

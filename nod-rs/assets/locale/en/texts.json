@@ -539,7 +539,7 @@
   "browser.sign_in.checks_value": "Before typing, Nod checks that each box is visible and is the right kind of box, that the boxes and the submit button belong to the same form or sign-in step, and that the form sends to {host} over https. If anything differs, nothing is typed and the reason is shown.",
   "browser.sign_in.nothing_typed": "Nothing was typed.",
   "browser.sign_in.page_unread": "The page could not be read, so Nod does not know where it would type: {reason}",
-  "browser.sign_in.old_browser": "The private browser is an older version that cannot check the sign-in boxes before typing into them, so Nod did not use your saved login. Install Nod again with the new nod-Setup-x64.exe; your data stays. Until then, offer the owner to take over the browser and sign in themselves. Hand the browser to the owner.",
+  "browser.sign_in.old_browser": "The private browser is an older version that cannot check the sign-in boxes before typing into them, so Nod did not use your saved login. In the desktop app, choose Update the private browser in Nod’s notice; your files and sign-ins stay. Until then, offer the owner to take over the browser and sign in themselves. Hand the browser to the owner.",
   "browser.sign_in.browser_unchecked": "Nod could not check that the private browser has the sign-in safety check: {reason}",
   "browser.sign_in.page_moved": "The page is no longer on {host}, so Nod did not sign in.",
   "browser.sign_in.no_key": "This saved login has no authenticator key, so Nod cannot make a code. Hand the browser to the owner.",

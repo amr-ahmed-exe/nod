@@ -163,7 +163,9 @@ pub fn load_manifest(path: &Path) -> Result<RuntimeManifest, RuntimeError> {
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .to_path_buf();
-    if value.get("transportMode").and_then(Value::as_str) == Some("wsl") {
+    if value.get("transportMode").and_then(Value::as_str) == Some("wsl")
+        || value.get("transport").is_none()
+    {
         let saved_guest = value
             .get("guest")
             .and_then(|g| g.get("sha256"))
@@ -642,14 +644,14 @@ fn select_release_asset<'a>(assets: &'a [Value], prefix: &str, exact: bool) -> O
 }
 
 pub fn fetch_latest_windows_runtime_manifest(
-    paths: &RuntimePaths,
+    target_root: &Path,
     _redactor: &Redactor,
 ) -> Result<RuntimeManifest, RuntimeError> {
     let default_repo = std::env::var("NOD_UPDATE_REPO")
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "amr-ahmed-exe/nod".to_string());
-    let target_root = paths.import_assets_root();
+    let target_root = target_root.to_path_buf();
 
     let api_url = std::env::var("NOD_DESKTOP_RELEASE_API")
         .ok()
@@ -1532,7 +1534,7 @@ pub fn install_runtime_archive(
     load_manifest(&target.join("manifest.json"))
 }
 
-fn replace_assets_dir(source: &Path, target: &Path) -> Result<(), RuntimeError> {
+pub fn replace_assets_dir(source: &Path, target: &Path) -> Result<(), RuntimeError> {
     let backup = target.with_file_name(format!("runtime-assets.old-{}", storage::random_suffix(6)));
     if target.exists() {
         fs::rename(target, &backup).map_err(|error| {
@@ -1672,6 +1674,30 @@ mod tests {
         let found = find_manifest(&paths).unwrap().unwrap();
         let _ = fs::remove_dir_all(&root);
         assert_eq!(found.root, good);
+    }
+
+    #[test]
+    fn the_release_descriptor_that_setup_copies_beside_the_app_is_read() {
+        let root =
+            std::env::temp_dir().join(format!("nod-manifest-setup-{}", storage::random_suffix(8)));
+        fs::create_dir_all(&root).unwrap();
+        let image = |name: &str, digest: &str| json!({"name": name, "reference": format!("nod-{name}:test"), "id": format!("sha256:{}", digest.repeat(64)), "sha256": digest.repeat(64), "bytes": 100u64, "size": 100u64, "file": format!("images/{name}.tar.zst")});
+        fs::write(
+            root.join("manifest.json"),
+            json!({
+                "version": 1,
+                "platform": "win32-x64",
+                "images": [image("workspace", "a"), image("browser", "c")],
+                "guest": {"file": "guest.tar.gz", "bytes": 10u64, "expandedBytes": 20u64, "sha256": "7".repeat(64)},
+                "fingerprint": "abcdef123456"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let read = load_manifest(&root.join("manifest.json"));
+        let _ = fs::remove_dir_all(&root);
+        let read = read.unwrap();
+        assert_eq!((read.guest.bytes, read.guest.sha256), (10, "7".repeat(64)));
     }
 
     #[test]

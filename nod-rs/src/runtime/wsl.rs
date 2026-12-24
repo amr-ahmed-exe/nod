@@ -326,6 +326,32 @@ impl Wsl {
         self.run(&args, timeout, input.map(str::as_bytes))
     }
 
+    pub fn guest_file(
+        &self,
+        name: &str,
+        command: &[&str],
+        input: std::fs::File,
+        timeout: Duration,
+    ) -> Result<CommandOutput, String> {
+        let mut args = vec![
+            "--distribution".to_string(),
+            name.to_string(),
+            "--user".to_string(),
+            "root".to_string(),
+            "--exec".to_string(),
+        ];
+        args.extend(command.iter().map(|value| value.to_string()));
+        let environment = self.environment();
+        run_piped(
+            &self.exe,
+            &args,
+            &environment,
+            timeout,
+            Stdio::from(input),
+            None,
+        )
+    }
+
     pub fn guest_stdin(
         &self,
         name: &str,
@@ -376,17 +402,29 @@ pub fn run_command(
     timeout: Duration,
     input: Option<&[u8]>,
 ) -> Result<CommandOutput, String> {
+    let stdin = if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    };
+    run_piped(executable, args, environment, timeout, stdin, input)
+}
+
+fn run_piped(
+    executable: &PathBuf,
+    args: &[String],
+    environment: &[(String, String)],
+    timeout: Duration,
+    stdin: Stdio,
+    input: Option<&[u8]>,
+) -> Result<CommandOutput, String> {
     let mut command = Command::new(executable);
     command.args(args);
     command.env_clear();
     for (key, value) in environment {
         command.env(key, value);
     }
-    command.stdin(if input.is_some() {
-        Stdio::piped()
-    } else {
-        Stdio::null()
-    });
+    command.stdin(stdin);
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
     windows::hide_console(&mut command);

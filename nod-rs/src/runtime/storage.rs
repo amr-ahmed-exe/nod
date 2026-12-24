@@ -96,6 +96,10 @@ impl RuntimePaths {
         candidates
     }
 
+    pub fn update_assets_root(&self) -> PathBuf {
+        self.control_root.join("runtime-update")
+    }
+
     pub fn import_assets_root(&self) -> PathBuf {
         self.control_root.join("runtime-assets")
     }
