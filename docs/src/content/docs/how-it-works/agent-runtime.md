@@ -46,7 +46,7 @@ One chat room has its own thread. A group room has one thread shared by the bots
 
 ### Long chats
 
-`nod-rs/src/api/compaction.rs` keeps a long chat within half of the context window of the model the bot uses, less for a small window, and at most about 48,000 tokens and 100 messages. After a reply, when the chat passes three quarters of that limit, Nod asks the model in the background for a summary of the older messages, under the headings Goal, Owner rules, Done and Open. Rules are carried over unchanged unless you changed them. Later turns get one block for the older part, then the messages after it. The block holds:
+`nod-rs/src/api/compaction.rs` keeps a long chat within half of the context window of the model the bot uses, less for a small window, and at most about 48,000 tokens and 160 messages. After a reply, when the chat passes three quarters of that limit, Nod asks the model in the background for a summary of the older messages, under the headings Goal, Owner rules, Done and Open. Rules are carried over unchanged unless you changed them. Later turns get one block for the older part, then the messages after it. The block holds:
 
 - the summary;
 - your own earlier messages word for word, newest first, at most 300 characters each and 6,000 in all, with secrets removed. Forwarded messages and messages from bots are left out;
