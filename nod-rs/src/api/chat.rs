@@ -67,6 +67,28 @@ pub(super) fn clear_working(live: &Live, thread_id: &str, id: &str) {
     }
 }
 
+pub(super) fn while_waiting<T>(
+    live: &Live,
+    thread_id: &str,
+    step: &str,
+    wait: impl FnOnce() -> T,
+) -> T {
+    let before = thread_activity(thread_id);
+    if before.is_empty() {
+        return wait();
+    }
+    let mut shown = before.clone();
+    for item in &mut shown {
+        item["step"] = json!(step);
+    }
+    set_thread_activity(live, thread_id, shown.clone());
+    let done = wait();
+    if thread_activity(thread_id) == shown {
+        set_thread_activity(live, thread_id, before);
+    }
+    done
+}
+
 fn show_plan(live: &Live, thread_id: &str, turn_id: &str, items: &[Value]) {
     let mut shown = thread_activity(thread_id);
     for item in shown
@@ -78,7 +100,7 @@ fn show_plan(live: &Live, thread_id: &str, turn_id: &str, items: &[Value]) {
     set_thread_activity(live, thread_id, shown);
 }
 
-fn thread_activity(thread_id: &str) -> Vec<Value> {
+pub(super) fn thread_activity(thread_id: &str) -> Vec<Value> {
     active_activities()
         .lock()
         .ok()

@@ -38,6 +38,7 @@
   "step.local_files": "جارٍ استخدام ملفات على هذا الكمبيوتر…",
   "step.working": "جارٍ العمل…",
   "step.waiting": "في انتظار ردك…",
+  "step.approval": "في انتظار موافقتك…",
   "step.retry": "جارٍ إعادة المحاولة بلا بث مباشر…",
   "step.sending": "جارٍ الإرسال إلى {provider} ({model})",
   "step.preparing": "جارٍ تجهيز الذاكرة والمحادثة…",

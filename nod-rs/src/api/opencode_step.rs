@@ -245,7 +245,13 @@ pub(super) fn ask(turn: &Turn<'_>, step: &Step<'_>, title: &str, preview: &str) 
     let answered = match &asked {
         Ok(card) => {
             refresh(turn.live);
-            wait(turn, &text(card, "id"), &nonce)
+            let id = text(card, "id");
+            super::chat::while_waiting(
+                turn.live,
+                turn.thread,
+                &lang.say("step.approval", &[]),
+                || wait(turn, &id, &nonce),
+            )
         }
         Err(error) => {
             eprintln!("Nod could not show OpenCode's card: {error}");

@@ -256,6 +256,49 @@ fn ordinary_work_runs_without_a_card_and_private_places_never_open() {
 }
 
 #[test]
+fn the_status_line_says_it_waits_while_a_card_is_open_and_then_goes_back() {
+    let rig = rig();
+    let thread = "waiting-on-a-card";
+    let running = "Running a command\u{2026}";
+    crate::api::chat::show_working(&rig.live, thread, "turn", "Nod", running, "");
+    let step = || crate::api::chat::thread_activity(thread)[0]["step"].clone();
+    std::thread::scope(|scope| {
+        let answered = scope.spawn(|| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let card = rig.store.all("approvals").into_iter().next();
+                let shown = step();
+                if let Some(card) = card.filter(|_| shown != running || Instant::now() > deadline) {
+                    let id = card["id"].as_str().unwrap().to_string();
+                    rig.store
+                        .deny_approval_tx(&id, crate::api::OWNER, None)
+                        .unwrap_or_else(|_| panic!("the card could not be denied"));
+                    return shown;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let turn = Turn {
+            store: &rig.store,
+            live: &rig.live,
+            thread,
+            stopped: &|| false,
+        };
+        run_on(
+            &rig.environment,
+            &turn,
+            &rig.work,
+            &json!({ "command": "Add-Content -Path log.txt -Value once" }),
+        );
+        assert_eq!(
+            answered.join().unwrap(),
+            json!("Waiting for your approval\u{2026}")
+        );
+    });
+    assert_eq!(step(), json!(running));
+}
+
+#[test]
 fn a_card_runs_exactly_the_approved_text_once() {
     let rig = rig();
     let command =

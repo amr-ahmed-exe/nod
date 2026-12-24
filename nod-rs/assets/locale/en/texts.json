@@ -38,6 +38,7 @@
   "step.local_files": "Using files on this computer…",
   "step.working": "Working…",
   "step.waiting": "Waiting for your answer…",
+  "step.approval": "Waiting for your approval…",
   "step.retry": "Retrying response without streaming…",
   "step.sending": "Sending to {provider} ({model})",
   "step.preparing": "Preparing memory & conversation…",
