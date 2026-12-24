@@ -21,6 +21,9 @@
   align-items: center;
   gap: 8px;
 }
+.jobs-checklist li svg {
+  flex: none;
+}
 .jobs-checklist li[data-done='true'] {
   color: var(--color-text-tertiary);
 }
@@ -410,11 +413,13 @@
   overflow-wrap: anywhere;
 }
 .jobs-company .saved-plan-title,
-.jobs-company-head .saved-plan-title {
+.jobs-company-head .saved-plan-title,
+.jobs-posting .saved-plan-title {
   flex-wrap: wrap;
 }
 .jobs-company .saved-plan-title h2,
-.jobs-company-head .saved-plan-title h2 {
+.jobs-company-head .saved-plan-title h2,
+.jobs-posting .saved-plan-title h2 {
   flex: 1 1 12rem;
 }
 .jobs-switch-row {

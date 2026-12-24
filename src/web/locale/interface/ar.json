@@ -2436,7 +2436,7 @@
   "jobs.what_changed": "ما غيّره Nod والسبب:",
   "jobs.copy_failed": "تعذّر نسخ الرسالة. {value1}",
   "jobs.remake": "إعادة الإنشاء",
-  "jobs.make_it": "إنشاؤها",
+  "jobs.make_it": "إنشاء الرسالة",
   "jobs.replaces_edits": "ستُستبدل تعديلاتك عند إعادة الإنشاء أو اختيار وظيفة أخرى أو تغيير اللغة.",
   "jobs.open_profile": "فتح الملف",
   "jobs.follow_up_due": "حان وقت المتابعة",
