@@ -322,11 +322,11 @@ function PageRow({
             <span className="artifacts-card-title">{page.title}</span>
             <span className="artifacts-card-meta">
               {page.file ? (
-                <span className="pages-updated">
+                <>
                   {uiText('pages.updated')}{' '}
                   <time dateTime={page.updatedAt}>{formatDateTime(page.updatedAt, format)}</time>{' '}
                   {updatedBy(page.source)}
-                </span>
+                </>
               ) : (
                 uiText('pages.file_gone')
               )}

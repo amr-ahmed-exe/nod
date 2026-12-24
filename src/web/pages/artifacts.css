@@ -165,13 +165,11 @@
   white-space: nowrap;
 }
 .artifacts-card-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
   color: var(--color-text-tertiary);
   font-size: var(--text-control);
   font-variant-numeric: tabular-nums;
+}
+.artifacts-card-meta time {
   white-space: nowrap;
 }
 .artifacts-grid.is-list {
@@ -263,10 +261,6 @@
 .pages-history li[aria-current] {
   color: var(--color-text);
   font-weight: 500;
-}
-.pages-updated {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .pages-archived {
   margin-bottom: 12px;
