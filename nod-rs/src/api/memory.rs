@@ -1753,6 +1753,7 @@ fn memory_view(store: &Store, owner: &str, agent: Option<&str>) -> Value {
         } else {
             builtin::list(store, &skills.iter().map(|skill| skill.name.clone()).collect::<Vec<_>>())
         },
+        "upkeepNeedsModel": agent.is_none() && settings.saving && crate::llm::only_opencode(store),
         "maintenanceFailure": if agent.is_some() {
             Value::Null
         } else {

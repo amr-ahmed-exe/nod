@@ -1240,6 +1240,7 @@
   "common.archived_2": "Archived",
   "common.nods": "Nod’s memory",
   "memory.memory": "Memory maintenance failed {format}: {message}",
+  "memory.needs_model": "Memory upkeep needs a model besides OpenCode, so it is paused. Your chats go on as usual.",
   "memory.save": "Save memories from chats",
   "memory.nod": "Nod saves facts, preferences and skills from your chats and uses them later.",
   "memory.include": "Include sensitive topics",

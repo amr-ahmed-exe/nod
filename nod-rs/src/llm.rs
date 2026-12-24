@@ -2548,6 +2548,17 @@ pub fn can_answer_once(store: &Store, selection: &Value) -> bool {
         .is_ok_and(|candidate| candidate.provider != crate::opencode::PROVIDER)
 }
 
+pub fn only_opencode(store: &Store) -> bool {
+    let state = crate::api::models_state(store);
+    crate::opencode::chosen(&state, &state["selection"])
+        && !state["backups"].as_array().is_some_and(|backups| {
+            backups
+                .iter()
+                .take(3)
+                .any(|backup| can_answer_once(store, backup))
+        })
+}
+
 pub fn complete_with_selection(
     store: &Store,
     primary_override: Option<&Value>,

@@ -2378,6 +2378,7 @@ export function Memory({
       </h2>
       {memoryDocument.picker(locked)}
       {settingError && <Notice>{settingError}</Notice>}
+      {view?.upkeepNeedsModel && <p className="memory-hint">{uiText('memory.needs_model')}</p>}
       {view?.maintenanceFailure && (
         <Notice>
           {uiText('memory.memory', {
