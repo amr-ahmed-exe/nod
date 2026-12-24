@@ -2,7 +2,8 @@ import { useId, useState } from 'react';
 import type { JobCompaniesView, JobPerson } from '../../shared/job-companies';
 import { Button, Field, Input, Notice } from '../components/ui';
 import { usePageData } from '../hooks/use-page-data';
-import { errorMessage, post } from '../lib/api';
+import { post } from '../lib/api';
+import { refusal } from '../lib/refusal';
 import { uiText } from '../lib/chat-language';
 
 const everyCompany = '/api/jobs/companies?limit=100000';
@@ -63,7 +64,7 @@ function AddPersonForm({
             }),
           );
         } catch (cause) {
-          setError(errorMessage(cause));
+          setError(refusal(cause));
           setBusy(false);
         }
       }}

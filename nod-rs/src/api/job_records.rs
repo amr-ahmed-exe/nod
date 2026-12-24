@@ -26,14 +26,15 @@ fn delete(ctx: &Ctx, kind: &str, id: &str) -> Reply {
     let _postings = import_guard();
     let collection = format!("job_{kind}");
     let Some(record) = jobs::owned_get(store, &collection, owner, id) else {
-        return Reply::error(404, "This is no longer there. Reload the page.");
+        return Reply::coded(404, "job_gone", "This is no longer there. Reload the page.");
     };
     let removed = match kind {
         "people" => remove_people(store, owner, &[record]),
         "postings" => remove_postings(store, owner, &[record]),
         _ if jobs::apply_chat_busy(store, owner, &record) => {
-            return Reply::error(
+            return Reply::coded(
                 409,
+                "job_apply_chat_open",
                 "The apply chat for this company is still open. Tell Nod there to stop, then delete the company.",
             );
         }
@@ -233,14 +234,15 @@ fn add_person(ctx: &Ctx) -> Reply {
         format!("https://{link}")
     };
     let Some(slug) = profile_slug(&link) else {
-        return Reply::error(
+        return Reply::coded(
             400,
+            "job_not_profile_link",
             "That isn't a LinkedIn profile link. Copy it from the person's profile, such as https://www.linkedin.com/in/example-name.",
         );
     };
     let (company, company_id) = (field("company"), field("companyId"));
     if company.is_empty() == company_id.is_empty() {
-        return Reply::error(400, "Enter the company they work at.");
+        return Reply::coded(400, "job_company_needed", "Enter the company they work at.");
     }
     let status = match field("status") {
         "" => "invited",
@@ -263,12 +265,14 @@ fn add_person(ctx: &Ctx) -> Reply {
         )
         .map(|company| text(&company, "name"))
         .unwrap_or_default();
-        return Reply::error(
+        let status = text(&person, "status");
+        return Reply::json(
             409,
-            format!(
-                "{name} is already in your list, at {at} ({}). Change them there.",
-                text(&person, "status")
-            ),
+            json!({
+                "error": format!("{name} is already in your list, at {at} ({status}). Change them there."),
+                "code": "job_person_known",
+                "values": { "name": name, "company": at, "status": status }
+            }),
         );
     }
     let mut entry = json!({ "profileUrl": link, "name": field("name"), "status": status });
@@ -277,11 +281,11 @@ fn add_person(ctx: &Ctx) -> Reply {
     } else if jobs::owned_get(ctx.store, "job_companies", ctx.owner, company_id).is_some() {
         entry["companyId"] = json!(company_id);
     } else {
-        return Reply::error(404, "Company not found.");
+        return Reply::coded(404, "job_company_gone", "Company not found.");
     }
     let saved = match update_people(ctx.store, ctx.owner, &json!({ "people": [entry] })) {
         Ok(saved) => saved,
-        Err(error) => return Reply::error(400, error),
+        Err(error) => return jobs::refused((400, error)),
     };
     ctx.live.notify("jobs");
     ctx.refresh();

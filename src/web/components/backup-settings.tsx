@@ -11,7 +11,8 @@ import {
   DialogTitle,
   Notice,
 } from './ui';
-import { api, errorMessage } from '../lib/api';
+import { api } from '../lib/api';
+import { refusal, refusalText, type Refusal } from '../lib/refusal';
 import { usePageData } from '../hooks/use-page-data';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
@@ -21,14 +22,15 @@ export type Backups = {
   enabled?: boolean;
   running?: boolean;
   backups?: { id: string; createdAt: string; kind: string; bytes: number }[];
-  failure?: { message: string; dismissed: boolean } | null;
-  restore?: { ok: boolean; message: string | null; dismissed: boolean } | null;
+  failure?: (Refusal & { dismissed: boolean }) | null;
+  restore?:
+    (Omit<Refusal, 'message'> & { ok: boolean; message: string | null; dismissed: boolean }) | null;
 };
 
 export const backupsPath = '/api/backups';
 
-export const failedText = (key: 'backup.failed' | 'backup.restore_failed', reason: string) =>
-  uiText(key, { reason: `\u2068${reason}\u2069` });
+export const failedText = (key: 'backup.failed' | 'backup.restore_failed', reason: Refusal) =>
+  uiText(key, { reason: `\u2068${refusalText(reason)}\u2069` });
 
 export function BackupSettings() {
   useInterfaceLanguage();
@@ -55,7 +57,7 @@ export function BackupSettings() {
       const saved = await api<Backups>(path, { method, body: JSON.stringify(body) });
       update(() => saved);
     } catch (failure) {
-      setError(errorMessage(failure));
+      setError(refusal(failure));
     } finally {
       setBusy(false);
     }
@@ -74,7 +76,7 @@ export function BackupSettings() {
       <p className="field-hint">
         {backups[0] ? uiText('backup.last', { backup: label(backups[0]) }) : uiText('backup.none')}
       </p>
-      {data.failure && <Notice>{failedText('backup.failed', data.failure.message)}</Notice>}
+      {data.failure && <Notice>{failedText('backup.failed', data.failure)}</Notice>}
       <div className="account-settings-actions">
         <Button
           variant="outline"

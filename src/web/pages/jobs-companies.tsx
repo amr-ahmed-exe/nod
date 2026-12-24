@@ -22,6 +22,7 @@ import { Button, Loading, Notice } from '../components/ui';
 import { Checkbox } from '../components/check-controls';
 import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage, post } from '../lib/api';
+import { refusal } from '../lib/refusal';
 import { copyContent } from '../lib/clipboard';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
@@ -370,7 +371,7 @@ function DraftBox({
     try {
       await work();
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(refusal(cause));
     } finally {
       setBusy(false);
       onChanged();
@@ -526,7 +527,7 @@ function PersonCard({
     try {
       await api(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(refusal(cause));
     } finally {
       setBusy(false);
       onChanged();
@@ -772,7 +773,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
           text: uiText('jobs.chat_failed', { error: result.apply.error }),
         });
     } catch (cause) {
-      setMessage({ kind: 'error', text: errorMessage(cause) });
+      setMessage({ kind: 'error', text: refusal(cause) });
     } finally {
       setBusy(false);
       refresh();
@@ -788,7 +789,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
       });
       data.update(() => result);
     } catch (cause) {
-      setMessage({ kind: 'error', text: errorMessage(cause) });
+      setMessage({ kind: 'error', text: refusal(cause) });
     } finally {
       setBusy(false);
       refresh();
@@ -802,7 +803,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
       data.update(() => result);
       setMessage({ kind: 'success', text: done });
     } catch (cause) {
-      setMessage({ kind: 'error', text: errorMessage(cause) });
+      setMessage({ kind: 'error', text: refusal(cause) });
     } finally {
       setBusy(false);
       refresh();
@@ -816,7 +817,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
       if (listPath) void pageDataCache.refresh(listPath, true);
       onBack();
     } catch (cause) {
-      setMessage({ kind: 'error', text: errorMessage(cause) });
+      setMessage({ kind: 'error', text: refusal(cause) });
       setBusy(false);
     }
   };

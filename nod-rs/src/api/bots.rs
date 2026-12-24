@@ -797,7 +797,7 @@ pub fn conversation_section(
             !hidden.contains(&text(message, "id"))
                 && message.get("hiddenAt").is_none_or(Value::is_null)
                 && !text(message, "text").trim().is_empty()
-                && !text(message, "streamId").starts_with("model-failure:")
+                && super::chat::is_model_reply(message)
         });
     let samples =
         json!({ "owner": language_sample(owner, true), "nod": language_sample(nod, false) });
@@ -1355,7 +1355,7 @@ fn recent_bot_excerpts(store: &Store, bot: &Value, limit: usize) -> Vec<String> 
         .filter(|m| {
             let role = text(m, "role");
             (role == "user" || role == "assistant")
-                && !text(m, "streamId").starts_with("model-failure:")
+                && super::chat::is_model_reply(m)
                 && !text(m, "text").trim().is_empty()
         })
         .collect();
