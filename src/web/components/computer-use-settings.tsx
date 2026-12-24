@@ -54,7 +54,10 @@ export function ComputerUseSettings() {
         </Button>
       </section>
     ) : null;
-  if (!data.available) return null;
+  if (!data.available)
+    return data.platform === 'win32' ? null : (
+      <p className="field-hint">{uiText('computer.windows_only')}</p>
+    );
 
   async function save(request: () => Promise<Status>) {
     setBusy(true);
