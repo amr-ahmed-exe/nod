@@ -102,10 +102,11 @@ export type DesktopFileResult = { name: string; saved: boolean; note?: string };
 export type DesktopFileSaved =
   { ok: true; key: string; name: string } | { ok: false; message: string };
 
-type DesktopWindow = Window & {
+export type DesktopWindow = Window & {
   nodDesktop?: {
     fileAction?(id: string, action: 'save' | 'open' | 'show'): Promise<DesktopFileResult>;
     onFileSaved?(listener: (saved: DesktopFileSaved) => void): () => void;
+    notifyReply?(body: string): Promise<unknown>;
     protocolVersion?: number;
     mode?: 'local' | 'remote';
     localRuntime?: LocalRuntime;

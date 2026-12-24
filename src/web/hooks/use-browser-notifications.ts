@@ -8,9 +8,16 @@ import {
   subscribeBrowserNotifications,
   watchBrowserNotificationFocus,
 } from '../lib/browser-notifications';
-import { desktopSettingsAvailable } from '../lib/desktop';
+import { uiText } from '../lib/chat-language';
+import { desktopSettingsAvailable, type DesktopWindow } from '../lib/desktop';
 import { sessionStore } from '../lib/session';
 import { usePageData } from './use-page-data';
+
+function notifyDesktopReply() {
+  void (window as DesktopWindow).nodDesktop
+    ?.notifyReply?.(uiText('settings.nod_has'))
+    .catch(() => {});
+}
 
 export function useBrowserNotifications(ownerId: string, state: AppState | null) {
   const { data: preferences } = usePageData<AccountPreferences>('/api/preferences');
@@ -56,7 +63,7 @@ export function useBrowserNotifications(ownerId: string, state: AppState | null)
     };
   }, [scope, ownerId]);
   useEffect(() => {
-    if (!state || desktopSettingsAvailable()) return;
+    if (!state) return;
     let newest;
     for (const message of state.messages) {
       if (scope.initialized && !scope.seen.has(message.id) && message.role === 'assistant')
@@ -65,6 +72,10 @@ export function useBrowserNotifications(ownerId: string, state: AppState | null)
     }
     scope.initialized = true;
     while (scope.seen.size > 1000) scope.seen.delete(scope.seen.values().next().value!);
+    if (desktopSettingsAvailable()) {
+      if (newest && preferences && !browserNotificationQuietTime(preferences)) notifyDesktopReply();
+      return;
+    }
     if (!browserNotificationStatus(ownerId).enabled) scope.pending = undefined;
     else if (newest) scope.pending = newest;
     if (!scope.pending || !preferences) return;
@@ -95,7 +106,7 @@ export function useBrowserNotifications(ownerId: string, state: AppState | null)
     .map((bot) => `${bot.id}=${bot.latestReply!.at}`)
     .join();
   useEffect(() => {
-    if (!state || desktopSettingsAvailable()) return;
+    if (!state) return;
     const latest = new Map(
       (state.bots ?? []).flatMap((bot) =>
         bot.latestReply ? [[bot.id, bot.latestReply.at] as const] : [],
@@ -104,7 +115,13 @@ export function useBrowserNotifications(ownerId: string, state: AppState | null)
     const previous = botReplies.current;
     if (previous && !preferences) return;
     botReplies.current = latest;
-    if (!previous || !browserNotificationStatus(ownerId).enabled) return;
+    if (!previous) return;
+    if (desktopSettingsAvailable()) {
+      const newer = [...latest].some(([botId, at]) => (previous.get(botId) ?? '') < at);
+      if (newer && preferences && !browserNotificationQuietTime(preferences)) notifyDesktopReply();
+      return;
+    }
+    if (!browserNotificationStatus(ownerId).enabled) return;
     const consentGeneration = scope.consentGeneration;
     const isCurrent = () =>
       scope.active &&

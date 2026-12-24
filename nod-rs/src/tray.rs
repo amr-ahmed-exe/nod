@@ -36,6 +36,7 @@ mod platform {
     const WM_SHOW_BALLOON: u32 = WM_USER + 44;
 
     const NO_NOTIFICATION_SOUND: u32 = 0x10;
+    const BALLOON_CLICKED: u32 = WM_USER + 5;
 
     const IDM_OPEN: usize = 1001;
     const IDM_UPDATE: usize = 1002;
@@ -97,7 +98,7 @@ mod platform {
         match msg {
             WM_TRAY => {
                 let mouse_msg = (lparam & 0xFFFF) as u32;
-                if mouse_msg == WM_LBUTTONUP || mouse_msg == WM_LBUTTONDBLCLK {
+                if matches!(mouse_msg, WM_LBUTTONUP | WM_LBUTTONDBLCLK | BALLOON_CLICKED) {
                     if let Some(shared) = SHARED.get() {
                         (shared.callback)(TrayAction::ShowWindow);
                     }

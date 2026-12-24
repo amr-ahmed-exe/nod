@@ -16,7 +16,7 @@ const DEFAULT_LATE_SECONDS: u64 = 10 * 60;
 const MIN_LATE_SECONDS: u64 = 60;
 const MAX_LATE_SECONDS: u64 = 6 * 60 * 60;
 const SKIPPED_LIMIT: usize = 100;
-const RUN_CAP_MINUTES: i64 = 30;
+pub(super) const RUN_CAP_MINUTES: i64 = 30;
 const PAUSE_GAP_SECONDS: i64 = 60;
 const PREVIOUS_RUNS: i64 = 10;
 const PREVIOUS_RESULT_CHARS: usize = 2_000;
@@ -24,7 +24,7 @@ const SEEN_CHARS: usize = 300;
 pub const RESTART_CAUSE: &str =
     "It stopped partway because Nod was closed or restarted while it was running";
 const LEASE_CAUSE: &str = "It stopped partway because Nod lost the worker that was running it";
-const CAP_CAUSE: &str = "It reached the 30-minute limit for one run and was stopped";
+pub(super) const CAP_CAUSE: &str = "It reached the 30-minute limit for one run and was stopped";
 const SLEEP_CAUSE: &str = "It stopped partway because Nod was paused for more than a minute, usually because this computer went to sleep";
 const PAUSE_CAUSE: &str = "It stopped partway because Nod was paused for more than a minute";
 pub const FIRST_BRIEF_KEY: &str = "first-brief";

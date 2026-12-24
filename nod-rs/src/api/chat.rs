@@ -4238,6 +4238,7 @@ where
                     tool: tool_name,
                     input: &args,
                     owner_in_nod: owner_started
+                        && bot_id == bots::MAIN_BOT_ID
                         && !is_schedule_run
                         && !task_session
                         && !limited
@@ -4429,6 +4430,7 @@ where
             store,
             live,
             thread,
+            turn_id,
             bot_id,
             owner_prompt,
             limited,
@@ -4439,6 +4441,7 @@ where
                 store,
                 live,
                 thread,
+                turn_id,
                 bot_id,
                 owner_prompt,
                 limited,

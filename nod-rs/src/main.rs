@@ -226,6 +226,7 @@ mod desktop_app {
         WindowAction(WindowCommand),
         SetDarkChrome(bool),
         ShowWindow,
+        NotifyReply(String),
         TrayCheckUpdates,
         TrayRestartToUpdate,
         QuitApp,
@@ -827,6 +828,16 @@ mod desktop_app {
                 window.set_visible(true);
                 window.set_focus();
             }
+            Event::UserEvent(BridgeEvent::NotifyReply(body)) => {
+                let preferences = shutdown_runtime.get_preferences();
+                let on = |key: &str| preferences.get(key).and_then(Value::as_bool).unwrap_or(false);
+                if let Some(tray) = loop_tray.as_ref()
+                    && !window.is_focused()
+                    && on("notifications")
+                {
+                    tray.show_notification("Nod", &body, on("notificationSound"));
+                }
+            }
             Event::UserEvent(BridgeEvent::TrayCheckUpdates) => {
                 loop_updater.trigger_check(true);
             }
@@ -1134,6 +1145,19 @@ mod desktop_app {
                 let _ = proxy.send_event(BridgeEvent::WindowAction(WindowCommand::Close));
                 Ok(json!({ "ok": true }))
             }
+            "desktop:notify-reply" => {
+                let body: String = args
+                    .first()
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .take(200)
+                    .collect();
+                if !body.is_empty() {
+                    let _ = proxy.send_event(BridgeEvent::NotifyReply(body));
+                }
+                Ok(json!({ "ok": true }))
+            }
             "desktop:window-drag" => {
                 let _ = proxy.send_event(BridgeEvent::WindowAction(WindowCommand::Drag));
                 Ok(json!({ "ok": true }))
@@ -1403,6 +1427,7 @@ mod desktop_app {
     toggleMaximizeWindow: function() {{ return invoke('desktop:window-toggle-maximize', []); }},
     closeWindow: function() {{ return invoke('desktop:window-close', []); }},
     dragWindow: function() {{ return invoke('desktop:window-drag', []); }},
+    notifyReply: function(body) {{ return invoke('desktop:notify-reply', [body]); }},
     dragResizeWindow: function(direction) {{ return invoke('desktop:window-resize', [direction || '']); }},
     getWindowState: function() {{ return invoke('desktop:window-state', []); }},
     onWindowState: function(fn) {{ return subscribe('nod:window-state', fn); }},
