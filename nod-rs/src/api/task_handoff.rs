@@ -305,7 +305,7 @@ fn settled(store: &Store, id: &str) -> bool {
     })
 }
 
-fn derived_id(seed: &str) -> String {
+pub(super) fn derived_id(seed: &str) -> String {
     let digest = sha256_hex(seed.as_bytes());
     format!(
         "{}-{}-{}-{}-{}",

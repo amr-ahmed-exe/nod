@@ -168,6 +168,10 @@ impl Reply {
         Self::json(status, json!({ "error": message.into() }))
     }
 
+    pub fn coded(status: u16, code: &str, message: impl Into<String>) -> Self {
+        Self::json(status, json!({ "error": message.into(), "code": code }))
+    }
+
     pub fn text(status: u16, body: String, content_type: &'static str) -> Self {
         Self {
             status,

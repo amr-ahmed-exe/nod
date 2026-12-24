@@ -12,6 +12,7 @@ import { Button, Field, Input, Loading, Notice } from '../components/ui';
 import { Switch } from '../components/check-controls';
 import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage, post } from '../lib/api';
+import { refusal } from '../lib/refusal';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { DeleteButton, JobSearch, useKept } from './jobs-list';
@@ -109,7 +110,7 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
       await send(`/api/jobs/postings/${posting.id}`, method, body);
       onChanged();
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(refusal(cause));
       onChanged();
     } finally {
       setBusy(false);

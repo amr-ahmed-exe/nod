@@ -34,10 +34,10 @@ export function BackupNotice() {
           <p>
             {restore.ok
               ? uiText('backup.restored')
-              : failedText('backup.restore_failed', restore.message ?? '')}
+              : failedText('backup.restore_failed', { ...restore, message: restore.message ?? '' })}
           </p>
         )}
-        {failure && <p>{failedText('backup.failed', failure.message)}</p>}
+        {failure && <p>{failedText('backup.failed', failure)}</p>}
         {error && <p role="alert">{error}</p>}
         <div className="desktop-update-toast-actions">
           <Button type="button" size="sm" onClick={() => void close()}>

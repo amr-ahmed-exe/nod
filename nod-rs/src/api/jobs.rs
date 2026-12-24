@@ -2818,11 +2818,7 @@ pub(super) fn mark_no_luck(
     };
     let current_revision = int_field(&company, "revision").unwrap_or(0);
     if choice.marked != Some(true) && choice.revision != Some(current_revision) {
-        return Err((
-            409,
-            "This company changed since you loaded it. Reload it, then make your choice again."
-                .to_string(),
-        ));
+        return Err((409, COMPANY_CHANGED.to_string()));
     }
     let status = match choice.marked {
         Some(true) => "no_luck",
@@ -2860,8 +2856,8 @@ fn set_company_no_luck(ctx: &Ctx, id: &str) -> Reply {
         Ok(id) => id,
         Err(reply) => return reply,
     };
-    if let Err((status, error)) = mark_no_luck(ctx.store, ctx.owner, &id, &choice, "owner") {
-        return Reply::error(status, error);
+    if let Err(failure) = mark_no_luck(ctx.store, ctx.owner, &id, &choice, "owner") {
+        return refused(failure);
     }
     let apply = if choice.marked == Some(true) {
         super::job_apply::continue_or_start(ctx, &id)
@@ -3078,6 +3074,25 @@ fn rewritten(store: &Store, owner: &str, languages: &[String]) {
     }
 }
 
+const COMPANY_CHANGED: &str =
+    "This company changed since you loaded it. Reload it, then make your choice again.";
+const PERSON_CHANGED: &str =
+    "This person changed since you loaded the company. Reload it, then make your change again.";
+
+pub(super) fn refused((status, error): job_openings::Failure) -> Reply {
+    let code = match error.as_str() {
+        job_openings::CLOSED_POSTING => "job_closed",
+        job_openings::WRONG_POSTING => "job_wrong_posting",
+        COMPANY_CHANGED => "job_company_changed",
+        PERSON_CHANGED => "job_person_changed",
+        "Company not found." => "job_company_gone",
+        "Person not found." => "job_person_gone",
+        "That company name can't be tracked; use the employer's real name." => "job_company_name",
+        _ => return Reply::error(status, error),
+    };
+    Reply::coded(status, code, error)
+}
+
 pub(super) fn choose_opening(
     store: &Store,
     owner: &str,
@@ -3160,8 +3175,8 @@ fn set_company_opening(ctx: &Ctx, id: &str) -> Reply {
         Ok(id) => id,
         Err(reply) => return reply,
     };
-    if let Err((status, error)) = choose_opening(ctx.store, ctx.owner, &id, choice.as_ref()) {
-        return Reply::error(status, error);
+    if let Err(failure) = choose_opening(ctx.store, ctx.owner, &id, choice.as_ref()) {
+        return refused(failure);
     }
     notify_jobs(ctx);
     Reply::ok(get_company_view(ctx.store, ctx.owner, &id))
@@ -3237,14 +3252,11 @@ pub(super) fn update_person(ctx: &Ctx, id: &str, replace_edits: bool) -> Reply {
         Err(reply) => return reply,
     };
     let Some(current) = owned_get(ctx.store, "job_people", ctx.owner, &id) else {
-        return Reply::error(404, "Person not found.");
+        return refused((404, "Person not found.".to_string()));
     };
     let current_revision = int_field(&current, "revision").unwrap_or(0);
     if revision != current_revision {
-        return Reply::error(
-            409,
-            "This person changed since you loaded the company. Reload it, then make your change again.",
-        );
+        return refused((409, PERSON_CHANGED.to_string()));
     }
     let next_status = status.clone().unwrap_or_else(|| person_status(&current));
     let status_changed = next_status != person_status(&current);
@@ -3261,7 +3273,7 @@ pub(super) fn update_person(ctx: &Ctx, id: &str, replace_edits: bool) -> Reply {
             choice,
         ) {
             Ok(opening) => opening,
-            Err((status, error)) => return Reply::error(status, error),
+            Err(failure) => return refused(failure),
         };
         if opening_key(&current).as_ref() != Some(&opening) {
             updated["opening"] = opening.value();
@@ -5975,9 +5987,14 @@ mod tests {
         let posting = search.job(&second, "Analyst", 4.0, "full");
         search.set("job_companies", &second, "applySessionId", json!("chat"));
         search.set("job_companies", &second, "applyStartedAt", json!(iso_now()));
-        assert_eq!(post(&keep, "merge", json!({ "from": second })).status, 409);
+        let busy = post(&keep, "merge", json!({ "from": second })).body;
+        assert_eq!(busy["code"], json!("job_merge_apply_chat"));
+        assert_eq!(busy["values"]["name"], json!("Second Example"));
         search.set("job_companies", &second, "applySessionId", Value::Null);
-        assert_eq!(post(&keep, "merge", json!({ "from": keep })).status, 400);
+        assert_eq!(
+            post(&keep, "merge", json!({ "from": keep })).body["code"],
+            json!("job_merge_same")
+        );
         search.set("job_companies", &second, "owner", json!("other"));
         assert_eq!(post(&keep, "merge", json!({ "from": second })).status, 404);
         search.set("job_companies", &second, "owner", json!(crate::api::OWNER));
@@ -6017,7 +6034,7 @@ mod tests {
             search.request("DELETE", &format!("/api/jobs/{kind}/{id}"), Value::Null)
         };
         assert_eq!(delete("postings", &posting).status, 200);
-        assert_eq!(delete("postings", &posting).status, 404);
+        assert_eq!(delete("postings", &posting).body["code"], json!("job_gone"));
         assert!(search.store.all("job_posting_links").is_empty());
         let left = search.store.all("job_people").remove(0);
         assert!(!left.to_string().contains(&posting), "{left}");
@@ -6040,7 +6057,10 @@ mod tests {
             "applyStartedAt",
             json!(iso_now()),
         );
-        assert_eq!(delete("companies", &company).status, 409);
+        assert_eq!(
+            delete("companies", &company).body["code"],
+            json!("job_apply_chat_open")
+        );
         search.set("job_companies", &company, "applySessionId", Value::Null);
         search.set("job_people", &person, "owner", json!("other"));
         assert_eq!(delete("people", &person).status, 404);
@@ -6084,13 +6104,27 @@ mod tests {
             "profileUrl": "https://www.linkedin.com/in/robin-example",
             "companyId": added.body["companyId"]
         }));
-        assert_eq!(again.status, 409);
-        for body in [
-            json!({ "profileUrl": "https://example.test/in/x", "company": "Form Example" }),
-            json!({ "profileUrl": "https://www.linkedin.com/in/kim-example" }),
-            json!({ "profileUrl": "https://www.linkedin.com/in/kim-example", "company": "Confidential" }),
+        assert_eq!(again.body["code"], json!("job_person_known"));
+        assert_eq!(again.body["values"]["status"], json!("accepted"));
+        for (body, code) in [
+            (
+                json!({ "profileUrl": "https://example.test/in/x", "company": "Form Example" }),
+                "job_not_profile_link",
+            ),
+            (
+                json!({ "profileUrl": "https://www.linkedin.com/in/kim-example" }),
+                "job_company_needed",
+            ),
+            (
+                json!({ "profileUrl": "https://www.linkedin.com/in/kim-example", "company": "Confidential" }),
+                "job_company_name",
+            ),
         ] {
-            assert_eq!(add(body).status, 400);
+            let reply = add(body);
+            assert_eq!(
+                (reply.status, reply.body["code"].clone()),
+                (400, json!(code))
+            );
         }
         search.set(
             "job_companies",
@@ -6184,6 +6218,7 @@ mod tests {
         );
         let refused = search.change(&sigma, &ann, json!({ "opening": { "postingId": gone } }));
         assert_eq!(refused.status, 409, "{:?}", refused.body);
+        assert_eq!(refused.body["code"], json!("job_closed"));
         assert_eq!(
             search
                 .change(&sigma, &bob, json!({ "status": "accepted" }))

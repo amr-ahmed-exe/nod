@@ -106,7 +106,15 @@ export function ImageUpdate({
           )}
         </p>
       ) : (
-        <p>{uiText(failure ? 'shell.update_failed' : 'shell.old_missing')}</p>
+        <p>
+          {uiText(
+            !failure
+              ? 'shell.old_missing'
+              : failure.reason === 'same'
+                ? 'shell.update_none'
+                : 'shell.update_failed',
+          )}
+        </p>
       )}
       {failure && <p role="alert">{failureReason(failure)}</p>}
       {failure?.detail && (
@@ -165,7 +173,11 @@ export function PrivateBrowserSettings() {
   )
     return null;
   return (
-    <section className="account-region desktop-update-toast-content" role="status">
+    <section
+      className="account-region desktop-update-toast-content"
+      style={{ paddingBottom: 14 }}
+      role="status"
+    >
       <ImageUpdate runtime={runtime} />
     </section>
   );
