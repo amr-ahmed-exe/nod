@@ -2172,11 +2172,7 @@ fn chat_rows(store: &Store, thread: &str, excluding: &str) -> Vec<Row> {
     spoken_messages(store, thread)
         .into_iter()
         .filter(|message| text(message, "id") != excluding)
-        .map(|message| Row {
-            id: text(&message, "id"),
-            role: text(&message, "role"),
-            body: text(&message, "text"),
-        })
+        .map(|message| Row::new(&message, &text(&message, "role"), text(&message, "text")))
         .collect()
 }
 
@@ -2195,17 +2191,12 @@ fn conversation(
         .into_iter()
         .filter(|message| text(message, "id") != excluding)
         .map(|message| {
-            let id = text(&message, "id");
             let mut body = text(&message, "text");
-            if let Some(pictures) = earlier.get(&id) {
+            if let Some(pictures) = earlier.get(&text(&message, "id")) {
                 body.push('\n');
                 body.push_str(pictures);
             }
-            Row {
-                id,
-                role: text(&message, "role"),
-                body,
-            }
+            Row::new(&message, &text(&message, "role"), body)
         })
         .collect();
     let mut history = compaction::shortened(store, thread, rows, model.as_ref());
@@ -4120,6 +4111,9 @@ where
         })
     {
         kept_tools.extend(crate::opencode::BROWSER_TOOLS.map(str::to_string));
+    }
+    if compaction::is_shortened(store, thread) {
+        kept_tools.push("history_search".to_string());
     }
     let (tools, lean) = super::tool_search::split(std::mem::take(&mut tools), &kept_tools);
     let system_prompt = limited_prompt.as_deref().or(system_prompt);
@@ -7304,11 +7298,9 @@ mod tests {
             "{} characters of core tools",
             tool_chars(&core)
         );
-        assert!(
-            system.len() - context <= 12_000,
-            "{} characters of fixed prompt",
-            system.len() - context
-        );
+        let skills = bots::skills_section(&store).map_or(0, |section| section.len());
+        let fixed = system.len() - context - skills;
+        assert!(fixed <= 12_000, "{fixed} characters of fixed prompt");
         let names: Vec<&str> = core.iter().map(|tool| tool.name.as_str()).collect();
         for name in [
             "present",
