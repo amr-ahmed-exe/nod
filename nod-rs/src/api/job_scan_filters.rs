@@ -408,8 +408,26 @@ fn country(place: &str) -> Option<&'static (&'static str, &'static str, &'static
         .map(|(_, code)| *code);
     COUNTRIES.iter().find(|(known, name, _)| match code {
         Some(code) => *known == code,
-        None => fold(name) == place,
+        None => fold(name) == place || arabic_for(name, &place),
     })
+}
+
+fn arabic_for(key: &str, place: &str) -> bool {
+    ARABIC_PLACES
+        .get(key)
+        .is_some_and(|names| names.iter().any(|name| fold(name) == place))
+}
+
+fn region(place: &str) -> Option<&'static (&'static str, &'static str, &'static [&'static str])> {
+    country(place).or_else(|| {
+        arabic_for("Oman as a region", &fold(place))
+            .then(|| country("Oman"))
+            .flatten()
+    })
+}
+
+fn home_parts(home: &str) -> impl Iterator<Item = &str> {
+    home.split([',', '\u{60c}', '/', '\u{b7}', '|'])
 }
 
 fn unique(values: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -423,9 +441,8 @@ fn unique(values: impl IntoIterator<Item = String>) -> Vec<String> {
 pub(super) fn scan_places(regions: &[String], home: &str) -> Vec<String> {
     let found: Vec<_> = regions
         .iter()
-        .map(String::as_str)
-        .chain(home.split([',', '/', '\u{b7}', '|']))
-        .filter_map(country)
+        .filter_map(|place| region(place))
+        .chain(home_parts(home).filter_map(country))
         .collect();
     let wider = AREAS
         .iter()
@@ -462,13 +479,18 @@ pub(super) fn scan_location_filter(regions: &[String], home: &str) -> Value {
     let named: Vec<String> = regions
         .iter()
         .map(String::as_str)
-        .chain(home.split([',', '/', '\u{b7}', '|']))
+        .chain(home_parts(home))
         .map(fold)
+        .collect();
+    let typed: Vec<&str> = regions
+        .iter()
+        .filter_map(|place| region(place))
+        .map(|(code, _, _)| *code)
         .collect();
     let own: HashSet<&str> = COUNTRIES
         .iter()
         .filter(|(code, _, cities)| {
-            named.iter().any(|place| {
+            typed.contains(code) || named.iter().any(|place| {
                 country(place).is_some_and(|found| found.0 == *code)
                     || cities.iter().any(|city| fold(city) == *place)
                     || AREAS.iter().any(|(labels, list)| {
@@ -491,6 +513,17 @@ pub(super) fn scan_location_filter(regions: &[String], home: &str) -> Value {
         .filter(|(code, _, _)| !own.contains(code))
         .flat_map(|(_, name, cities)| std::iter::once(name).chain(cities.iter()))
         .map(|name| name.to_string())
+        .chain(
+            AREAS
+                .iter()
+                .flat_map(|(labels, _)| labels.iter())
+                .filter(|label| {
+                    !AREAS.iter().any(|(labels, list)| {
+                        labels.contains(label) && list.split(' ').any(|code| own.contains(code))
+                    })
+                })
+                .map(|label| label.to_string()),
+        )
         .chain(
             ALIASES
                 .iter()
@@ -651,6 +684,11 @@ mod tests {
             (&egypt, "MENA (Remote)", true),
             (&egypt, "Middle East, Remote", true),
             (&egypt, "Remote, Africa", true),
+            (&egypt, "Remote - Europe", false),
+            (&egypt, "Remote (LATAM)", false),
+            (&egypt, "APAC, Remote", false),
+            (&egypt, "Remote - GCC", false),
+            (&egypt, "Remote - Europe / EMEA", true),
             (&two, "Remote - Germany", true),
             (&two, "Remote, Egypt", true),
             (&two, "Remote - US", false),
@@ -665,6 +703,31 @@ mod tests {
                 .get("block")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_country_typed_in_arabic_is_recognised() {
+        let arabic: std::collections::HashMap<String, Vec<String>> =
+            serde_json::from_str(include_str!("../../assets/locale/ar/places.json")).unwrap();
+        for (name, city) in [
+            ("Egypt", "Cairo"),
+            ("Saudi Arabia", "Riyadh"),
+            ("United Arab Emirates", "Dubai"),
+            ("Qatar", "Doha"),
+            ("Kuwait", "Kuwait City"),
+            ("Bahrain", "Manama"),
+            ("Oman", "Muscat"),
+        ] {
+            let typed = arabic[name][0].clone();
+            assert!(scan_places(&[typed.clone()], "").contains(&city.to_string()), "{name}");
+            let filter = scan_location_filter(&[typed], "");
+            assert!(!passes(&filter, "Remote - Brazil"), "{name}");
+            assert!(passes(&filter, &format!("Remote - {city}")), "{name}");
+        }
+        let amman = arabic["Oman as a region"][0].clone();
+        let muscat = "Muscat".to_string();
+        assert!(scan_places(&[amman.clone()], "").contains(&muscat));
+        assert!(!scan_places(&[], &amman).contains(&muscat));
     }
 
     #[test]
