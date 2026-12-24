@@ -313,6 +313,19 @@ mod desktop_app {
         let _ = std::fs::write(port_file, port.to_string());
     }
 
+    fn record_engine_port(data: &std::path::Path, port: u16) -> std::io::Result<()> {
+        let folder = data.join("profiles").join("local");
+        std::fs::create_dir_all(&folder)?;
+        let record = serde_json::json!({
+            "port": port,
+            "pid": std::process::id(),
+            "executable": std::env::current_exe()?.to_string_lossy(),
+        });
+        let draft = folder.join("engine-port.tmp");
+        std::fs::write(&draft, record.to_string())?;
+        std::fs::rename(&draft, folder.join("engine-port.json"))
+    }
+
     pub fn show_startup_error(message: &str) {
         eprintln!("Nod could not start: {message}");
         #[cfg(target_os = "windows")]
@@ -454,6 +467,9 @@ mod desktop_app {
         )?;
         if opts.port == 0 {
             remember_desktop_port(&port_file, server.port);
+        }
+        if let Err(error) = record_engine_port(&db::data_directory(), server.port) {
+            eprintln!("Could not record Nod's address for a browser helper: {error}");
         }
 
         let event_loop = EventLoopBuilder::<BridgeEvent>::with_user_event().build();
@@ -1524,6 +1540,18 @@ mod desktop_app {
             assert_eq!(desktop_port("127.0.0.1", 4999, &file), 4999);
             std::fs::write(&file, "not a port").unwrap();
             assert_eq!(desktop_port("127.0.0.1", 0, &file), 0);
+            record_engine_port(&dir, 4321).unwrap();
+            record_engine_port(&dir, free).unwrap();
+            let record: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(dir.join("profiles/local/engine-port.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(record["port"], free);
+            assert_eq!(record["pid"], std::process::id());
+            assert_eq!(
+                record["executable"].as_str().map(std::path::Path::new),
+                std::env::current_exe().ok().as_deref()
+            );
             let _ = std::fs::remove_dir_all(dir);
         }
 

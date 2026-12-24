@@ -292,6 +292,7 @@ impl LocalServer {
 
         api::vault_key::install(&store)?;
         api::seed(store.as_ref());
+        api::job_openings::adopt(&store, api::OWNER);
         let live = Arc::new(Live::new());
         live.set_origin(origin.clone());
         api::chrome_browser::start_if_enabled(&store, &live);

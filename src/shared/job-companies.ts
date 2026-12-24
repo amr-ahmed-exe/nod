@@ -95,6 +95,26 @@ export const jobDraftStates = [
 ] as const;
 export type JobDraftState = (typeof jobDraftStates)[number];
 
+export type JobOpeningChoice =
+  { postingId: string } | { programme: string; track?: string } | { position: string };
+
+export type JobOpening = {
+  by: 'owner' | 'guess';
+  name: string;
+  choice: JobOpeningChoice;
+  url: string | null;
+  closed: boolean;
+  score: number | null;
+  quick: boolean;
+};
+
+export type JobOpeningOption = {
+  choice: JobOpeningChoice;
+  name: string;
+  score: number | null;
+  quick: boolean;
+};
+
 export type JobDraft = {
   text: string;
   raw: string;
@@ -108,6 +128,7 @@ export type JobDraft = {
   missing: string[];
   editedBy: 'owner' | 'nod' | null;
   at: string | null;
+  otherPosition: boolean;
 };
 
 export type JobCompany = {
@@ -152,6 +173,7 @@ export type JobPerson = {
   status: JobPersonStatus;
   statusAt: string | null;
   times: Partial<Record<JobPersonStatus, string>>;
+  opening: JobOpening | null;
   draft: string;
   draftRevision: number;
   draftInfo: JobDraft | null;
@@ -161,6 +183,8 @@ export type JobPerson = {
 };
 
 export type JobCompanyView = JobCompany & {
+  opening: JobOpening | null;
+  openings: JobOpeningOption[];
   people: JobPerson[];
   postings: JobPosting[];
   limits: JobLimits;

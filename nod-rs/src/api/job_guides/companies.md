@@ -10,6 +10,7 @@ When the owner says they invited, heard from or asked someone, save it with `job
 - A new person needs their `company`. Take it from the owner's words or the headline they shared; ask when it isn't clear. Use the `companyId` from `jobs companies` when the company is already there.
 - `status`: `invited` (the owner sent a connection request), `accepted`, `asked` (the owner sent the referral request), `replied`, `referred` or `declined`. Set `at` only when the owner says it happened earlier, such as "I invited her on Monday".
 - A status earlier than the saved one is refused, and nothing in that call is saved. Tell the owner where the person already is. Send `undo: true` with the earlier status only when the owner says the later one was a mistake: it clears the later dates, the follow-up and the prepared message.
+- `opening` is what the owner will ask this person about: `{postingId}` of a posting at that company, `{programme, track}`, or `{position}` for a job Nod doesn't have. Send it whenever the owner names the job. Without it Nod takes the owner's choice for that company, or guesses.
 - Send several people in one call when the owner lists them.
 
 After saving someone in a chat with the owner, read `jobs mail_status`; when its `offer` is true, offer the Job mail schedule as `jobs guide {topic: "mail"}` describes, and when `reportOffer` is true, the Weekly job report as `jobs guide {topic: "weekly"}` describes.
