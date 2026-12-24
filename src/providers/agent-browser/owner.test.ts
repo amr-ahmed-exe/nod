@@ -41,7 +41,7 @@ const page = 'https://example.com/';
 
 type Watch = Awaited<ReturnType<typeof watchBrowser>>;
 
-async function harness(options: { failAttach?: string } = {}) {
+async function harness(options: { failAttach?: string; publicOnly?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'nod-owner-'));
   const socketDir = join(root, 'sockets');
   await mkdir(socketDir);
@@ -131,7 +131,7 @@ async function harness(options: { failAttach?: string } = {}) {
     daemonCommand: daemonCommand as never,
     watch: watch as never,
     viewport: { width: 1440, height: 900 },
-    privateNetwork: true,
+    privateNetwork: !options.publicOnly,
   });
   return {
     root,
@@ -287,6 +287,16 @@ describe('an element ref written as the snapshot shows it', () => {
     await computer.act('thread-a', { action: 'open', url: page });
     await computer.act('thread-a', { action: 'click', selector: '[ref=e7]' });
     expect(daemon.find(({ request }) => request.action === 'click')?.request.selector).toBe('@e7');
+  });
+});
+
+describe('opening a private address', () => {
+  it('names the rule that refused it and leaves the browser alone', async () => {
+    const { computer, daemon } = await ready({ publicOnly: true });
+    await expect(
+      computer.act('thread-a', { action: 'open', url: 'https://127.0.0.1/' }),
+    ).rejects.toMatchObject({ code: 'browser_address_refused' });
+    expect(daemon).toEqual([]);
   });
 });
 

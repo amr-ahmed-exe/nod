@@ -277,6 +277,12 @@ fn build_action(method: &str, args: &[Value]) -> Result<Value, String> {
             method
         }
         "press" => {
+            if args.get(1).is_some_and(Value::is_string) {
+                return Err(
+                    "press takes only a key, such as page.press('Enter'), and sends it to the focused control. Click or fill the control first."
+                        .to_string(),
+                );
+            }
             step.insert("key".into(), json!(text_argument(args, 0, "key")?));
             keep_number(&mut step, &options(args, 1), "waitMs");
             "press"
@@ -1025,6 +1031,14 @@ docker.close();
         );
         assert!(!ran.is_error, "{}", ran.content);
         assert_eq!(acted, ["click #one", "fill #two"]);
+
+        let (ran, acted) = quick("await page.press('searchbox', 'Enter');");
+        assert!(
+            ran.content.contains("press takes only a key"),
+            "{}",
+            ran.content
+        );
+        assert!(acted.is_empty());
     }
 
     #[test]

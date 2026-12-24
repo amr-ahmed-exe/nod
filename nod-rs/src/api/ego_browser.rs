@@ -83,6 +83,16 @@ pub fn stop_thread(thread: &str) {
     }
 }
 
+#[cfg(test)]
+pub fn begin(thread: &str) {
+    with_job(thread, |_| {});
+}
+
+pub fn forget(thread: &str) {
+    stop_thread(thread);
+    jobs().remove(thread);
+}
+
 fn stop_all() {
     for job in jobs().values() {
         for flag in &job.running {
