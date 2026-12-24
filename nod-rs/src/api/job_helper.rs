@@ -1,5 +1,5 @@
 use super::job_openings;
-use super::jobs;
+use super::{job_companies, jobs};
 use super::{Ctx, Reply, text};
 use crate::db::Store;
 use crate::runtime::RuntimeManager;

@@ -208,24 +208,28 @@ fn merge(store: &Store, owner: &str, mut keep: Value, from: &str) -> Result<(), 
         store.put_once("job_events", &moved, &event).map_err(failed)?;
         store.try_delete("job_events", &started).map_err(failed)?;
     }
-    let mut take = |fields: &[&str]| {
-        for field in fields {
-            keep[*field] = gone[*field].clone();
-        }
-    };
+    let mut taken: Vec<&str> = Vec::new();
     if matches!(text(&keep, "status").as_str(), "" | "auto") {
-        take(&["status", "noLuckAt", "noLuckBy"]);
+        taken.extend(["status", "noLuckAt", "noLuckBy"]);
     }
     if text(&keep, "applySessionId").is_empty() {
-        take(&["applySessionId", "applyStartedAt", "applyBy", "applyResumeAt"]);
+        taken.extend([
+            "applySessionId",
+            "applyStartedAt",
+            "applyBy",
+            "applyResumeAt",
+        ]);
     }
     if text(&gone, "outcomeAt") > text(&keep, "outcomeAt") {
-        take(&["outcome", "outcomeAt"]);
+        taken.extend(["outcome", "outcomeAt"]);
     }
-    for field in ["careersUrl", "opening"] {
-        if keep[field].is_null() {
-            take(&[field]);
-        }
+    taken.extend(
+        ["careersUrl", "opening"]
+            .into_iter()
+            .filter(|field| keep[*field].is_null()),
+    );
+    for field in taken {
+        keep[field] = gone[field].clone();
     }
     let mut origins = list(&keep, "applyOrigins");
     origins.extend(list(&gone, "applyOrigins"));

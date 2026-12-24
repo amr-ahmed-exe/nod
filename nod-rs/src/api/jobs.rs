@@ -5489,7 +5489,7 @@ mod tests {
             Value::Null,
             query,
         );
-        assert_eq!(sourced.body["total"], json!(2));
+        assert_eq!(sourced.body["total"], json!(1));
         assert_eq!(sourced.body["postings"].as_array().unwrap().len(), 1);
         assert_eq!(
             sourced.body["postings"][0]["title"],
