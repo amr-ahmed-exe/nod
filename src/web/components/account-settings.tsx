@@ -20,6 +20,7 @@ import { CommandsSettings } from './commands-settings';
 import { ApprovalCheckSettings } from './approval-check-settings';
 import { LocalFilesSettings } from './local-files-settings';
 import { ComputerUseSettings } from './computer-use-settings';
+import { PrivateBrowserSettings } from './image-update';
 import { ChromeBrowserSettings } from './chrome-browser-settings';
 import { CliToolsSettings } from './cli-tools-settings';
 import { EgoBrowserSettings } from './ego-browser-settings';
@@ -412,6 +413,7 @@ export function AccountSettings({
                   <h2 id={`${id}-computer`} tabIndex={-1}>
                     {uiText('common.computer')}
                   </h2>
+                  <PrivateBrowserSettings />
                   <ComputerUseSettings />
                   <ChromeBrowserSettings />
                   <EgoBrowserSettings />
