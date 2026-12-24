@@ -96,9 +96,10 @@ The profile, the database and the private computer together make up your install
 
 The Windows app backs up its own data. **Settings → Privacy & data → Backups** shows the last backup and has **Back up now**, **Open folder** and **Restore**. The folder is `%APPDATA%\Nod\backups`.
 
-- Nod backs up once a night after 3:00, while no reply, task or scheduled run is working. If the PC was off or Nod was closed, it does so a few minutes after the next start. It also backs up right before **Restart to update** replaces the program. A newer `nod-Setup-x64.exe` run over the app doesn't.
+- Nod backs up once a night after 3:00, while no reply, task or scheduled run is working. If the PC was off or Nod was closed, it does so a few minutes after the next start. It also backs up right before an update replaces the program, on **Restart to update** and when you quit. When Windows shuts down, Nod doesn't hold the shutdown up: the new version makes that backup at its next start, before it opens the data. A newer `nod-Setup-x64.exe` run over the app doesn't back up.
 - If the PC goes off during a backup, the unfinished copy is never listed, and Nod makes a new one after the next start.
-- Nod keeps the newest 7. A failed backup never removes an earlier one. Nod checks the free disk space first and tells you once when a backup fails, with the reason.
+- Nod keeps the newest 7, and also the most recent older backup that holds more than twice as many records as the one just made, so an emptied or damaged database doesn't push out your last full copy. A failed backup never removes an earlier one. Nod checks the free disk space first and tells you once when a backup fails, with the reason.
+- **Uninstalling Nod and Remove all data delete the backups too.** Copy the folder elsewhere first if you want to keep them.
 - The switch turns the nightly and before-update backups off. **Back up now** and the copy made before a restore still work.
 
 A backup holds the database (chats, memory, profiles, schedules, settings, traces, usage, attached files and Vault entries) and the app's settings and preference files. It doesn't hold:
@@ -119,7 +120,7 @@ A backup holds the database (chats, memory, profiles, schedules, settings, trace
 
 1. In **Settings → Privacy & data → Backups**, choose a backup and select **Restore**.
 2. Confirm. Nod restarts.
-3. Nod first saves the current data as one more backup. It then loads the chosen one into a new database and switches to it only after it has loaded completely. If anything fails, your current data stays. If the PC goes off during a restore, Nod finishes it at the next start. After a second interruption it stops trying and says so.
+3. Nod first saves the current data as one more backup. It checks that the disk has room, then loads the chosen one into a new database and switches to it only after it has loaded completely. If anything fails, your current data stays. If the PC goes off during a restore, Nod finishes it at the next start. After a second interruption it stops trying and says so.
 
 </Steps>
 
@@ -160,15 +161,21 @@ An app update keeps the profile, keys and private computer. The in-app updater r
 
 ### Updating the private browser
 
-When the private browser is older than the one this Nod was released with, the desktop app shows a notice with **Update the private browser**. Nod takes the runtime file that the Setup copied, if it is newer than the installed one. Otherwise it downloads the latest release's runtime, after showing its size and waiting for **Download and update**. The file passes the same size, SHA-256 and free disk space checks as on first setup.
+When the private browser is older than the one this Nod was released with, the desktop app shows a notice with **Update the private browser**. The same button stays in **Settings → Computer** until the browser is updated. Nod takes the runtime file that the Setup copied, if it is newer than the installed one. Otherwise it downloads the latest release's runtime, after showing its size and waiting for **Download and update**. The file passes the same size, SHA-256 and free disk space checks as on first setup.
 
-The update loads the new workspace and browser images into the private computer you have and recreates only those two containers, on the same volumes and with the same settings. Workspace files, installed tools, saved web sign-ins, the browser profile, conversations and settings stay. Programs still running in the workspace are stopped, as when you restart your PC. The old images are removed only after the new containers answer. If the update fails, or Nod or the PC stops in the middle, Nod goes back to the old images and you can try again. It doesn't start while a reply, a scheduled task or a browser take-over is using the computer.
+The browser and workspace keep working during the download. **Cancel** stops it, and the next try continues from the part already downloaded. Nod then waits until no reply, scheduled task or browser take-over is using the computer and installs the new images. That takes about two minutes, during which browser and command work waits.
+
+The update loads the new workspace and browser images into the private computer you have and recreates only those two containers, on the same volumes and with the same settings. Workspace files, installed tools, saved web sign-ins, the browser profile, conversations and settings stay. Programs still running in the workspace are stopped, as when you restart your PC. The old images are removed only after the new containers answer. If the update fails, or Nod or the PC stops in the middle, Nod goes back to the old images and you can try again.
+
+To free the space of old images, Nod removes its own stopped containers that are more than an hour old, such as the package registry connection and finished background commands, and then the images nothing uses. Running containers and your volumes stay. What can't be removed yet goes at a later start.
 
 **Not now** hides the notice until the next Nod version. Nod compares a number the browser reports while the private computer is already running, and shows nothing when it can't tell. **Reset private computer** is a separate action that deletes the workspace files and sign-ins; updating never needs it.
 
 Features that run inside an image reach you only after that update. The Arabic PDF fonts, the Arabic and English data for reading scanned text and the [job scanners](/use/job-search/#job-scanners) are in the workspace image, and the Arabic font for web pages is in the browser image. The check before a saved sign-in is in the browser image: until then, Nod refuses a saved sign-in, types nothing and says how to update, while handoff, downloads and uploads keep working.
 
 A newer Nod build shows an in-app notice when an update finishes downloading. It names the version and offers **Restart to update** or **Later**. **Release notes** opens that version's GitHub release page. **Later** hides the notice for that version during the current app session; **Restart to update** stays in the menu. During restart, Nod shows **Updating Nod…** and opens again where you left it.
+
+You don't have to restart. **Turn Off Nod** in the tray menu, or shutting down or restarting Windows, puts a downloaded and verified update in place without starting Nod again, and the next start is the new version. Nod skips this while a reply is running or the private browser is updating, and tries again the next time you quit. If the program can't be replaced, the old version stays and the reason is written to `%APPDATA%\Nod\logs\update.log`. A Setup run over the app closes Nod without applying anything.
 
 If an update check, download or preparation fails, Nod shows the failed step and its reason. You can keep using Nod. **Try again** checks and downloads again. A restart retry checks for a newer release first and otherwise uses the downloaded update when it is still verified. **Download Nod** opens the official releases page and does not install or restart anything.
 

@@ -29,6 +29,7 @@ use crate::runtime::health::{
     DockerTransport, LiveHealth, ServiceHealth, browser_container, browser_network,
     control_network, workspace_container, workspace_network,
 };
+use crate::runtime::image_update::{UpdateFailure, UpdateStep};
 use crate::runtime::state::{PersistedState, Phase, SetupPlan, Status};
 use crate::runtime::storage::RuntimePaths;
 use crate::runtime::wsl::Wsl;
@@ -94,8 +95,12 @@ pub(crate) type BrowserScript = Arc<
 
 const NOTICE_DISMISSED: &str = "runtimeNoticeDismissed";
 
-fn shows_older_browser(older: Option<bool>, server: bool, dismissed: Option<&str>) -> bool {
-    older == Some(true) && !server && dismissed != Some(env!("NOD_DESKTOP_VERSION"))
+fn older_browser_notice(
+    older: Option<bool>,
+    server: bool,
+    dismissed: Option<&str>,
+) -> Option<bool> {
+    (older == Some(true) && !server).then(|| dismissed != Some(env!("NOD_DESKTOP_VERSION")))
 }
 
 pub enum BrowserEntryCheck {
@@ -124,7 +129,9 @@ pub struct RuntimeManager {
     memory: Mutex<Option<String>>,
     browser_older: Mutex<Option<bool>>,
     updating_images: AtomicBool,
-    update_error: Mutex<Option<String>>,
+    update_cancelled: AtomicBool,
+    update_step: Mutex<(UpdateStep, Option<f64>)>,
+    update_error: Mutex<Option<UpdateFailure>>,
     refused_archive: Mutex<Option<String>>,
     #[cfg(test)]
     browser_script: Mutex<Option<BrowserScript>>,
@@ -163,6 +170,8 @@ impl RuntimeManager {
             memory: Mutex::new(None),
             browser_older: Mutex::new(None),
             updating_images: AtomicBool::new(false),
+            update_cancelled: AtomicBool::new(false),
+            update_step: Mutex::new(Default::default()),
             update_error: Mutex::new(None),
             refused_archive: Mutex::new(None),
             #[cfg(test)]
@@ -204,29 +213,31 @@ impl RuntimeManager {
     pub fn status_json(&self) -> Value {
         let status = self.status();
         let mut json = status.to_json();
-        if status.state == Phase::Ready
-            && self.browser_older() == Some(true)
-            && shows_older_browser(
+        if status.state == Phase::Ready && self.browser_older() == Some(true) {
+            let dismissed = storage::read_json(&self.paths_snapshot().preferences_path)
+                .and_then(|saved| saved[NOTICE_DISMISSED].as_str().map(str::to_string));
+            if let Some(announce) = older_browser_notice(
                 self.browser_older(),
                 self.server.is_some(),
-                storage::read_json(&self.paths_snapshot().preferences_path)
-                    .as_ref()
-                    .and_then(|saved| saved.get(NOTICE_DISMISSED))
-                    .and_then(Value::as_str),
-            )
-        {
-            json["runtime"]["olderBrowser"] = json!(true);
+                dismissed.as_deref(),
+            ) {
+                json["runtime"]["olderBrowser"] = json!(true);
+                json["runtime"]["announceOlderBrowser"] = json!(announce);
+            }
         }
-        if self.updating_images.load(Ordering::SeqCst) {
+        if self.updating_images() {
+            let (step, progress) = self.update_step();
             json["runtime"]["updatingImages"] = json!(true);
+            json["runtime"]["updateStep"] = json!(step);
+            json["runtime"]["updateProgress"] = json!(progress);
         }
-        if let Some(error) = self
+        if let Some(failure) = self
             .update_error
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
         {
-            json["runtime"]["updateError"] = json!(error);
+            json["runtime"]["updateError"] = json!(failure);
         }
         json
     }
@@ -238,6 +249,10 @@ impl RuntimeManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    pub fn updating_images(&self) -> bool {
+        self.updating_images.load(Ordering::SeqCst)
+    }
+
     pub fn dismiss_runtime_notice(&self) -> Result<Value, String> {
         self.set_update_error(None);
         self.save_preferences(json!({ NOTICE_DISMISSED: env!("NOD_DESKTOP_VERSION") }))?;
@@ -245,7 +260,7 @@ impl RuntimeManager {
         Ok(self.status_json())
     }
 
-    fn set_update_error(&self, error: Option<String>) {
+    fn set_update_error(&self, error: Option<UpdateFailure>) {
         *self
             .update_error
             .lock()
@@ -726,6 +741,7 @@ impl RuntimeManager {
 
     pub fn stop(&self) -> Result<Status, RuntimeError> {
         self.cancelled.store(true, Ordering::SeqCst);
+        self.cancel_image_update();
         let redactor = self.redactor();
         if self.server.is_some() {
             self.live_health.clear();
@@ -1709,6 +1725,7 @@ impl RuntimeManager {
         }
         self.log_line("Private computer is ready.");
         self.check_browser_image_soon();
+        self.remove_stale_images_later();
         Ok(())
     }
 
@@ -2343,14 +2360,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_older_private_browser_is_announced_once_per_version_and_never_on_a_server() {
+    fn an_older_private_browser_is_announced_once_per_version_and_never_offered_on_a_server() {
         let version = env!("NOD_DESKTOP_VERSION");
-        assert!(shows_older_browser(Some(true), false, None));
-        assert!(shows_older_browser(Some(true), false, Some("0.0.1")));
-        assert!(!shows_older_browser(Some(false), false, None));
-        assert!(!shows_older_browser(None, false, None));
-        assert!(!shows_older_browser(Some(true), true, None));
-        assert!(!shows_older_browser(Some(true), false, Some(version)));
+        assert_eq!(older_browser_notice(Some(true), false, None), Some(true));
+        assert_eq!(
+            older_browser_notice(Some(true), false, Some("0.0.1")),
+            Some(true)
+        );
+        assert_eq!(older_browser_notice(Some(false), false, None), None);
+        assert_eq!(older_browser_notice(None, false, None), None);
+        assert_eq!(older_browser_notice(Some(true), true, None), None);
+        assert_eq!(
+            older_browser_notice(Some(true), false, Some(version)),
+            Some(false)
+        );
     }
 
     #[test]
@@ -2394,6 +2417,8 @@ mod tests {
             memory: Mutex::new(None),
             browser_older: Mutex::new(None),
             updating_images: AtomicBool::new(false),
+            update_cancelled: AtomicBool::new(false),
+            update_step: Mutex::new(Default::default()),
             update_error: Mutex::new(None),
             refused_archive: Mutex::new(None),
             browser_script: Mutex::new(None),
@@ -2485,6 +2510,8 @@ mod tests {
             memory: Mutex::new(None),
             browser_older: Mutex::new(None),
             updating_images: AtomicBool::new(false),
+            update_cancelled: AtomicBool::new(false),
+            update_step: Mutex::new(Default::default()),
             update_error: Mutex::new(None),
             refused_archive: Mutex::new(None),
             browser_script: Mutex::new(None),

@@ -24,6 +24,15 @@ pub fn release_page_url() -> String {
     format!("https://github.com/{}/releases/latest", update_repo())
 }
 
+pub static REPLACING: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moment {
+    Restart,
+    Quit,
+    Shutdown,
+}
+
 #[derive(Clone, Debug)]
 struct UpdateFailure {
     id: u64,
@@ -62,12 +71,13 @@ impl Default for UpdateState {
 }
 
 type StatusListener = Box<dyn Fn(Value) + Send + Sync>;
+type BeforeApply = Box<dyn Fn(Moment) + Send>;
 
 pub struct UpdateManager {
     current_version: String,
     state: Mutex<UpdateState>,
     listener: Mutex<Option<StatusListener>>,
-    before_apply: Mutex<Option<Box<dyn Fn() + Send>>>,
+    before_apply: Mutex<Option<BeforeApply>>,
     busy: AtomicBool,
     updates_dir: PathBuf,
     signing_key: [u8; 32],
@@ -77,6 +87,9 @@ impl UpdateManager {
     pub fn new() -> Arc<Self> {
         let updates_dir = data_directory().join("updates");
         let _ = fs::create_dir_all(&updates_dir);
+        if let Ok(exe) = std::env::current_exe() {
+            remove_replaced(&exe);
+        }
         Arc::new(Self {
             current_version: env!("NOD_DESKTOP_VERSION").to_string(),
             state: Mutex::new(UpdateState::default()),
@@ -94,7 +107,7 @@ impl UpdateManager {
         }
     }
 
-    pub fn set_before_apply(&self, action: Box<dyn Fn() + Send>) {
+    pub fn set_before_apply(&self, action: BeforeApply) {
         if let Ok(mut guard) = self.before_apply.lock() {
             *guard = Some(action);
         }
@@ -225,15 +238,34 @@ impl UpdateManager {
     }
 
     fn restart_and_apply_inner(&self) -> Result<(), String> {
+        let current_exe = std::env::current_exe()
+            .map_err(|e| format!("Could not resolve current executable: {e}"))?;
+        if !self.apply(&current_exe, Moment::Restart)? {
+            return Err("No downloaded update is ready yet.".to_string());
+        }
+        run_after_exit(
+            "Start-Process -FilePath $env:NOD_UPD_DST",
+            "exec \"$NOD_UPD_DST\"",
+            &[("NOD_UPD_DST", &current_exe)],
+        )
+    }
+
+    pub fn apply_on_exit(&self, current_exe: &Path, moment: Moment) -> bool {
+        self.apply(current_exe, moment).unwrap_or_else(|reason| {
+            log_update(&format!("Update could not replace nod: {reason}"));
+            false
+        })
+    }
+
+    fn apply(&self, current_exe: &Path, moment: Moment) -> Result<bool, String> {
         let (staged, expected_sha) = {
             let st = self
                 .state
                 .lock()
                 .map_err(|_| "Updater state unavailable.".to_string())?;
-            let path = st
-                .staged_path
-                .clone()
-                .ok_or_else(|| "No downloaded update is ready yet.".to_string())?;
+            let Some(path) = st.staged_path.clone() else {
+                return Ok(false);
+            };
             let sha = st
                 .staged_sha256
                 .clone()
@@ -243,18 +275,16 @@ impl UpdateManager {
         if !staged.is_file() {
             return Err("The downloaded update file could not be found.".to_string());
         }
-        let actual = sha256_file(&staged)?;
-        if actual != expected_sha {
+        if sha256_file(&staged)? != expected_sha {
             return Err("The staged update failed its SHA-256 verification check.".to_string());
         }
-        let current_exe = std::env::current_exe()
-            .map_err(|e| format!("Could not resolve current executable: {e}"))?;
         if let Ok(guard) = self.before_apply.lock()
             && let Some(action) = guard.as_ref()
         {
-            action();
+            action(moment);
         }
-        spawn_self_replace(&current_exe, &staged)
+        replace_executable(current_exe, &staged)?;
+        Ok(true)
     }
 
     fn emit(&self, payload: Value) {
@@ -747,35 +777,64 @@ pub(crate) fn run_after_exit(
         .map_err(|e| format!("Could not start the helper that runs after Nod quits: {e}"))
 }
 
-fn spawn_self_replace(current_exe: &Path, staged: &Path) -> Result<(), String> {
-    #[cfg(not(windows))]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(staged, fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("Could not mark update executable: {e}"))?;
+const REPLACED_SUFFIX: &str = ".replaced-";
+
+fn replaced_prefix(current_exe: &Path) -> Option<String> {
+    let name = current_exe.file_name()?.to_str()?;
+    Some(format!("{name}{REPLACED_SUFFIX}"))
+}
+
+fn remove_replaced(current_exe: &Path) {
+    let (Some(prefix), Some(folder)) = (replaced_prefix(current_exe), current_exe.parent()) else {
+        return;
+    };
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = fs::remove_file(entry.path());
+        }
     }
-    let log = data_directory().join("logs").join("update.log");
-    run_after_exit(
-        "try { \
-            Copy-Item -LiteralPath $env:NOD_UPD_SRC -Destination ($env:NOD_UPD_DST + '.new') -Force; \
-            [System.IO.File]::Replace(($env:NOD_UPD_DST + '.new'), $env:NOD_UPD_DST, [NullString]::Value); \
-            Remove-Item -LiteralPath $env:NOD_UPD_SRC -Force -ErrorAction SilentlyContinue \
-        } catch { \
-            Remove-Item -LiteralPath ($env:NOD_UPD_DST + '.new') -Force -ErrorAction SilentlyContinue; \
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $env:NOD_UPD_LOG) | Out-Null; \
-            Add-Content -LiteralPath $env:NOD_UPD_LOG -Value ('[' + (Get-Date).ToUniversalTime().ToString('o') + '] Update could not replace nod.exe: ' + $_.Exception.Message) \
-        }; \
-        Start-Process -FilePath $env:NOD_UPD_DST",
-        "if cp -f \"$NOD_UPD_SRC\" \"$NOD_UPD_DST.new\" && mv -f \"$NOD_UPD_DST.new\" \"$NOD_UPD_DST\"; then rm -f \"$NOD_UPD_SRC\"; \
-        else rm -f \"$NOD_UPD_DST.new\"; mkdir -p \"$(dirname \"$NOD_UPD_LOG\")\"; \
-        echo \"[$(date -u +%Y-%m-%dT%H:%M:%SZ)] Update could not replace nod\" >> \"$NOD_UPD_LOG\"; fi; \
-        exec \"$NOD_UPD_DST\"",
-        &[
-            ("NOD_UPD_SRC", staged),
-            ("NOD_UPD_DST", current_exe),
-            ("NOD_UPD_LOG", &log),
-        ],
-    )
+}
+
+fn replace_executable(current_exe: &Path, staged: &Path) -> Result<(), String> {
+    let prefix = replaced_prefix(current_exe)
+        .ok_or_else(|| "Nod's program file has no readable name.".to_string())?;
+    let replaced = current_exe.with_file_name(format!("{prefix}{}", storage::random_suffix(8)));
+    let fresh = current_exe.with_file_name(format!("{prefix}new"));
+    let copied = fs::copy(staged, &fresh)
+        .and_then(|_| fs::OpenOptions::new().write(true).open(&fresh)?.sync_all());
+    #[cfg(unix)]
+    let copied = copied.and_then(|()| {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&fresh, fs::Permissions::from_mode(0o755))
+    });
+    if let Err(error) = copied {
+        let _ = fs::remove_file(&fresh);
+        return Err(format!("Could not copy the update next to Nod: {error}"));
+    }
+    let _held = REPLACING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Err(error) = fs::rename(current_exe, &replaced) {
+        let _ = fs::remove_file(&fresh);
+        return Err(format!("Could not move the old program aside: {error}"));
+    }
+    if let Err(error) = fs::rename(&fresh, current_exe) {
+        let restored = fs::rename(&replaced, current_exe);
+        let _ = fs::remove_file(&fresh);
+        return Err(match restored {
+            Ok(()) => format!("Could not put the new program in place: {error}"),
+            Err(back) => format!(
+                "Could not put the new program in place ({error}), and could not restore the old one: {back}"
+            ),
+        });
+    }
+    let _ = fs::remove_file(staged);
+    Ok(())
+}
+
+fn log_update(message: &str) {
+    eprintln!("{message}");
+    storage::append_log_line(&data_directory().join("logs").join("update.log"), message);
 }
 
 #[cfg(test)]
@@ -1032,6 +1091,97 @@ mod tests {
         assert_eq!(mgr.ready_version().as_deref(), Some("0.99.0"));
         handle.join().unwrap();
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn quitting_puts_the_downloaded_release_in_place_of_the_program_after_the_backup() {
+        let keys = test_keys();
+        let (mgr, root) = manager_with_staged(&keys, "0.99.0", b"new-program");
+        let program = root.join("nod.exe");
+        fs::write(&program, b"old-program").unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (moments, at_backup) = (Arc::clone(&seen), program.clone());
+        mgr.set_before_apply(Box::new(move |moment| {
+            moments
+                .lock()
+                .unwrap()
+                .push((moment, fs::read(&at_backup).unwrap()));
+        }));
+        assert!(mgr.apply_on_exit(&program, Moment::Quit));
+        assert_eq!(fs::read(&program).unwrap(), b"new-program");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![(Moment::Quit, b"old-program".to_vec())]
+        );
+        assert!(!root.join("updates").join(platform_asset_name()).exists());
+        remove_replaced(&program);
+        let left: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(left.len(), 2, "{left:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_that_is_running_can_be_replaced() {
+        let keys = test_keys();
+        let (mgr, root) = manager_with_staged(&keys, "0.99.0", b"new-program");
+        let program = root.join("nod.exe");
+        fs::copy(
+            crate::runtime::windows::system32().join("PING.EXE"),
+            &program,
+        )
+        .unwrap();
+        let mut running = std::process::Command::new(&program)
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let applied = mgr.apply_on_exit(&program, Moment::Quit);
+        let still_running = running.try_wait().unwrap().is_none();
+        let _ = running.kill();
+        let _ = running.wait();
+        assert!(applied);
+        assert!(still_running);
+        assert_eq!(fs::read(&program).unwrap(), b"new-program");
+        remove_replaced(&program);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_failed_replacement_leaves_the_old_program_and_is_tried_again() {
+        let keys = test_keys();
+        let (mgr, root) = manager_with_staged(&keys, "0.99.0", b"new-program");
+        let program = root.join("nod.exe");
+        fs::write(&program, b"old-program").unwrap();
+        let staged = root.join("updates").join(platform_asset_name());
+
+        fs::write(&staged, b"tampered").unwrap();
+        assert!(!mgr.apply_on_exit(&program, Moment::Quit));
+        assert_eq!(fs::read(&program).unwrap(), b"old-program");
+        fs::write(&staged, b"new-program").unwrap();
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&program)
+                .unwrap();
+            assert!(!mgr.apply_on_exit(&program, Moment::Shutdown));
+            drop(held);
+            assert_eq!(fs::read(&program).unwrap(), b"old-program");
+            assert_eq!(fs::read(&staged).unwrap(), b"new-program");
+        }
+
+        assert!(mgr.apply_on_exit(&program, Moment::Quit));
+        assert_eq!(fs::read(&program).unwrap(), b"new-program");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

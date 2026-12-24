@@ -100,9 +100,14 @@ fn expired(doc: &Value) -> bool {
 }
 
 #[cfg(any(feature = "desktop", test))]
-pub fn computer_in_use(store: &Store) -> bool {
+pub fn reply_running(store: &Store) -> bool {
     let working = ["queued".to_string(), "running".to_string()];
     !store.matching_field("turns", "status", &working).is_empty()
+}
+
+#[cfg(any(feature = "desktop", test))]
+pub fn computer_in_use(store: &Store) -> bool {
+    reply_running(store)
         || store
             .matching_field("browser_handoffs", "status", &["pending".to_string()])
             .iter()

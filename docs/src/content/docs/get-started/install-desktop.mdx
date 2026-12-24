@@ -57,6 +57,25 @@ irm https://raw.githubusercontent.com/amr-ahmed-exe/nod/main/deployment/n8n/inst
 
 Use a normal PowerShell window, not **Run as administrator**. The script finds the latest release, checks `nod-Setup-x64.exe` against the release's `SHA256SUMS`, runs the installer, and opens Nod from `%LOCALAPPDATA%\Programs\nod\nod.exe`. An existing installation keeps its folder. Your data stays in place.
 
+### Coming from the original Nod
+
+This Nod and the original [Nod by n8n](https://github.com/n8n-io/nod) can't share one Windows account. They use the same install folder, the same data folder (`%APPDATA%\nod`) and, for the same data, the same private computer. Nothing moves chats, memory or saved keys from one to the other.
+
+So Setup stops, and changes nothing, while the original is installed or while its data is still in `%APPDATA%\nod`. The app checks the same thing before it reads or starts anything. To switch:
+
+<Steps>
+
+1. In the original, open **Settings → Privacy & data** and select **Remove all data**. This deletes its chats, saved keys and private computer. Skip this step to keep them.
+2. Turn the original off, then uninstall it in Windows **Settings → Apps**. Uninstalling it removes the program only. Its data and private computer stay.
+3. Delete `%APPDATA%\nod`, or rename it (for example to `nod-original`) to keep what is in it. If Windows says the folder is in use, restart the PC first.
+4. Run this Nod's Setup.
+
+</Steps>
+
+To go back to a data folder you renamed, uninstall this Nod first (this deletes this Nod's data), rename the folder back to `nod`, and install the original.
+
+Installing the original's Setup over this Nod replaces the program and keeps this Nod's chats in `%APPDATA%\nod`, which the original doesn't read. If this Nod was installed over the original before version 0.5.1, the two already share one private computer: the original replaces it on its next start, and uninstalling this Nod or choosing **Remove all data** also deletes what the original left.
+
 ## Linux x64
 
 Releases also carry Linux x64 files: a headless server binary and a graphical `.deb` and `.tar.gz`. The graphical build doesn't start a private computer on Linux, and it can't connect to a server, so it can't run an assistant. On Linux, run the server with the [self-hosted Compose stack](/deploy/self-host/) and open it in a browser.
@@ -75,11 +94,11 @@ Nod tries to turn on **Open at login** when setup finishes. If Windows blocks th
 
 ## Update Nod
 
-Nod checks for updates 15 seconds after it starts and every six hours while it is open. To check now, choose **Check for Updates…** in the tray menu. A downloaded update waits for **Restart to update**, which first looks for a newer release and installs that one if it finds it. Nod checks the downloaded `nod-windows-x86_64.exe` against the SHA-256 that the release lists before it uses it.
+Nod checks for updates 15 seconds after it starts and every six hours while it is open. To check now, choose **Check for Updates…** in the tray menu. A downloaded update waits for **Restart to update**, which first looks for a newer release and installs that one if it finds it, or until you turn Nod off or shut Windows down, which installs it without starting Nod again. Nod checks the downloaded `nod-windows-x86_64.exe` against the SHA-256 that the release lists before it uses it.
 
 If a check or download fails, Nod shows the failed step and its error reason. You can keep using Nod and select **Try again**, or download the newest installer from the releases page. A failed check waits for the next six-hour check unless you check again. An interrupted download starts again from the beginning. A file that fails its SHA-256 check is removed.
 
-In-app updates keep your profile, chats, saved keys and private computer. Restarting to update replaces `nod.exe` and removes the downloaded file.
+In-app updates keep your profile, chats, saved keys and private computer. An update replaces `nod.exe` and removes the downloaded file.
 
 Installing a newer release by hand over an existing installation also keeps your data. Don't uninstall first. It does not change the images of a private computer that is already set up; Nod offers to update them, see [Updating the private browser](/deploy/desktop-app/#updating-the-private-browser).
 
@@ -100,11 +119,11 @@ If you selected **Choose folder**, its `ext4.vhdx` is the private computer disk;
 
 The profile names the private computer and holds its settings. Don't delete it separately from the computer.
 
-Windows file permissions protect the profile. No tested backup, restore or downgrade exists yet. Don't delete the profile, WSL distribution or runtime cache by hand to fix a problem. Retry first, then [report a bug](/deploy/troubleshooting/#report-a-bug-with-a-diagnostic-report).
+Windows file permissions protect the profile. Nod keeps [backups](/deploy/desktop-app/#backups) of its data in `%APPDATA%\Nod\backups`. No tested downgrade exists yet. Don't delete the profile, WSL distribution or runtime cache by hand to fix a problem. Retry first, then [report a bug](/deploy/troubleshooting/#report-a-bug-with-a-diagnostic-report).
 
 ## Remove Nod
 
-Uninstalling Nod deletes its local profile, bots, saved keys, WebView2 data and private WSL computer, including a private computer stored in a custom folder. Reinstalling starts with a fresh profile. This does not revoke keys at their providers.
+Uninstalling Nod deletes its local profile, bots, saved keys, backups, WebView2 data and private WSL computer, including a private computer stored in a custom folder. Reinstalling starts with a fresh profile. Copy `%APPDATA%\Nod\backups` elsewhere first if you want to keep your backups. **Remove all data** deletes them too. This does not revoke keys at their providers.
 
 To remove only conversations and the private computer but keep the app installed, choose **Remove all data** in **Settings → Privacy & data**. If setup cannot finish, choose **Remove all data…** in the Nod menu. Review the warning, then confirm. Nod stops the computer and deletes its files, then restarts and opens setup.
 

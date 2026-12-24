@@ -20,6 +20,7 @@ const MANIFEST: &str = "manifest.json";
 const PARTIAL: &str = ".partial";
 const STATE: &str = "state.json";
 const PENDING: &str = "restore.json";
+const DEFERRED: &str = "beforeUpdate";
 const RESTORE_TRIES: u64 = 2;
 const TABLES: [(&str, &str); 4] = [
     ("docs", "collection,id,seq,body,updated_at"),
@@ -189,22 +190,24 @@ fn write_table(client: &mut Client, table: &str, columns: &str, to: &Path) -> Re
     Ok(rows as u64)
 }
 
+fn require_space(at: &Path, what: &str, needed: u64) -> Result<(), String> {
+    match storage::available_bytes(at) {
+        Some(free) if free < needed => Err(format!(
+            "{what} needs {} MB free and this disk has {} MB.",
+            needed.div_ceil(1024 * 1024),
+            free / (1024 * 1024)
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn write(source: &Source, kind: &str, to: &Path) -> Result<(), String> {
     let mut client = connect(&source.url)?;
     let size: i64 = client
         .query_one("SELECT pg_database_size(current_database())", &[])
         .map_err(refused("measure the database"))?
         .get(0);
-    let needed = size as u64 + SPACE_MARGIN;
-    if let Some(free) = storage::available_bytes(to)
-        && free < needed
-    {
-        return Err(format!(
-            "A backup needs {} MB free and this disk has {} MB.",
-            needed.div_ceil(1024 * 1024),
-            free / (1024 * 1024)
-        ));
-    }
+    require_space(to, "A backup", size as u64 + SPACE_MARGIN)?;
     client
         .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .map_err(refused("read the database"))?;
@@ -227,6 +230,7 @@ fn write(source: &Source, kind: &str, to: &Path) -> Result<(), String> {
         "app": env!("NOD_DESKTOP_VERSION"),
         "createdAt": iso_now(),
         "kind": kind,
+        "size": size,
         "rows": rows,
     });
     storage::write_json(&to.join(MANIFEST), &manifest)
@@ -256,14 +260,34 @@ fn create(source: &Source, kind: &str) -> Result<String, String> {
     written.map(|()| id)
 }
 
+fn rows(folder: &Path) -> u64 {
+    manifest(folder)
+        .and_then(|manifest| {
+            manifest["rows"]
+                .as_object()
+                .map(|rows| rows.values().filter_map(Value::as_u64).sum())
+        })
+        .unwrap_or(0)
+}
+
+fn prune(folder: &Path, newest: &str) {
+    let ids: Vec<String> = list(folder)
+        .iter()
+        .filter_map(|item| item["id"].as_str().map(str::to_string))
+        .collect();
+    let far_more = rows(&folder.join(newest)).saturating_mul(2);
+    let fuller = ids.iter().find(|id| rows(&folder.join(id)) > far_more);
+    for old in ids.iter().skip(KEEP) {
+        if old != newest && Some(old) != fuller {
+            let _ = fs::remove_dir_all(folder.join(old));
+        }
+    }
+}
+
 fn backup(source: &Source, kind: &str) -> Result<String, String> {
     let _working = working()?;
     let id = create(source, kind)?;
-    for old in list(&source.folder()).iter().skip(KEEP) {
-        if let Some(name) = old["id"].as_str().filter(|name| *name != id) {
-            let _ = fs::remove_dir_all(source.folder().join(name));
-        }
-    }
+    prune(&source.folder(), &id);
     Ok(id)
 }
 
@@ -367,6 +391,12 @@ pub fn restore(source: &Source, id: &str) -> Result<(), String> {
 fn replace_database(source: &Source, from: &Path) -> Result<(), String> {
     create(source, "restore")
         .map_err(|error| format!("Nod could not keep a copy of it first. {error}"))?;
+    let size = manifest(from).map_or(0, |manifest| manifest["size"].as_u64().unwrap_or(0));
+    require_space(
+        &source.data,
+        "Restoring",
+        size.saturating_mul(2).saturating_add(SPACE_MARGIN),
+    )?;
     let (server, live) = database_of(&source.url)?;
     let staging = format!("{live}_restore");
     let previous = format!("{live}_previous");
@@ -494,6 +524,21 @@ pub fn request_restore(folder: &Path, id: &str) -> Result<(), String> {
     }
     storage::write_json(&folder.join(PENDING), &json!({ "id": id }))
         .map_err(|error| format!("Could not prepare the restore: {error}"))
+}
+
+pub fn defer_update_backup(folder: &Path) -> Result<(), String> {
+    set_state(folder, DEFERRED, json!(true))
+}
+
+pub fn run_deferred(source: &Source) {
+    let folder = source.folder();
+    if state(&folder)[DEFERRED] != json!(true) {
+        return;
+    }
+    let _ = set_state(&folder, DEFERRED, Value::Null);
+    if enabled(&folder) {
+        let _ = run(source, "update");
+    }
 }
 
 pub fn apply_pending(source: &Source) {
@@ -693,6 +738,54 @@ mod tests {
         assert!(restore(&rig.source, &kept[0]).is_err());
         assert!(restore(&rig.source, "..").is_err());
         assert_eq!(rig.store().get("messages", "m1").unwrap()["text"], "kept");
+    }
+
+    #[test]
+    fn a_much_fuller_backup_outlives_an_emptied_database_and_a_restore_needs_room() {
+        let rig = Rig::new();
+        let store = rig.store();
+        for number in 0..40 {
+            store
+                .put("messages", &format!("m{number}"), &json!({}))
+                .unwrap();
+        }
+        let full = run(&rig.source, "nightly").unwrap();
+        for number in 1..40 {
+            store.delete("messages", &format!("m{number}"));
+        }
+        for _ in 0..KEEP + 2 {
+            run(&rig.source, "nightly").unwrap();
+        }
+        let kept = rig.ids();
+        assert_eq!(kept.len(), KEEP + 1);
+        assert_eq!(kept.last(), Some(&full));
+        drop(store);
+
+        let file = rig.source.folder().join(&full).join(MANIFEST);
+        let mut manifest = storage::read_json(&file).unwrap();
+        assert!(manifest["size"].as_u64().unwrap() > 0);
+        manifest["size"] = json!(u64::MAX / 4);
+        storage::write_json(&file, &manifest).unwrap();
+        let refused = restore(&rig.source, &full).unwrap_err();
+        assert!(
+            refused.contains("Your current data is unchanged. Restoring needs"),
+            "{refused}"
+        );
+        assert_eq!(rig.store().all("messages").len(), 1);
+    }
+
+    #[test]
+    fn a_backup_planned_at_shutdown_is_made_once_before_the_next_start_opens_the_data() {
+        let rig = Rig::new();
+        drop(rig.store());
+        run_deferred(&rig.source);
+        assert!(rig.ids().is_empty());
+        defer_update_backup(&rig.source.folder()).unwrap();
+        run_deferred(&rig.source);
+        run_deferred(&rig.source);
+        let made = list(&rig.source.folder());
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0]["kind"], "update");
     }
 
     #[test]

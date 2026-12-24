@@ -328,7 +328,7 @@ pub fn settle_onboarding(store: &Store) {
 }
 
 #[cfg(feature = "desktop")]
-pub use browser_handoff::computer_in_use;
+pub use browser_handoff::{computer_in_use, reply_running};
 
 pub fn onboarding_completed(store: &Store) -> bool {
     flag(&session_state(store), "onboardingCompleted", true)

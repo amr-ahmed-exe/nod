@@ -18,6 +18,9 @@
 .desktop-toasts:empty {
   display: none;
 }
+:root:has(.settings-dialog) .computer-update-notice {
+  display: none;
+}
 .desktop-update-toast {
   display: flex;
   gap: 12px;

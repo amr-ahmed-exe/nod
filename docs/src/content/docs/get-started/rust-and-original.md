@@ -21,6 +21,10 @@ It compares this repository at version 0.4.9 with the original's `main` branch o
 - **Separate history and numbers.** The repository started on 25 November 2026 as a clean tree, with no shared Git history with the original. It caught up with the original's 0.10.16 on 14 December 2026 and has followed its own path since. Version 0.4.9 here and 0.11.x there are unrelated numbers.
 - **No data bridge.** Nothing here imports a chat, memory or Vault from the original's database.
 
+## Coming from the original Nod
+
+One Windows account holds one of the two. Both use the same install folder, data folder and private computer name, so this version's Setup and app stop, and change nothing, while the original is installed or its data is still there. Uninstalling the original keeps its data, so you also delete or rename that folder. See [Coming from the original Nod](/get-started/install-desktop/#coming-from-the-original-nod).
+
 ## At a glance
 
 | Part                   | Original                                                    | This version                                                                        |
