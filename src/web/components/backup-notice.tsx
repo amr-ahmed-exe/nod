@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button } from './controls';
-import { backupsPath, type Backups } from './backup-settings';
+import { backupsPath, failedText, type Backups } from './backup-settings';
 import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage } from '../lib/api';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
@@ -34,10 +34,10 @@ export function BackupNotice() {
           <p>
             {restore.ok
               ? uiText('backup.restored')
-              : uiText('backup.restore_failed', { reason: restore.message ?? '' })}
+              : failedText('backup.restore_failed', restore.message ?? '')}
           </p>
         )}
-        {failure && <p>{uiText('backup.failed', { reason: failure.message })}</p>}
+        {failure && <p>{failedText('backup.failed', failure.message)}</p>}
         {error && <p role="alert">{error}</p>}
         <div className="desktop-update-toast-actions">
           <Button type="button" size="sm" onClick={() => void close()}>

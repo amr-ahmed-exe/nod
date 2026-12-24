@@ -27,6 +27,9 @@ export type Backups = {
 
 export const backupsPath = '/api/backups';
 
+export const failedText = (key: 'backup.failed' | 'backup.restore_failed', reason: string) =>
+  uiText(key, { reason: `\u2068${reason}\u2069` });
+
 export function BackupSettings() {
   useInterfaceLanguage();
   const { data, update, error: loadError } = usePageData<Backups>(backupsPath);
@@ -71,7 +74,7 @@ export function BackupSettings() {
       <p className="field-hint">
         {backups[0] ? uiText('backup.last', { backup: label(backups[0]) }) : uiText('backup.none')}
       </p>
-      {data.failure && <Notice>{uiText('backup.failed', { reason: data.failure.message })}</Notice>}
+      {data.failure && <Notice>{failedText('backup.failed', data.failure.message)}</Notice>}
       <div className="account-settings-actions">
         <Button
           variant="outline"
