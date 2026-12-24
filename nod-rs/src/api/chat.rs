@@ -4196,8 +4196,8 @@ where
         super::ego_browser::augment(&mut tools);
         kept_tools.extend(["browser".to_string(), "browser_run".to_string()]);
     }
-    let unattended = is_schedule_run
-        || (task_session && super::browser_handoff::in_app_turn(store, turn_id));
+    let unattended =
+        is_schedule_run || (task_session && super::browser_handoff::in_app_turn(store, turn_id));
     let program_chat = (unattended
         || (ego_owner && super::browser_handoff::in_app_turn(store, turn_id)))
         && !bots::is_room_thread(store, thread);
@@ -8997,7 +8997,10 @@ mod tests {
             .text
         };
         let clicked = scheduled(message);
-        assert!(clicked.contains("A scheduled run cannot click"), "{clicked}");
+        assert!(
+            clicked.contains("A scheduled run cannot click"),
+            "{clicked}"
+        );
         assert_eq!(scheduled("gate news"), "reject reject reject");
         let command = scheduled("tool computer_command {\"command\":\"hostname\"}");
         assert!(command.contains("does not offer a tool"), "{command}");
@@ -9554,16 +9557,7 @@ mod tests {
                 )
                 .unwrap();
         }
-        let said = run(
-            "reading",
-            "reader-chat",
-            "reader",
-            true,
-            false,
-            "",
-            folder,
-        )
-        .unwrap();
+        let said = run("reading", "reader-chat", "reader", true, false, "", folder).unwrap();
         assert!(said.contains("outside this bot's skills list"), "{said}");
         assert!(!made());
         let said = run(
@@ -9579,7 +9573,14 @@ mod tests {
         assert!(said.contains("does not offer a tool"), "{said}");
         assert!(!made());
         for (turn, thread, bot, owner_started, schedule, channel) in [
-            ("handed", "program-chat", bots::MAIN_BOT_ID, false, false, ""),
+            (
+                "handed",
+                "program-chat",
+                bots::MAIN_BOT_ID,
+                false,
+                false,
+                "",
+            ),
             (
                 "channel",
                 "program-chat",

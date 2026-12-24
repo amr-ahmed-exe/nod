@@ -249,13 +249,13 @@ Use this for Ollama, LM Studio, vLLM, llama.cpp and hosted services with an Open
 
 ## Chat with OpenCode
 
-You can choose OpenCode as your chat model and talk to it directly. Nod runs the [OpenCode](https://opencode.ai) program on your computer and uses its free models, which need no sign-in. It works only in the Nod desktop app on Windows, and it is off until you turn it on.
+You can choose OpenCode as your chat model and talk to it directly, or choose it as a [backup](#backup-models), for a bot, or for schedules and tasks. Nod runs the [OpenCode](https://opencode.ai) program on your computer and uses its free models, which need no sign-in. It works only in the Nod desktop app on Windows, and it is off until you turn it on.
 
 <Steps>
 
 1. Install OpenCode yourself.
 2. In **Settings → Models**, select **Add** beside **Providers**, choose **OpenCode**, then **Turn on OpenCode**. Nod asks the program for its models, their prices and which of them read pictures.
-3. Choose one of its models beside **Chat**. `opencode/deepseek-v4.1-flash-free` is listed first.
+3. Choose one of its models in any model picker. `opencode/deepseek-v4.1-flash-free` is listed first.
 
 </Steps>
 
@@ -263,10 +263,21 @@ Turning it on sends no message to any model. Remove the connection to turn it of
 
 ### What works with it
 
-- Only your own messages in a chat of your main Nod. Schedules, tasks, background work, Telegram, WhatsApp, other bots and rooms don't use it, and it can't be a backup model or the model of a schedule, task or bot.
-- While OpenCode is your chat model, work that would use your chat model uses your [backup models](#backup-models). Without a backup it stops and says why. This covers tasks, **Same as chat** schedules, chat summaries, memory upkeep and reading a typed answer to a card. Choose another model beside **Schedules and tasks**, add a backup, and answer cards with their buttons.
+- In the desktop app: your own messages to your main Nod and to a bot in its own chat, [schedules](#schedules-and-background-tasks) and background tasks. Messages from Telegram, WhatsApp or your phone, rooms and work your main Nod hands to a bot don't use it.
+- As a backup it takes over like any [backup model](#backup-models): only when the model before it failed before writing text or running a tool.
+- Nod's own small jobs never use it: the mail safety check, memory upkeep and recall, chat summaries, reading a typed answer to a card and the action check. No mail or approval is sent to OpenCode for them. While OpenCode is your chat model they use your backup models, and without a backup they stop and say why. Add a backup on another service, and answer cards with their buttons.
 - Of Nod's tools, only the [browser](/use/browser/) tools and [running commands](#commands-on-your-computer) work. OpenCode can't use your email, apps, Nod's file tools, memory, schedules or Vault.
 - OpenCode's [own tools](#opencodes-own-tools-on-your-computer) can work on your computer, within the rules below.
+- In a bot's chat OpenCode gets the bot's name and instructions, and the bot's skills list limits it: without the web skill it gets no browser or web tools, and without the files skill no files or commands.
+
+### Schedules and background tasks
+
+Nobody is there to answer a card, so OpenCode gets less:
+
+- Its own file, search, web and command tools are off, also in folders you opened.
+- Nod's browser tools work with the same checks as any scheduled run. In a background task OpenCode also can't click, type, upload or download. What needs your approval is refused, and no card is shown.
+- A task that works from a chat that read private data doesn't use OpenCode. It goes to your backup models, or stops and says why.
+- They run in a second copy of the program, so your chat doesn't wait for them. That copy uses its own memory and closes after one idle minute. Schedules and tasks that use OpenCode wait for each other.
 
 ### How it is kept in bounds
 
@@ -329,7 +340,7 @@ Before a card, Nod refuses a line that asks for administrator rights, or that na
 
 Your messages, the pictures you attach, the pages it reads what its own tools read and what commands print go to OpenCode's model service. The model list marks a model whose messages may be logged or used for training. Read [OpenCode's data terms](https://opencode.ai/docs/zen/) before choosing one.
 
-The free service has limits of its own. When it refuses a request, the chat shows the model's name and the service's reason, with any retry time it gave and without its web addresses, and Nod stops the reply instead of waiting through the program's retries. The message also names the other OpenCode models you can pick. Nod doesn't switch by itself. **Stop** ends the reply, and Nod closes the program if it doesn't stop within a few seconds. It also closes it after five idle minutes.
+The free service has limits of its own. When it refuses a request, the chat shows the model's name and the service's reason, with any retry time it gave and without its web addresses, and Nod stops the reply instead of waiting through the program's retries. The message also names the other OpenCode models you can pick. Nod then moves to your next [backup model](#backup-models) if nothing was written or run yet. Without a backup the reply stops. **Stop** ends the reply, and Nod closes the program if it doesn't stop within a few seconds. It also closes it after five idle minutes.
 
 ## Switch and manage connections
 

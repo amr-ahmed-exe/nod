@@ -89,6 +89,7 @@ export function laneTarget(
         : []),
     ],
     usage,
+    unattended: true,
     save: (route) => savedModels('/api/models/routes', { lane, route }),
   };
 }
@@ -127,6 +128,7 @@ export function scheduleTarget(
       },
     ],
     usage,
+    unattended: true,
     save: (model) =>
       saved<Schedule>(
         `${schedulesPath}/${encodeURIComponent(schedule.id)}/model`,
@@ -158,6 +160,7 @@ export function taskTarget(
       },
     ],
     usage,
+    unattended: true,
     save: (model) =>
       saved<Task>(`/api/tasks/${encodeURIComponent(task.id)}/model`, { model }, (result) =>
         pageDataCache.update<Task[]>(

@@ -328,15 +328,13 @@ pub fn remove(store: &Arc<Store>) {
         .map_or_else(|_| data_folder(), |setup| setup.data)
         .join("data");
     let store = Arc::clone(store);
-    between_turns(true, move || {
-        match std::fs::remove_dir_all(&data) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                eprintln!("Could not delete OpenCode's copy of the chats: {error}");
-            }
-            _ => {
-                for id in session::gone(&store) {
-                    session::erase(&store, &id);
-                }
+    between_turns(true, move || match std::fs::remove_dir_all(&data) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            eprintln!("Could not delete OpenCode's copy of the chats: {error}");
+        }
+        _ => {
+            for id in session::gone(&store) {
+                session::erase(&store, &id);
             }
         }
     });

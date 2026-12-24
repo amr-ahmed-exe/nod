@@ -21,7 +21,9 @@ static TURNS: Mutex<Vec<Turn>> = Mutex::new(Vec::new());
 static PORT: OnceLock<Result<u16, String>> = OnceLock::new();
 
 fn turns() -> MutexGuard<'static, Vec<Turn>> {
-    TURNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    TURNS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 pub struct Offer {

@@ -1362,6 +1362,7 @@ export interface ModelTarget {
   value: ModelRoute | null;
   defaults: Array<{ value: 'light' | null; label: string; model: ModelSelection | null }>;
   usage?: WorkUsage;
+  unattended?: boolean;
   save(value: ModelRoute | null): Promise<true | string>;
 }
 
@@ -1450,14 +1451,15 @@ export function ModelPicker({
         ' · ',
       )
     : '';
-  const connections = (models.data?.connections ?? []).filter(
+  const connected = (models.data?.connections ?? []).filter(
     (source) => source.status === 'connected',
   );
+  const connections = connected.some((source) => !source.demo)
+    ? connected.filter((source) => !source.demo)
+    : connected;
   const available = connections.flatMap((source) =>
     source.models
-      .filter(
-        (item) => !item.purpose && (!target || (!item.audio && source.provider !== 'opencode-cli')),
-      )
+      .filter((item) => !item.purpose && (!target || !item.audio))
       .map((item) => ({
         source,
         item,
@@ -1750,7 +1752,11 @@ export function ModelPicker({
                         <span>{connectionName(source, true)}</span>
                       </Autocomplete.GroupLabel>
                       {source.provider === 'opencode-cli' && (
-                        <p className="field-hint">{uiText('models.opencode_only')}</p>
+                        <p className="field-hint">
+                          {target?.unattended
+                            ? uiText('models.opencode_unattended')
+                            : uiText('models.opencode_only')}
+                        </p>
                       )}
                       {group.map(({ item, key, recommended }) => {
                         const price = pricedUsage
@@ -1875,7 +1881,7 @@ export function ModelPicker({
           </Autocomplete.Root>
           <div className="model-picker-footer">
             <span role="status">
-              {choices.length} {choices.length === 1 ? 'model' : 'models'}
+              {uiText('models.count', { count: choices.length })}
               {pricedUsage
                 ? uiText('models.prices')
                 : target
