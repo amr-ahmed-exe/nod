@@ -444,6 +444,10 @@ button.choice-card-row[data-readonly] {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+.action-card-content:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
 .action-card-cut,
 .approval-reason {
   margin: 8px 0 0;
