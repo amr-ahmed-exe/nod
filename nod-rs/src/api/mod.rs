@@ -96,6 +96,7 @@ mod tool_search;
 mod totp;
 pub mod traces;
 pub mod trust;
+mod trust_review;
 mod turn_pause;
 pub(crate) mod turn_state;
 pub mod usage;
@@ -397,7 +398,8 @@ pub fn preferences_state(store: &Store) -> Value {
             "quietEnd": "07:00",
             "proactivePaused": false,
             "localFilesEnabled": true,
-            "commandsWithoutAsking": false
+            "commandsWithoutAsking": false,
+            "approvalCheck": false
         })
     });
     if preferences

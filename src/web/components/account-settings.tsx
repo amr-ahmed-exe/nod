@@ -16,6 +16,7 @@ import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Notice }
 import { DataSharing } from './data-sharing';
 import { SettingRow } from './setting-row';
 import { CommandsSettings } from './commands-settings';
+import { ApprovalCheckSettings } from './approval-check-settings';
 import { LocalFilesSettings } from './local-files-settings';
 import { ComputerUseSettings } from './computer-use-settings';
 import { ChromeBrowserSettings } from './chrome-browser-settings';
@@ -499,6 +500,7 @@ export function AccountSettings({
                       </SettingRow>
                     </section>
                   )}
+                  <ApprovalCheckSettings />
                   <CommandsSettings />
                   <LocalFilesSettings />
                   {desktopRuntimeAvailable() && (

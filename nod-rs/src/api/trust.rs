@@ -1065,7 +1065,7 @@ fn name_says_read_only(tool_name: &str, slug: Option<&str>) -> bool {
             .any(|token| is_change_verb(token))
 }
 
-fn name_tokens(name: &str) -> Vec<String> {
+pub(super) fn name_tokens(name: &str) -> Vec<String> {
     let mut tokens = vec![String::new()];
     let mut after_lower = false;
     for character in name.chars() {

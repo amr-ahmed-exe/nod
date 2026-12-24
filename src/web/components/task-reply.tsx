@@ -196,6 +196,7 @@ export function TaskNeedsYou({
     try {
       await post('/api/messages', {
         text,
+        typed: true,
         replyToMessageId,
         ...(task.botId ? { botId: task.botId } : {}),
         clientMessageId,

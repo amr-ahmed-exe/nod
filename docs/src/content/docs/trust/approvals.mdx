@@ -7,7 +7,7 @@ sidebar:
 
 Nod has a small set of actions that can change something outside the chat. Reading runs directly. A change becomes a card, and the card runs only the exact action it shows.
 
-There is no separate safety classifier in this Rust build. The server decides from the tool, the owner scope, the run type and the exact arguments. The model cannot approve its own call.
+The server decides from the tool, the owner scope, the run type and the exact arguments. The model cannot approve its own call. An [optional approval check](#fewer-approval-cards), off by default, can skip some connected-app cards.
 
 ## What runs directly
 
@@ -63,6 +63,24 @@ Your words stop counting once Nod reads outside content for that request, such a
 - After Nod reads outside content in a chat, it opens an address only when you wrote that whole address, a web search returned it, or a page it read showed it. Links on pages are limited once private data was read: at most five in a request if it was read earlier, none if it was read in this request. A bare web name you wrote, such as `example.com`, covers the front page of that site only, with or without `www` and with `http` or `https`. The address must match exactly, #fragment included; an address allowed with a #fragment also allows the same address without it, never the other way round. When Nod is refused an address, it searches the web for it and opens a result, which needs no card. If that fails, a card in the browser asks you in work you start; a schedule refuses it. See [Security model](/trust/security-model/#isolation). A chat that read nothing outside is not checked, so Nod can follow the links on a page it is researching.
 
 A card for a schedule delete appears when your message doesn't already cover the delete.
+
+## Fewer approval cards
+
+**Fewer approval cards** in **Settings → Privacy & data** is off by default, and only your press on the switch turns it on: no tool and no chat message can. With it on, your chat model looks at one connected-app action that would show a card and answers whether your own words asked for exactly that action. It adds one model request for each such action, counted in **Usage** and against your monthly limit. A model can be wrong.
+
+Fixed code decides first what can be checked at all. Everything else shows its card with no extra request:
+
+- Only Gmail, Outlook, Google Calendar, Slack, Microsoft Teams, Notion, Todoist, Google Tasks, Google Docs, Google Sheets, Linear, Asana, Jira, Trello and ClickUp, and only actions that send, reply, post, create, add, draft, comment or react. Apps of an MCP server, an API or a command on your computer are never checked.
+- Never sending or replying to email. A Gmail or Outlook draft can be checked.
+- Never payments or purchases, passwords or sign-in, deleting or cancelling, sharing, publishing, invitations or calendar guests, access or permissions, files, attachments, uploads or downloads, forwarding, rules, settings or schedules, commands, or bulk actions.
+- Never browser, Chrome or ego lite steps, or commands and files on your computer.
+- Only work you started with a message you typed in the desktop app, the web app or a paired phone. Never Telegram, WhatsApp, a schedule, a background task or another bot, and never a turn that began from a voice message, a tapped answer, a suggested task or a button that sends text for you.
+- Every address, name, link, number and amount in the arguments must be written in your own messages of the last 24 hours in this chat. An address that only a mail or a page named keeps the card. Forwarded and quoted text is not your words.
+- Nothing once Nod has read private or outside content in this request, such as an email, a web page, a file or a connected app's answer. What an earlier request read doesn't stop the check, and still gives no permission: every address, link and number has to be in your own messages.
+
+The model gets your recent messages, your rules and the exact action as data. The server then checks that the words the model quotes are really in one of your messages. A slow (10 seconds), failed, unclear or doubtful answer shows the card, and the card says why when the check couldn't run. **Stop** during the check runs nothing. The same action is not run a second time on the same words.
+
+An action that runs this way uses the same one-use approval as a card you press. Its card stays in the chat, says your message asked for it, quotes the words it relied on and shows whether it was done, failed or may have run.
 
 ## Job search
 

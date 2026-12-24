@@ -177,8 +177,13 @@ fn approval_line(row: &Value) -> String {
     } else {
         format!(" ({about})")
     };
+    let unasked = if row["checkedQuote"].is_string() {
+        " without a card, because the approval check matched it to the owner's own words"
+    } else {
+        ""
+    };
     let mut line = format!(
-        "- {at} {}{about}: {status}",
+        "- {at} {}{about}: {status}{unasked}",
         one_line(&text(row, "title"), 120)
     );
     let reason = text(row, "reason");

@@ -1855,6 +1855,7 @@ export function Chat({
     approvalAnswer?: { approvalId: string; approved: boolean },
     inlineError = false,
     mentions?: Message['mentions'],
+    typed = false,
   ): Promise<ComposerSendResult & { error?: string; questionUnavailable?: true }> {
     if (welcoming) return { sent: false, restoreText: true };
     if (value.trim().toLowerCase() === '/clear' && (attachments.length || recording)) {
@@ -2091,6 +2092,7 @@ export function Chat({
           chatClearedAt: sentChatClearedAt,
           clientMessageId: id,
           text: value,
+          ...(typed ? { typed: true } : {}),
           ...(displayText ? { displayText } : {}),
           ...(mentions?.length ? { mentions } : {}),
           attachmentIds,
@@ -3754,6 +3756,7 @@ export function Chat({
                   undefined,
                   false,
                   mentions,
+                  !recording,
                 )
               }
               onStop={

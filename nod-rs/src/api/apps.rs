@@ -7364,7 +7364,7 @@ pub(super) mod tests {
         let _ = srv_handle.join();
     }
 
-    enum Answer {
+    pub(in crate::api) enum Answer {
         Json(u16, Value),
         Truncated,
     }
@@ -7375,7 +7375,7 @@ pub(super) mod tests {
         }
     }
 
-    struct FakeService {
+    pub(in crate::api) struct FakeService {
         origin: String,
         requests: Arc<Mutex<Vec<(String, Value, String)>>>,
         hashes: Arc<Mutex<Vec<String>>>,
@@ -7386,7 +7386,7 @@ pub(super) mod tests {
     }
 
     impl FakeService {
-        fn requests_to(&self, suffix: &str) -> Vec<Value> {
+        pub(in crate::api) fn requests_to(&self, suffix: &str) -> Vec<Value> {
             self.requests
                 .lock()
                 .unwrap()
@@ -7412,7 +7412,7 @@ pub(super) mod tests {
         }
     }
 
-    fn fake_service<A: Into<Answer>>(
+    pub(in crate::api) fn fake_service<A: Into<Answer>>(
         store: &Store,
         routes: impl Fn(&str, &Value) -> Option<A> + Send + 'static,
     ) -> FakeService {

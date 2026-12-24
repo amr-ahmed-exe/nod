@@ -71,7 +71,7 @@ export function ApprovalFields({
   );
   return (
     <>
-      {list(shown, 'action-card-fields')}
+      {shown.length > 0 && list(shown, 'action-card-fields')}
       {more.length > 0 && (
         <details className="action-card-more">
           <summary>{chatText(language, 'card.details')}</summary>
