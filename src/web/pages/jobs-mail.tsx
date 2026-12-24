@@ -1,16 +1,18 @@
 import { useState } from 'react';
 import type { JobMailCount, JobMailView } from '../../shared/job-mail';
-import { Field, Loading, Notice } from '../components/ui';
+import { Button, Field, Loading, Notice } from '../components/ui';
 import { usePageData } from '../hooks/use-page-data';
-import { api, errorMessage } from '../lib/api';
+import { api, ApiError, errorMessage, post } from '../lib/api';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
+import { JobAccepts, refreshJobAccepts } from './jobs-accepts';
 
 const mailPath = '/api/jobs/mail';
 
 export function refreshJobMail() {
   void pageDataCache.refresh(mailPath, true);
+  refreshJobAccepts();
 }
 
 const countLabels: Array<[JobMailCount, string]> = [
@@ -28,12 +30,25 @@ const countLabels: Array<[JobMailCount, string]> = [
   ['unreadable', 'jobs.mail_unreadable'],
 ];
 
+const refusalTexts: Record<string, string> = {
+  job_mail_no_account: 'jobs.check_no_account',
+  job_mail_account_gone: 'jobs.check_account_gone',
+  job_mail_no_address: 'jobs.check_no_address',
+};
+
 export function JobMail() {
   useInterfaceLanguage();
   const format = useDateFormat();
   const data = usePageData<JobMailView>(mailPath);
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
+  const [refused, setRefused] = useState('');
+  const show = (cause: unknown) => {
+    const text = cause instanceof ApiError && cause.code ? refusalTexts[cause.code] : undefined;
+    if (text) setRefused(text);
+    else setError(errorMessage(cause));
+  };
   if (data.error)
     return (
       <Notice>
@@ -45,6 +60,7 @@ export function JobMail() {
   const choose = async (account: string) => {
     setBusy(true);
     setError('');
+    setRefused('');
     try {
       const next = await api<JobMailView>(mailPath, {
         method: 'PUT',
@@ -52,10 +68,25 @@ export function JobMail() {
       });
       data.update(() => next);
     } catch (cause) {
-      setError(errorMessage(cause));
+      show(cause);
       void data.refresh();
     } finally {
       setBusy(false);
+    }
+  };
+  const check = async () => {
+    setChecking(true);
+    setError('');
+    setRefused('');
+    try {
+      const next = await post<JobMailView>(`${mailPath}/check`);
+      data.update(() => next);
+      refreshJobAccepts();
+    } catch (cause) {
+      show(cause);
+      void data.refresh();
+    } finally {
+      setChecking(false);
     }
   };
   const run = view.lastRun;
@@ -95,10 +126,26 @@ export function JobMail() {
             })
           : uiText('jobs.no_schedule')}
       </p>
+      {view.account && (
+        <div className="jobs-actions">
+          <Button size="sm" variant="secondary" disabled={checking} onClick={() => void check()}>
+            {checking ? uiText('common.checking') : uiText('jobs.check_now')}
+          </Button>
+        </div>
+      )}
+      {view.lastFailure && (
+        <Notice>
+          {uiText('jobs.check_failed', {
+            time: formatDateTime(view.lastFailure.at, format),
+            reason: view.lastFailure.reason,
+          })}
+        </Notice>
+      )}
       {run ? (
         <>
           <p className="jobs-meta">
-            {uiText('jobs.last_run')} {formatDateTime(run.at, format)}:{' '}
+            {uiText(view.lastFailure ? 'jobs.last_good_run' : 'jobs.last_run')}{' '}
+            {formatDateTime(run.at, format)}:{' '}
             {run.counts.emails
               ? `${uiText('jobs.mail_emails', { count: run.counts.emails })}${counts.length ? `, ${counts.join(', ')}` : ''}.`
               : uiText('jobs.no_new_mail')}
@@ -114,7 +161,9 @@ export function JobMail() {
       ) : (
         <p className="muted">{uiText('jobs.never_read')}</p>
       )}
-      {error && <Notice>{error}</Notice>}
+      {refused && <Notice>{uiText(refused)}</Notice>}
+      {error && !view.lastFailure && <Notice>{error}</Notice>}
+      <JobAccepts />
     </section>
   );
 }

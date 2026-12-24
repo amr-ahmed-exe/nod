@@ -20,6 +20,19 @@ Every address goes through the same guard as the browser and web tools: private,
 
 The scan settings Nod writes for `career-ops` keep a title with one of your target roles or a looser form of it, such as `DevOps` for a DevOps engineer. When your profile has regions, they keep a place that names one of them, a main city of its country such as Cairo or Riyadh, a wider area such as EMEA, or remote work open to everyone. For Egypt and the Gulf states they also keep a place written in Arabic.
 
+### Job scanners
+
+Nod can also scan for postings with [career-ops](https://github.com/career-ops-hq/career-ops) 1.39.0 (MIT), which is part of the workspace image:
+
+- **Scan** reads the public feeds of six remote job boards (Remotive, Himalayas, Jobicy, Remote OK, We Work Remotely and Working Nomads) and the public job lists of the companies you follow.
+- **Weekly sweep** reads 500 companies picked at random from each of Greenhouse, Lever and Ashby, out of about 16,000 with a public board. The list of those boards comes from a public third-party repository on GitHub. It takes a few minutes and needs the desktop app, because it runs as a background command.
+
+A scan is a command in the private computer that uses the internet, so it runs only in work you start, after you allow it on a card. A schedule can't run it: the Job radar uses your other sources. The scanners send no CV, name or contact details, and call no model. A few boards you might add yourself, for jobs in Belgium, Brazil, Canada, the Czech Republic, Singapore or Sweden, are searched with your target role names.
+
+For a person in Egypt or the Gulf, expect little: the six boards and the sweep list mostly remote and foreign jobs, and a posting marked remote for another country, such as `Brazil; Remote`, can pass the location filter. No board in career-ops is a local job site such as Wuzzuf or Bayt: for those Nod uses its browser, and for a local employer, follow the company.
+
+The scanners come with the workspace image. When the private computer is older, Nod says so and uses the other sources until you [update the private browser](/deploy/desktop-app/#updating-the-private-browser).
+
 Postings start as **new**. Nod can score them from 0 to 5, summarize them and mark them shortlisted or skipped. Marking one **applied** takes the owner's own work or the company's apply chat.
 
 A score is marked **quick look** until Nod has read the whole job and scored it in full. For a job on Ashby, Greenhouse, Lever, Recruitee, SmartRecruiters or Workable, Nod first reads what it asks for, such as the years of experience, from that system's public data, so the quick look knows more than the title. A job known only by its title scores at most 3.5 on a quick look.
@@ -49,15 +62,23 @@ When a company with open postings comes to count as no luck by the waves rule, a
 - **What the chat can do.** It is background work and carries none of your words. It reads the company, chooses the postings that fit, checks for an earlier application, tells you which ones it would apply to and stops. Reply in that chat, or tick **No luck, apply here**, to continue as you.
 - **Each careers site is asked once.** Before Nod changes anything on a page in a company's apply chat, you approve an **Apply at COMPANY on SITE** card. It covers that company and that site (the address with the company's own path), and nothing else: another company on the same site, or another site for the same company, asks again. A card you decline stops Nod entering anything there for that company. An address that does not name the company is refused. Each step on the site still asks as usual.
 
+## People and their status
+
+Nod records the people you invited at each company. On the **Companies** tab, select a company and change a person's status from the list next to their name. Going back to an earlier status undoes the later ones: it clears their dates, the follow-up, and, when you go back to **Invited**, the message Nod prepared, unless you edited it yourself. The page shows what will be cleared and asks before it does it. An invite keeps its original date, so undoing an accept never counts as an invite today. In chat, Nod moves someone back only when you say the later status was a mistake.
+
 ## Job mail
 
 Choose the Gmail account linked to your LinkedIn on the **Sources** tab. When you or your **Job mail** schedule ask, Nod reads new mail from LinkedIn, hiring systems and the companies you applied to, using the connected Gmail app as a read:
 
 - It uses an email only when Gmail's own checks (Authentication-Results and the DKIM signature) show the sender signed it and that it was sent to this account. Mail without those headers waits for the next run; mail that fails them is counted and not applied.
-- A LinkedIn "accepted your invitation" email marks the matching person **accepted**, and a LinkedIn message email marks them **replied**. An email that matches nobody, or more than one person, is listed for you to settle.
+- A LinkedIn "accepted your invitation" email marks the matching person **accepted**, and a LinkedIn message email marks them **replied**. LinkedIn often gives only a first name, so Nod matches it with the profile link in the email. It never matches by name when that link belongs to someone else.
+- An accept that matches nobody, or more than one person, waits under **Job mail** for 30 days. Pick who it is, or dismiss it. Every check tries the waiting ones again, and marking a person accepted yourself clears their entry. A message that matches more than one person comes back to you in chat.
+- A company's own email address is trusted only from its careers page, a site you approved for applying there, and job links from your own scans and imports. A link from a job-alert email never adds one, even for a job you applied to.
 - An email from a company you applied to or contacted is labelled interview, rejection or other with your model and recorded on the company and posting. Sign-in and verification mail never goes to the model. Email text is untrusted data and never counts as your words.
 - When it marks someone accepted or replied, or records an email from a company, Nod tells you in your main chat and on your connected chat app (at most 5 lines a run, then a count). The line gives a name and a company, never the email's text.
 - Each email is applied once. Nod never replies to job mail and never changes your calendar. Sending anything is a separate step that asks first.
+
+**Check now** reads the job mail at once, without a chat. When a check can't read the mailbox, **Job mail** shows when it failed and the reason Gmail gave until a check works again. A mailbox with no new job mail is a good check, not a failure. A scheduled run says nothing about a failure until it has lasted 3 hours, then tells you once; the next run reads the same mail again.
 
 The last run's counts and reasons show on the **Sources** tab.
 

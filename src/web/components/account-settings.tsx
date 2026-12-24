@@ -13,6 +13,7 @@ import { ArrowUpRight } from './icons';
 import type { AccountControls, AccountTab } from './account-menu';
 import { Switch } from './check-controls';
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Notice } from './ui';
+import { BackupSettings } from './backup-settings';
 import { DataSharing } from './data-sharing';
 import { SettingRow } from './setting-row';
 import { CommandsSettings } from './commands-settings';
@@ -503,6 +504,7 @@ export function AccountSettings({
                   <ApprovalCheckSettings />
                   <CommandsSettings />
                   <LocalFilesSettings />
+                  {desktopRuntimeAvailable() && <BackupSettings />}
                   {desktopRuntimeAvailable() && (
                     <section className="account-region">
                       <SettingRow

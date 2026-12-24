@@ -1853,6 +1853,7 @@ fn connections(services: &Services, body: &Value) -> Done {
         person["times"] = Value::Object(times);
         bump(&mut person);
         save(services.store, &person)?;
+        super::job_accepts::forget_accept(services.store, services.owner, &person);
         jobs::maybe_make_draft(services.store, services.owner, &person, true, Map::new());
         accepted.push(text(&person, "id"));
     }
@@ -2227,6 +2228,10 @@ mod tests {
         );
         assert!(by_name.body["company"].is_object());
 
+        for name in ["Sam", "Dana"] {
+            let at = crate::util::iso_now();
+            crate::api::job_accepts::keep_accept(&env.store, owner, name, name, &at, &[]);
+        }
         let accepted = send(
             &env,
             owner,
@@ -2236,6 +2241,11 @@ mod tests {
             Change::default(),
         );
         assert_eq!(accepted.body["accepted"].as_array().unwrap().len(), 1);
+        let unmatched: Vec<Value> = crate::api::job_accepts::waiting(&env.store, owner)
+            .iter()
+            .map(|accept| accept["name"].clone())
+            .collect();
+        assert_eq!(unmatched, [json!("Dana")]);
         let listed = send(
             &env,
             owner,

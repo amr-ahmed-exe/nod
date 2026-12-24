@@ -182,6 +182,10 @@ fn run_due_with(
         };
         match action {
             DueAction::Run => {
+                if text(&schedule, "kind") == "recurring" && needs_reconnect(store, &schedule) {
+                    let _ = store.save_changes("schedules", &id, &before, &schedule);
+                    continue;
+                }
                 if let Some(marker) = marker {
                     let unchanged = schedule
                         .get("watchMarker")
@@ -1126,6 +1130,22 @@ fn resolve_schedule_model(store: &Store, schedule: &Value) -> Option<Value> {
     work_route_model(store)
 }
 
+fn needs_reconnect(store: &Store, schedule: &Value) -> bool {
+    let models = models_internal(store);
+    let Some(selection) = resolve_schedule_model(store, schedule)
+        .or_else(|| models.get("selection").cloned())
+        .filter(|selection| !text(selection, "modelId").is_empty())
+    else {
+        return false;
+    };
+    models["connections"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|connection| connection["id"] == selection["connectionId"])
+        .is_some_and(|connection| connection["status"] != "connected")
+}
+
 pub fn work_route_model(store: &Store) -> Option<Value> {
     let state = models_internal(store);
     let route = state
@@ -1614,6 +1634,43 @@ mod tests {
             ),
             0
         );
+    }
+
+    #[test]
+    fn a_recurring_run_is_skipped_while_its_model_connection_needs_reconnecting() {
+        let store = Store::open_in_memory().expect("store");
+        let now = at("2026-01-01T09:00:00Z");
+        let models = |status: &str| {
+            store.set_setting(
+                "models",
+                &json!({
+                    "connections": [{ "id": "c", "status": status }],
+                    "selection": { "connectionId": "c", "modelId": "m" },
+                }),
+            );
+        };
+        let run = |ids: &[&str]| {
+            for id in ["recurring", "once"] {
+                let mut due = schedule(id, "2026-01-01T08:55:00Z");
+                due["kind"] = json!(id);
+                store.put("schedules", id, &due).expect("schedule");
+            }
+            let mut seen = Vec::new();
+            run_due_with(
+                &store,
+                now,
+                ChronoDuration::minutes(10),
+                |id, _, _, _, _, _| {
+                    seen.push(id.to_string());
+                },
+            );
+            seen.sort();
+            assert_eq!(seen, ids);
+        };
+        models("reconnect");
+        run(&["once"]);
+        models("connected");
+        run(&["once", "recurring"]);
     }
 
     #[test]
