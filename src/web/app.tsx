@@ -14,7 +14,6 @@ import { useBrowserNotifications } from './hooks/use-browser-notifications';
 import { Button, Notice } from './components/controls';
 import { SetupProgress } from './components/setup-progress';
 import { ServerAccess } from './components/server-access';
-import { DesktopTitlebar } from './components/desktop-toolbar';
 import { FeedbackDialog } from './components/feedback-dialog';
 import type { WorkspaceProps } from './workspace';
 import { createFeedbackCapture } from './lib/feedback-capture';
@@ -622,7 +621,6 @@ export function App({ sessionState }: { sessionState: ReturnType<typeof useSessi
   }, [sessionReady]);
   return (
     <>
-      {desktopSettingsAvailable() && <DesktopTitlebar />}
       {updating ? (
         <SetupProgress title={uiText('common.updating')} description={uiText('shell.nod')} />
       ) : /^\/privacy\/?$/.test(path) ? (

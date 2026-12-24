@@ -7,7 +7,7 @@ import { recordFeedbackError } from '../lib/feedback-errors';
 import { FeedbackDialog } from './feedback-dialog';
 import { uiText } from '../lib/chat-language';
 
-class AppBoundary extends Component<
+export class AppBoundary extends Component<
   { children: ReactNode; ownerId: string | null },
   { failed: boolean; feedbackOpen: boolean }
 > {
@@ -25,7 +25,7 @@ class AppBoundary extends Component<
   render() {
     if (this.state.failed)
       return (
-        <main className="empty-state">
+        <div className="empty-state" data-crashed>
           <h1>{uiText('shell.lets')}</h1>
           <p>{uiText('shell.the')}</p>
           <button
@@ -53,7 +53,7 @@ class AppBoundary extends Component<
               </Suspense>
             </>
           )}
-        </main>
+        </div>
       );
     return this.props.children;
   }

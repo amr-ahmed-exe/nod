@@ -50,6 +50,7 @@ import './components/artifact-drawer.css';
 import './components/chat-room.css';
 import { uiText, useInterfaceLanguage } from './lib/chat-language';
 import './components/phone.css';
+import { AppBoundary } from './components/app-boundary';
 
 const Chat = lazy(() => import('./pages/chat').then((m) => ({ default: m.Chat })));
 const BotChat = lazy(() => import('./pages/bot-chat').then((m) => ({ default: m.BotChat })));
@@ -503,24 +504,26 @@ export default function WorkspaceView({
                     />
                   )}
                 </Suspense>
-                <Suspense fallback={null}>
-                  {path === '/apps' && (
-                    <Apps key={ownerId} configuration={state?.configuration} onAsk={askInChat} />
-                  )}
-                  {path === '/channels' && <Channels />}
-                  {path === '/jobs' && <Jobs />}
-                  {(path === '/artifacts' || path === '/pages') && (
-                    <Artifacts view={path} bots={bots} onAttach={attachInChat} />
-                  )}
-                  {path === '/tasks' && (
-                    <Scheduled
-                      onAsk={askInChat}
-                      activity={connected ? state?.activity : undefined}
-                    />
-                  )}
-                  {preparedWorkId(path) && <PreparedWork key={path} id={preparedWorkId(path)!} />}
-                  {settings}
-                </Suspense>
+                <AppBoundary key={path} ownerId={ownerId}>
+                  <Suspense fallback={null}>
+                    {path === '/apps' && (
+                      <Apps key={ownerId} configuration={state?.configuration} onAsk={askInChat} />
+                    )}
+                    {path === '/channels' && <Channels />}
+                    {path === '/jobs' && <Jobs />}
+                    {(path === '/artifacts' || path === '/pages') && (
+                      <Artifacts view={path} bots={bots} onAttach={attachInChat} />
+                    )}
+                    {path === '/tasks' && (
+                      <Scheduled
+                        onAsk={askInChat}
+                        activity={connected ? state?.activity : undefined}
+                      />
+                    )}
+                    {preparedWorkId(path) && <PreparedWork key={path} id={preparedWorkId(path)!} />}
+                  </Suspense>
+                </AppBoundary>
+                <Suspense fallback={null}>{settings}</Suspense>
                 {!preparedWorkId(path) &&
                   !onList &&
                   !(openBotId && (openBot || !state || botRemoved)) &&

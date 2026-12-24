@@ -232,11 +232,16 @@ function date(value: string | number | Date) {
   return value instanceof Date ? value : new Date(value);
 }
 
+function undated(value: string | number | Date) {
+  return Number.isNaN(date(value).getTime());
+}
+
 function capitalized(value: string, locale: string) {
   return value.charAt(0).toLocaleUpperCase(locale) + value.slice(1);
 }
 
 export function dayKey(value: string | number | Date, format: DateFormat) {
+  if (undated(value)) return '';
   return formatter(
     { ...format, locale: 'en-CA' },
     {
@@ -264,6 +269,7 @@ export function formatTime(
   format = current,
   options: { seconds?: boolean } = {},
 ) {
+  if (undated(value)) return '';
   return formatter(
     format,
     options.seconds ? { ...clock(format), second: '2-digit' } : clock(format),
@@ -301,6 +307,7 @@ export function formatDateTime(
   format = current,
   options: { timeZone?: string; weekday?: boolean; now?: Date } = {},
 ) {
+  if (undated(value)) return '';
   const zoned = options.timeZone ? { ...format, timeZone: options.timeZone } : format;
   return formatter(
     zoned,
@@ -316,6 +323,7 @@ export function formatDateTime(
 }
 
 export function formatFullDateTime(value: string | number | Date, format = current) {
+  if (undated(value)) return '';
   return formatter(format, { dateStyle: 'full', timeStyle: 'short' }).format(date(value));
 }
 
@@ -328,6 +336,7 @@ export function isSameDay(
 }
 
 export function formatDayLabel(value: string | number | Date, format = current, now = new Date()) {
+  if (undated(value)) return '';
   const days = Math.round(
     (Date.parse(dayKey(now, format)) - Date.parse(dayKey(value, format))) / 86_400_000,
   );

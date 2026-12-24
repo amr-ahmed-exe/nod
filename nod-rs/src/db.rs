@@ -821,7 +821,7 @@ impl Store {
         let sql = format!(
             "SELECT a.body FROM docs a
              WHERE a.collection='artifacts' AND (a.body->>'owner' IS NULL OR a.body->>'owner'=$1)
-               AND (NOT $2::boolean OR (a.body->>'createdAt', COALESCE(NULLIF(a.body->>'groupId',''), a.id)) {compare} ($3::text, $4::text))
+               AND (NOT $2::boolean OR (COALESCE(a.body->>'createdAt',''), COALESCE(NULLIF(a.body->>'groupId',''), a.id)) {compare} ($3::text, $4::text))
                AND NOT EXISTS (
                  SELECT 1 FROM docs b
                  WHERE b.collection='artifacts' AND (b.body->>'owner' IS NULL OR b.body->>'owner'=$1)
@@ -832,7 +832,7 @@ impl Store {
                         b.body->>'createdAt', b.id)
                      > (CASE WHEN jsonb_typeof(a.body->'version')='number' THEN (a.body->>'version')::numeric ELSE 1 END,
                         a.body->>'createdAt', a.id))
-             ORDER BY a.body->>'createdAt' {order}, COALESCE(NULLIF(a.body->>'groupId',''), a.id) {order}
+             ORDER BY COALESCE(a.body->>'createdAt','') {order}, COALESCE(NULLIF(a.body->>'groupId',''), a.id) {order}
              LIMIT $5"
         );
         let mut client = self.connect()?;
@@ -2147,6 +2147,28 @@ mod tests {
             )
             .unwrap();
         assert_eq!(rest[0]["id"], json!("solo"));
+
+        store
+            .put(
+                "artifacts",
+                "undated",
+                &json!({ "id": "undated", "owner": "owner", "name": "shot.png" }),
+            )
+            .unwrap();
+        let ids = |newest: bool, after: Option<(&str, &str)>| -> Vec<String> {
+            store
+                .latest_artifacts_page("owner", newest, after, 10)
+                .unwrap()
+                .iter()
+                .map(|doc| doc["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(ids(true, None), ["solo", "a2", "undated"]);
+        assert_eq!(
+            ids(true, Some(("2026-01-02T00:00:00.000Z", "page-1"))),
+            ["undated"]
+        );
+        assert_eq!(ids(false, Some(("", "undated"))), ["a2", "solo"]);
     }
 
     #[test]

@@ -874,6 +874,16 @@ pub(super) fn send_from_phone(
     Ok(text(&reply.body, "turnId"))
 }
 
+fn asked_thread(ctx: &Ctx) -> String {
+    let asked = super::text(&ctx.body, "threadId");
+    match non_empty_field(&ctx.body, "botId") {
+        Some(bot) if asked == bots::active_room_context(ctx.store, None, None).thread_id => {
+            bots::active_room_context(ctx.store, Some(&bot), None).thread_id
+        }
+        _ => asked,
+    }
+}
+
 fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply {
     let nod_note = ctx.body.get("handoffReturn").is_some_and(Value::is_object);
     let phone = super::phone_turn::provider_of(&super::text(&ctx.body, "channel"));
@@ -922,7 +932,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
     } else {
         message_id
     };
-    let requested_thread = super::text(&ctx.body, "threadId");
+    let requested_thread = asked_thread(ctx);
     if let Some(existing) = ctx.store.get("messages", &message_id) {
         if existing
             .get("owner")
@@ -1003,8 +1013,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
     if choice.is_some() && new_chat {
         return Reply::error(400, "Answer this choice in its own chat.");
     }
-    let requested = super::text(&ctx.body, "threadId");
-    if !new_chat && !requested.is_empty() && requested != current {
+    if !new_chat && !requested_thread.is_empty() && requested_thread != current {
         return Reply::error(
             409,
             "This conversation has been reset. Reload it before continuing.",
@@ -10244,5 +10253,45 @@ mod tests {
             assert_eq!(bodies.len(), 1, "{prompt}: {} requests", bodies.len());
             assert!(bodies[0].contains("\"tools\""), "{prompt}");
         }
+    }
+
+    #[test]
+    fn a_bot_message_sent_with_the_open_chats_thread_reaches_the_bots_chat() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "thread-open");
+        store.set_setting("thread", &json!({ "id": "thread-open" }));
+        let bot = bots::create_record(&store, "owner", &json!({ "name": "Writer" }))
+            .ok()
+            .unwrap();
+        crate::api::bots::set_bot_thread(&store, &bot, "thread-bot");
+        store
+            .put(
+                "messages",
+                "sent-1",
+                &json!({ "id": "sent-1", "owner": "owner", "threadId": "thread-bot", "turnId": "turn-1", "role": "user", "text": "Hello" }),
+            )
+            .unwrap();
+        let live = Arc::new(Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        let query = std::collections::HashMap::new();
+        let send = |thread: &str| {
+            crate::api::dispatch(&Ctx {
+                method: "POST",
+                path: "/api/messages",
+                query: &query,
+                body: json!({ "text": "Hello", "botId": bot, "threadId": thread, "clientMessageId": "sent-1" }),
+                body_bytes: &[],
+                content_type: "application/json",
+                store: &store,
+                live: &live,
+                runtime: &runtime,
+                owner: "owner",
+            })
+        };
+        let accepted = send("thread-open");
+        assert_eq!(accepted.status, 200, "{:?}", accepted.body);
+        assert_eq!(accepted.body["threadId"], json!("thread-bot"));
+        assert_eq!(send("thread-old").status, 409);
     }
 }
