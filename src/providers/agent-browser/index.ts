@@ -1108,14 +1108,10 @@ export function createAgentBrowserComputer(options: {
       return await command(state, request, options);
     } catch (error) {
       if (!(error instanceof DaemonCommandError)) throw error;
-      const scope = request.action === 'snapshot' ? request.selector : undefined;
-      if (typeof scope === 'string') {
-        if (error.detail === `Selector '${scope}' did not match any element`)
-          throw new BrowserActionError('browser_snapshot_scope_missing');
-        if (error.detail?.startsWith(`Invalid selector '${scope}': SyntaxError:`))
-          throw new BrowserActionError('browser_snapshot_scope_invalid');
-      }
-      throw new BrowserActionError('browser_observation_failed');
+      throw new BrowserActionError(
+        'browser_observation_failed',
+        error.detail && redactBrowserText(error.detail, state.secrets),
+      );
     }
   }
 
@@ -1221,12 +1217,12 @@ export function createAgentBrowserComputer(options: {
         text: 'The page opened a new tab that has not loaded. Take a snapshot again.',
         url,
       };
-    const scope =
+    let scope =
       input?.action === 'snapshot' && input.selector ? selector(input.selector) : undefined;
     const offset = input?.action === 'snapshot' ? (input.offset ?? 0) : 0;
     if (!Number.isInteger(offset) || offset < 0)
       throw new Error('Choose a non-negative page offset.');
-    const snapshot = async () => {
+    const snapshot = async (scope?: string) => {
       const devtools = state.secrets.size ? await inspector(state) : undefined;
       try {
         await devtools?.mask(true, [], false, true);
@@ -1240,7 +1236,21 @@ export function createAgentBrowserComputer(options: {
         devtools?.close();
       }
     };
-    const data = await snapshot();
+    let unscoped = '';
+    let data = await snapshot(scope).catch(async (error: unknown) => {
+      if (!scope || !(error instanceof BrowserActionError)) throw error;
+      unscoped = `The snapshot selector was not used, so this is the whole page. ${error.detail ?? ''}\n`;
+      scope = undefined;
+      return snapshot();
+    });
+    if (!scope && !Object.keys(data.refs ?? {}).length) {
+      await command(
+        state,
+        { action: 'waitforloadstate', state: 'load', timeout: 10_000 },
+        { signal },
+      ).catch(() => {});
+      data = await snapshot();
+    }
     if (await privateDocumentOpen(state, signal)) throw new BrowserLockedError();
     const incoming =
       data.refs && typeof data.refs === 'object' ? (data.refs as Record<string, unknown>) : {};
@@ -1265,9 +1275,10 @@ export function createAgentBrowserComputer(options: {
         });
       }
     const page = redactBrowserText(String(data.snapshot ?? ''), state.secrets);
-    const end = Math.min(page.length, offset + snapshotChars);
+    const start = Math.min(page.length, offset);
+    const end = Math.min(page.length, start + snapshotChars);
     return {
-      text: `Page (${offset}-${end} of ${page.length} characters${end < page.length ? `; snapshot with offset ${end} continues` : ''}):\n${page.slice(offset, end)}`,
+      text: `${unscoped}Page (${start}-${end} of ${page.length} characters${end < page.length ? `; snapshot with offset ${end} continues` : ''}):\n${page.slice(start, end)}`,
       url: redactBrowserUrl(url, state.secrets),
     };
   }

@@ -170,7 +170,7 @@ The private entry check lives only in the browser image, so the server asks for 
 
 When the browser misses a deadline, is interrupted or doesn't close within five seconds, Nod stops waiting and treats the result as uncertain. A later attempt is a new action that needs a new snapshot and, for a mutation, a new approval.
 
-Chromium runs headed on a private virtual display. A snapshot returns the page as accessible text with `@eN` references, up to 40,000 characters, and an offset reads the rest. The model treats all page text as untrusted data.
+Chromium runs headed on a private virtual display. A snapshot returns the page as accessible text with `@eN` references, up to 40,000 characters, and an offset reads the rest. A snapshot can be narrowed with a CSS selector; when the selector can't be used, Nod returns the whole page and says why. A page that shows nothing yet is read once more after it loads. The model treats all page text as untrusted data.
 
 The browser reaches public HTTP and HTTPS addresses. It refuses a URL with embedded credentials and does not open a local or private address. Saved browser sessions are not available in this build, so the browser container receives no login cookie from Vault. Its only cookies are the ones pages set in the bot's own profile.
 

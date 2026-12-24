@@ -5,8 +5,12 @@ import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { browserProfileKey, createAgentBrowserComputer } from './index.ts';
 import type { watchBrowser } from './browser-watch.ts';
+import { DaemonCommandError } from './screens.ts';
 
 const lock = vi.hoisted(() => ({ target: '' }));
+const reading = vi.hoisted(() => ({
+  snapshot: undefined as ((selector?: string) => Record<string, unknown>) | undefined,
+}));
 const focus = vi.hoisted(() => ({
   dialog: undefined as string | undefined,
   control: undefined as
@@ -86,6 +90,8 @@ async function harness(options: { failAttach?: string } = {}) {
   const sessions = new Map<string, string>();
   const daemonCommand = async (socket: string, request: Record<string, unknown>) => {
     daemon.push({ socket, request });
+    if (request.action === 'snapshot' && reading.snapshot)
+      return reading.snapshot(request.selector as string | undefined);
     if (request.action === 'dialog')
       return focus.dialog
         ? { hasDialog: true, type: 'confirm', message: focus.dialog }
@@ -156,6 +162,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   focus.control = undefined;
   focus.dialog = undefined;
+  reading.snapshot = undefined;
 });
 
 async function ready(options?: Parameters<typeof harness>[0]) {
@@ -243,6 +250,34 @@ describe('shared owner browser', () => {
     expect(ownerCloses().filter((args) => !args.includes('--all'))).toHaveLength(0);
     await computer.dispose();
     expect(ownerCloses().filter((args) => !args.includes('--all'))).toHaveLength(1);
+  });
+});
+
+describe('reading a page', () => {
+  const loaded = { snapshot: '- link "Next" [ref=e1]', refs: { e1: { role: 'link' } } };
+
+  it('gives the whole page and the reason when the snapshot selector cannot be used', async () => {
+    const { computer } = await ready();
+    reading.snapshot = (selector) => {
+      if (selector) throw new DaemonCommandError(`Selector '${selector}' did not match`);
+      return loaded;
+    };
+    await computer.act('thread-a', { action: 'open', url: page });
+    const read = await computer.act('thread-a', { action: 'snapshot', selector: 'main' });
+    expect(read.text).toContain("Selector 'main' did not match");
+    expect(read.text).toContain('link "Next"');
+  });
+
+  it('waits for a page that is still loading instead of returning it empty', async () => {
+    const { computer, daemon } = await ready();
+    await computer.act('thread-a', { action: 'open', url: page });
+    daemon.length = 0;
+    reading.snapshot = () =>
+      daemon.some(({ request }) => request.action === 'waitforloadstate')
+        ? loaded
+        : { snapshot: '(empty page)', refs: {} };
+    const read = await computer.act('thread-a', { action: 'click', selector: '@e1' });
+    expect(read.text).toContain('link "Next"');
   });
 });
 
