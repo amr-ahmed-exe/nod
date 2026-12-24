@@ -835,6 +835,10 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
               </a>
             </>
           )}
+          {' · '}
+          <a href={company.peopleLink.url} target="_blank" rel="noopener noreferrer">
+            {uiText(company.peopleLink.page ? 'jobs.people_on_linkedin' : 'jobs.find_on_linkedin')}
+          </a>
         </p>
         {!company.noLuck.value && <p className="jobs-meta">{waveText(company.waves, format)}</p>}
         <p className="jobs-meta">{invitesText(company.waves)}</p>

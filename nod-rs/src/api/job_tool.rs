@@ -427,13 +427,12 @@ fn dispatch(ctx: &ToolCtx, args: &Value) -> Result<Value, String> {
             }
             let search = Some(text(args, "search")).filter(|value| !value.trim().is_empty());
             let limit = bounded(args, "limit", 1, 500, 100)?;
-            Ok(jobs::company_list_view(
-                store,
-                OWNER,
-                &filter,
-                search.as_deref(),
-                limit as usize,
-            ))
+            let mut view =
+                jobs::company_list_view(store, OWNER, &filter, search.as_deref(), limit as usize);
+            if let Some(companies) = view["companies"].as_array_mut() {
+                companies.iter_mut().for_each(without_linkedin);
+            }
+            Ok(view)
         }
         "company" => {
             only_keys(args, &["id"], "The jobs request")?;
@@ -1485,7 +1484,15 @@ fn refuse_going_back(everyone: &[Value], entries: &[Value]) -> Result<(), String
     Ok(())
 }
 
+fn without_linkedin(company: &mut Value) {
+    if let Some(object) = company.as_object_mut() {
+        object.remove("linkedinUrl");
+        object.remove("peopleLink");
+    }
+}
+
 fn tool_company(mut company: Value) -> Value {
+    without_linkedin(&mut company);
     if let Some(object) = company.as_object_mut() {
         object.remove("openings");
     }

@@ -36,10 +36,13 @@ export const telegramChannel = z
       ),
   );
 
+export type JobPeopleLink = { url: string; page: boolean };
+
 export type JobPosting = {
   id: string;
   title: string;
   company: string;
+  peopleLink?: JobPeopleLink | null;
   location: string;
   url: string;
   sources: Array<{ kind: JobSourceKind; detail: string; url: string }>;

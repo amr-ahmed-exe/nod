@@ -2333,6 +2333,22 @@ fn apply_chat(store: &Store, owner: &str, company: &Value) -> Value {
     })
 }
 
+pub(super) fn people_link(company: &Value) -> Value {
+    let slug = text(company, "linkedinSlug");
+    let url = if slug.is_empty() {
+        format!(
+            "https://www.linkedin.com/search/results/companies/?keywords={}",
+            crate::util::url_encode_component(&text(company, "name"))
+        )
+    } else {
+        format!(
+            "https://www.linkedin.com/company/{}/people/",
+            crate::util::url_encode_component(&slug)
+        )
+    };
+    json!({ "url": url, "page": !slug.is_empty() })
+}
+
 struct CompanySummary {
     company: Value,
     filters: BTreeSet<String>,
@@ -2485,6 +2501,7 @@ fn company_summary(
             "id": id,
             "name": text(company, "name"),
             "linkedinUrl": company.get("linkedinSlug").and_then(Value::as_str).filter(|slug| !slug.is_empty()).map(|slug| format!("https://www.linkedin.com/company/{}/", crate::util::url_encode_component(slug))),
+            "peopleLink": people_link(company),
             "careersUrl": company.get("careersUrl").cloned().unwrap_or(Value::Null),
             "openPostings": open_postings,
             "bestScore": best_score,
@@ -3890,10 +3907,22 @@ fn list_postings(ctx: &Ctx) -> Reply {
     } else {
         counts.get(&status).and_then(Value::as_i64).unwrap_or(0)
     };
+    let links: std::collections::HashMap<String, Value> =
+        owned_docs(ctx.store, "job_companies", ctx.owner)
+            .iter()
+            .map(|company| (text(company, "id"), people_link(company)))
+            .collect();
     Reply::ok(json!({
         "postings": posting_rows(ctx.store, ctx.owner, &status, min_score, source.as_deref(), limit)
             .iter()
-            .map(|posting| posting_view(ctx.store, ctx.owner, posting))
+            .map(|posting| {
+                let mut view = posting_view(ctx.store, ctx.owner, posting);
+                view["peopleLink"] = links
+                    .get(&text(posting, "companyId"))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                view
+            })
             .collect::<Vec<Value>>(),
         "total": total,
         "counts": counts
@@ -5829,6 +5858,36 @@ mod tests {
 
     fn about(who: &str, job: &str, company: &str) -> String {
         format!("Hello {who}, about {job} at {company} (Data track).")
+    }
+
+    #[test]
+    fn a_link_leads_to_a_companys_people_and_never_to_the_model() {
+        let search = Search::new(json!([]), "Hello {company}");
+        let (_, company) = search.invite("sam", "Łódź & Partners / R+D?");
+        let posting = search.job(&company, "Analyst", 4.0, "full");
+        let linked = |search: &Search| {
+            search.ok("GET", "/api/jobs/postings", Value::Null)["postings"][0]["peopleLink"].clone()
+        };
+        assert_eq!(
+            linked(&search),
+            json!({ "url": "https://www.linkedin.com/search/results/companies/?keywords=%C5%81%C3%B3d%C5%BA%20%26%20Partners%20%2F%20R%2BD%3F", "page": false })
+        );
+        search.set("job_companies", &company, "linkedinSlug", json!("lodz"));
+        let known = json!({ "url": "https://www.linkedin.com/company/lodz/people/", "page": true });
+        assert_eq!(linked(&search), known);
+        assert_eq!(search.company(&company)["peopleLink"], known);
+        for args in [
+            json!({ "action": "companies" }),
+            json!({ "action": "company", "id": company }),
+            json!({ "action": "list", "status": "all" }),
+            json!({ "action": "posting_update", "postings": [{ "id": posting, "summary": "S" }] }),
+        ] {
+            let seen = search.tool(args).expect("tool").to_string();
+            assert!(seen.contains("Analyst") || seen.contains("Partners"));
+            for hidden in ["peopleLink", "linkedin.com/company", "linkedin.com/search"] {
+                assert!(!seen.contains(hidden), "{hidden}: {seen}");
+            }
+        }
     }
 
     #[test]

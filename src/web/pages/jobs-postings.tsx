@@ -221,6 +221,15 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
             {uiText('jobs.apply_chat')}
           </Button>
         )}
+        {posting.peopleLink && (
+          <Button
+            size="sm"
+            variant="secondary"
+            render={<a href={posting.peopleLink.url} target="_blank" rel="noopener noreferrer" />}
+          >
+            {uiText(posting.peopleLink.page ? 'jobs.people_on_linkedin' : 'jobs.find_on_linkedin')}
+          </Button>
+        )}
         {posting.status !== 'shortlisted' && !applied && (
           <Button
             size="sm"

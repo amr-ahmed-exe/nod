@@ -3031,6 +3031,8 @@
   "clitools.missing": "{name}: not installed",
   "apps.connect_other": "Connect another tool",
   "jobs.cvs_tab": "CVs",
+  "jobs.people_on_linkedin": "People on LinkedIn",
+  "jobs.find_on_linkedin": "Find it on LinkedIn",
   "devices.access": "Phone access",
   "devices.access_description": "Open Nod on your Android phone, at home and away. This computer must be on. When a direct connection isn’t possible, the data goes through a public relay server that can’t read it.",
   "devices.desktop_only": "You add and remove phones in the Nod desktop app on your computer. To use a self-hosted server on your phone, choose Connect to your server in the phone app.",

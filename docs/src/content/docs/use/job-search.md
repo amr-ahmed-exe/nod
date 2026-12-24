@@ -66,6 +66,8 @@ When a company with open postings comes to count as no luck by the waves rule, a
 
 Nod records the people you invited at each company. On the **Companies** tab, select a company and change a person's status from the list next to their name. Going back to an earlier status undoes the later ones: it clears their dates, the follow-up, and, when you go back to **Invited**, the message Nod prepared, unless you edited it yourself. The page shows what will be cleared and asks before it does it. An invite keeps its original date, so undoing an accept never counts as an invite today. In chat, Nod moves someone back only when you say the later status was a mistake.
 
+The **Companies** tab and the **Postings** tab link each company to its people on LinkedIn: **People on LinkedIn** once Nod knows the company's page, which a [browser helper](#browser-helper) saves when you log an invite, and **Find it on LinkedIn**, a company search for its name, until then. These are plain links for your own browser. Nod never opens them, and the model never receives them.
+
 ## Job mail
 
 Choose the Gmail account linked to your LinkedIn on the **Sources** tab. When you or your **Job mail** schedule ask, Nod reads new mail from LinkedIn, hiring systems and the companies you applied to, using the connected Gmail app as a read:
