@@ -271,11 +271,8 @@ fn parse_model(body: &Value, store: &Store) -> Result<Value, String> {
         return Err("Choose a valid model.".to_string());
     }
     let selection = json!({ "connectionId": connection, "modelId": model, "effort": effort });
-    let Some((connection, _)) = selected_model_override(store, Some(&selection)) else {
+    if selected_model_override(store, Some(&selection)).is_none() {
         return Err("Choose a connected model.".to_string());
-    };
-    if connection["provider"] == json!(crate::opencode::PROVIDER) {
-        return Err(crate::opencode::ONLY_MAIN.to_string());
     }
     Ok(selection)
 }

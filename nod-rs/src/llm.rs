@@ -2514,8 +2514,16 @@ where
         Err(failure) => Err(CandidateError {
             retryable: !failure.stopped && !failure.acted && !failure.emitted,
             emitted_any: failure.emitted || failure.acted,
+            cause: Cause {
+                kind: failure
+                    .service
+                    .then(|| model_health::classify(None, &failure.message))
+                    .filter(|kind| {
+                        !matches!(kind, Kind::Other | Kind::ContextTooLong | Kind::NoPictures)
+                    }),
+                wait: None,
+            },
             message: failure.message,
-            cause: Default::default(),
         }),
     }
 }
@@ -2729,9 +2737,7 @@ where
         .unwrap_or_default();
 
     for item in raw_backups.into_iter().take(3) {
-        if let Ok(cand) = build_candidate(store, &connections, &item)
-            && cand.provider != crate::opencode::PROVIDER
-        {
+        if let Ok(cand) = build_candidate(store, &connections, &item) {
             let k = format!("{}:{}", cand.connection_id, cand.model_id);
             if seen.insert(k) {
                 chain.push(cand);

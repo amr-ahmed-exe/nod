@@ -17,11 +17,13 @@ struct Turn {
     events: Sender<Event>,
 }
 
-static TURN: Mutex<Option<Turn>> = Mutex::new(None);
+static TURNS: Mutex<Vec<Turn>> = Mutex::new(Vec::new());
 static PORT: OnceLock<Result<u16, String>> = OnceLock::new();
 
-fn turn() -> MutexGuard<'static, Option<Turn>> {
-    TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+fn turns() -> MutexGuard<'static, Vec<Turn>> {
+    TURNS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 pub struct Offer {
@@ -31,10 +33,7 @@ pub struct Offer {
 
 impl Drop for Offer {
     fn drop(&mut self) {
-        let mut held = turn();
-        if held.as_ref().is_some_and(|turn| turn.secret == self.secret) {
-            *held = None;
-        }
+        turns().retain(|turn| turn.secret != self.secret);
     }
 }
 
@@ -61,7 +60,7 @@ pub fn open(tools: Vec<ToolSpec>, events: Sender<Event>) -> Result<Offer, String
     let port = listen()?;
     let secret = try_random_base64url(32)
         .map_err(|error| format!("Nod could not make a secret for OpenCode: {error}"))?;
-    *turn() = Some(Turn {
+    turns().push(Turn {
         secret: secret.clone(),
         tools,
         events,
@@ -94,7 +93,7 @@ fn reply(request: tiny_http::Request, body: &Value) {
     let _ = request.respond(response);
 }
 
-fn admitted(request: &tiny_http::Request, port: u16) -> Result<(), u16> {
+fn admitted(request: &tiny_http::Request, port: u16) -> Result<String, u16> {
     let host = format!("127.0.0.1:{port}");
     if header(request, "Origin").is_some() || header(request, "Host") != Some(host.as_str()) {
         return Err(403);
@@ -102,23 +101,25 @@ fn admitted(request: &tiny_http::Request, port: u16) -> Result<(), u16> {
     if *request.method() != tiny_http::Method::Post || request.url() != "/mcp" {
         return Err(405);
     }
-    let held = turn();
-    let Some(current) = held.as_ref() else {
+    let held = turns();
+    if held.is_empty() {
         return Err(403);
-    };
+    }
     let sent = header(request, "Authorization")
         .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or_default();
-    if sha256_hex(sent.as_bytes()) != sha256_hex(current.secret.as_bytes()) {
-        return Err(401);
-    }
-    Ok(())
+    let sent = sha256_hex(sent.as_bytes());
+    held.iter()
+        .find(|turn| sha256_hex(turn.secret.as_bytes()) == sent)
+        .map(|turn| turn.secret.clone())
+        .ok_or(401)
 }
 
 fn serve(mut request: tiny_http::Request, port: u16) {
-    if let Err(status) = admitted(&request, port) {
-        return empty(request, status);
-    }
+    let secret = match admitted(&request, port) {
+        Ok(secret) => secret,
+        Err(status) => return empty(request, status),
+    };
     let mut body = Vec::new();
     if request
         .as_reader()
@@ -149,9 +150,9 @@ fn serve(mut request: tiny_http::Request, port: u16) {
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({
-            "tools": turn().as_ref().map(|turn| turn.tools.iter().map(listed).collect::<Vec<_>>()).unwrap_or_default()
+            "tools": turns().iter().filter(|turn| turn.secret == secret).flat_map(|turn| turn.tools.iter().map(listed)).collect::<Vec<_>>()
         })),
-        "tools/call" => call(params),
+        "tools/call" => call(params, &secret),
         _ => Err((-32601, "Method not found.".to_string())),
     };
     let body = match answer {
@@ -171,7 +172,7 @@ fn listed(tool: &ToolSpec) -> Value {
     })
 }
 
-fn call(params: &Value) -> Result<Value, (i64, String)> {
+fn call(params: &Value, secret: &str) -> Result<Value, (i64, String)> {
     let name = params["name"].as_str().unwrap_or_default().to_string();
     let arguments = match &params["arguments"] {
         Value::Null => json!({}),
@@ -181,10 +182,10 @@ fn call(params: &Value) -> Result<Value, (i64, String)> {
         return Err((-32602, "The tool input must be a JSON object.".to_string()));
     }
     let events = {
-        let held = turn();
+        let held = turns();
         let current = held
-            .as_ref()
-            .filter(|turn| turn.tools.iter().any(|tool| tool.name == name))
+            .iter()
+            .find(|turn| turn.secret == secret && turn.tools.iter().any(|tool| tool.name == name))
             .ok_or_else(|| (-32602, format!("Nod does not offer a tool named {name}.")))?;
         current.events.clone()
     };

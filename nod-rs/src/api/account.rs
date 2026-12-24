@@ -573,10 +573,6 @@ fn cannot_chat(state: &Value, selection: &Value) -> Option<String> {
         .and_then(|connection| super::model_sight::refusal(connection, &text(selection, "modelId")))
 }
 
-fn chat_only(state: &Value, selection: &Value) -> Option<String> {
-    crate::opencode::chosen(state, selection).then(|| crate::opencode::ONLY_MAIN.to_string())
-}
-
 fn unknown_choice(state: &Value, selection: &Value) -> Option<String> {
     let connection_id = text(selection, "connectionId");
     let model_id = text(selection, "modelId");
@@ -646,7 +642,7 @@ fn model_routes(ctx: &Ctx) -> Reply {
         state["routes"] = json!({});
     }
     let route = ctx.body.get("route").cloned().unwrap_or(Value::Null);
-    if let Some(reason) = cannot_chat(&state, &route).or_else(|| chat_only(&state, &route)) {
+    if let Some(reason) = cannot_chat(&state, &route) {
         return Reply::error(400, reason);
     }
     state["routes"][lane.as_str()] = route;
@@ -714,7 +710,7 @@ fn model_backups(ctx: &Ctx) -> Reply {
         let Some(model_id) = item.get("modelId").and_then(Value::as_str) else {
             continue;
         };
-        if let Some(reason) = cannot_chat(&state, item).or_else(|| chat_only(&state, item)) {
+        if let Some(reason) = cannot_chat(&state, item) {
             return Reply::error(400, reason);
         }
         if seen.insert(format!("{conn_id}:{model_id}")) {

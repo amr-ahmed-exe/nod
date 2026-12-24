@@ -83,7 +83,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 
 ### OpenCode's own tools
 
-- They act only in a [chat with OpenCode](/connect/models/#chat-with-opencode) that you started in the desktop app.
+- They act only in a [chat with OpenCode](/connect/models/#chat-with-opencode) that you started in the desktop app. They are off in [schedules and background tasks](/connect/models/#schedules-and-background-tasks).
 - Its shell is off. [Commands](/connect/models/#commands-on-your-computer) go through Nod: a fixed read-only set runs at once, and every other line waits on a card bound to that line, folder and time limit. Nod checks only the text of a line, so an allowed command has your Windows account's access to files and the network.
 - Reading and searching in your local files folders runs at once. A file change, a web fetch or search, and reading anywhere else wait on a card bound to that one request. Private file names, kept-out folders and Nod's data folder are refused to its file tools.
 - Nod never gives the program a lasting permission. It answers each request once.
@@ -91,7 +91,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 
 ### OpenCode chat copy
 
-- With [OpenCode as the chat model](/connect/models/#chat-with-opencode), the program keeps its own copy of the messages it was sent and answered, in `opencode-chat` inside Nod's data folder.
+- When [OpenCode](/connect/models/#chat-with-opencode) answers, the program keeps its own copy of the messages it was sent and answered, in `opencode-chat` inside Nod's data folder.
 - `/clear` and a new chat delete that chat's copy through the program. Its database can keep the freed bytes until it reuses them. If the program can't delete it, Nod tries again before the next OpenCode reply.
 - Removing the OpenCode connection deletes the program's whole data folder there. **Remove all data** and uninstalling delete it with the rest of Nod's data.
 
@@ -132,7 +132,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - On a self-hosted server, a browser page visit without the owner key gets only the sign-in page. The privacy page and the connection result page stay open. The web app's scripts and styles contain no owner data; every `/api` request still needs the key.
 - On an HTTPS domain, `GET /oauth/client-metadata.json` returns public [MCP client registration data](/connect/mcp-api-cli/#register-a-client-for-browser-sign-in) without an owner key. Nod builds the client ID and callback URL from `NOD_PUBLIC_URL`. The document contains no account data or credentials.
 - The browser helper's routes under `/api/helper` and `/api/helper-pairing` skip the owner key because the helper can't hold it. They accept only POST requests to `127.0.0.1` by that address from a loopback peer, refuse a browser page's origin, and need a paired helper's signed, encrypted, single-use request. The helper's key is saved only sealed under the `job-helper.key` file in the data folder, so a copy of the database cannot sign one (see [Job search](/use/job-search/#browser-helper)).
-- [Chat with OpenCode](/connect/models/#chat-with-opencode) opens one more listener on `127.0.0.1`, on a random port, so the OpenCode program can call Nod's browser and command tools. It takes no owner key. It accepts only a request that carries the random secret made for the running reply, sent to that exact address with no browser origin, and offers only `browser`, `browser_run` and `computer_command`. The secret stops working when the reply ends. Each call passes the same checks as any model's tool call. The program's own local server is protected by a random password, because its interface could otherwise run commands whatever its permission settings say.
+- [Chat with OpenCode](/connect/models/#chat-with-opencode) opens one more listener on `127.0.0.1`, on a random port, so the OpenCode program can call Nod's browser and command tools. It takes no owner key. It accepts only a request that carries the random secret made for a running reply, sent to that exact address with no browser origin, and offers only that reply's tools: `browser`, `browser_run` and, in a chat you are in, `computer_command`. The secret stops working when the reply ends. Each call passes the same checks as any model's tool call. The program's own local server is protected by a random password, because its interface could otherwise run commands whatever its permission settings say.
 - A self-hosted server keeps its data in named volumes and reaches the workspace, browser and script containers only through the restricted Docker proxy. None of them gets a Docker socket or provider key. The script container has no network or volume.
 - Network access requires an explicit server token and HTTPS. The server checks the request's host and browser origin against its configured public address.
 
@@ -145,7 +145,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - A website receives what's submitted and can store, encode or show it again.
 - The model can type any value it knows into a page. Nod's browser refuses secret-looking selectors, but it can't prove what every field means. Do not approve a fill that contains a secret.
 - A saved login is typed into the page you allow it on, and the website receives it. A website that tricks you into saving or allowing a login for its own address gets that login. Passkeys can't be used.
-- With OpenCode as the chat model, the program runs on your computer outside the sandbox. Nod's settings turn its shell off, because it runs some commands without asking, and make it ask before any other tool of its own acts. Commands it asks Nod to run are [decided by Nod](/connect/models/#commands-on-your-computer). Nod [answers each request](/connect/models/#opencodes-own-tools-on-your-computer), and can't prove what the program does beyond those settings. A web fetch you allow can be redirected by the page to another address, which Nod doesn't check.
+- When OpenCode answers, the program runs on your computer outside the sandbox. Nod's settings turn its shell off, because it runs some commands without asking, and make it ask before any other tool of its own acts. Commands it asks Nod to run are [decided by Nod](/connect/models/#commands-on-your-computer). Nod [answers each request](/connect/models/#opencodes-own-tools-on-your-computer), and can't prove what the program does beyond those settings. A web fetch you allow can be redirected by the page to another address, which Nod doesn't check.
 - A page's own scripts are not covered by Nod's URL check. Treat a public page as code from a stranger.
 - Browser approval binds to the page and control Nod saw. A deceptive site can change what the control does through page scripts after the check, or show different text on the card than it shows you.
 - A command the owner asked for can do anything the workspace user can do. The check is membership in your latest message, not a judgement that the command is safe.

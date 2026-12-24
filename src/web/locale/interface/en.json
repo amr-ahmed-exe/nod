@@ -1708,11 +1708,16 @@
   "models.choose_5": "Choose model",
   "models.choose_6": "Choose a model",
   "models.connect_2": "Connect a model",
+  "models.count": {
+    "one": "{count} model",
+    "other": "{count} models"
+  },
   "models.opencode_desc": "Free models through the OpenCode program on this computer",
-  "models.opencode_about": "Nod runs the OpenCode program installed on this computer. Only your own chats in the desktop app use it, and of Nod’s tools only the browser and commands on this computer work with it. Turning it on only reads its list of models.",
+  "models.opencode_about": "Nod runs the OpenCode program installed on this computer. Your chats with Nod and its bots, schedules and background tasks can use it in the desktop app. With it, only the browser, the web, and this computer’s files and commands work: no mail, apps, Nod’s files or memory. Nod’s own small jobs, such as the mail safety check and summaries, never use it. Turning it on only reads its list of models.",
   "models.opencode_on": "Turn on OpenCode",
   "models.opencode_reading": "Reading its models…",
-  "models.opencode_only": "With OpenCode, only Nod’s browser tools and commands on this computer work.",
+  "models.opencode_only": "With OpenCode only the browser, the web, and this computer’s files and commands work: no mail, apps, Nod’s files or memory.",
+  "models.opencode_unattended": "In schedules and background tasks OpenCode has only the browser: no computer files or commands, mail, apps, Nod’s files or memory. What needs your approval is refused.",
   "models.opencode_data": "Messages to this model may be logged or used for training.",
   "vault.logins": {
     "one": "{count} login",
