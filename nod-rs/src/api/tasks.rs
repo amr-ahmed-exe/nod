@@ -320,6 +320,8 @@ impl<'a> Snapshot<'a> {
             "failed".to_string()
         } else if turn_status == "waiting" && !answered {
             "needs_you".to_string()
+        } else if turns.is_empty() && !super::task_handoff::parts(task).is_empty() {
+            "queued".to_string()
         } else if !waiting_for.is_empty() {
             "waiting".to_string()
         } else if task.get("nextCheck").and_then(Value::as_str).is_some() {
@@ -897,6 +899,8 @@ fn stop(ctx: &Ctx, id: &str) -> Reply {
     if let Err(error) = ctx.store.save_changes("tasks", id, &before, &task) {
         return Reply::error(500, error);
     }
+    super::task_handoff::stop_parts(ctx.store, &before, "owner_stopped");
+    super::task_handoff::wake();
     ctx.refresh();
     Reply::ok(json!({ "ok": true }))
 }

@@ -45,9 +45,15 @@ A room is one chat where several of your bots answer you, each in its own voice.
 
 Nod can send your exact brief to another bot with `agent_send` and read that bot's recent chat with `agent_read`. The result comes back as untrusted data. When your words don't cover the delegation, Nod asks you first. The brief isn't your words to the receiving bot: it can't change a connected app, run a shell command, create a schedule or change a file on your computer because of it. A bot that receives work answers in its own chat.
 
-A bot never sends work to another bot on its own; only you can hand it work, by tagging it or by using a draft card. When a task belongs in another bot's chat, the bot shows a draft as a card with a **Send to** button, and nothing runs until you select it. The draft then arrives in that bot's chat as your own message, once; selecting the button again changes nothing. If the target is waiting for your answer, the button refuses and says so.
+A bot never sends work to another bot on its own; only you can hand it work, by asking Nod, by tagging it or by using a draft card. When a task belongs in another bot's chat, the bot shows a draft as a card with a **Send to** button, and nothing runs until you select it. The draft then arrives in that bot's chat as your own message, once; selecting the button again changes nothing. If the target is waiting for your answer, the button refuses and says so.
 
 Each bot writes inside its own folder in the workspace, `bots/<bot id>/`, and keeps a short note at `team/<bot id>.md`. It can read other bots' folders but never change them. Nod enforces this by path in the workspace tools, not by operating-system ownership of the folders.
+
+## Ask Nod to share out work
+
+Tell Nod in the main chat who should do what, such as "let Scout look for jobs and Max check the prices". Each bot gets its own task and can read and draft only, like a tagged bot. Results appear in the main chat under each bot's name, and when all of them have finished, failed or been stopped, Nod writes one summary. **Stop** on the parent task stops them all. One request can name up to 5 bots. See [Work for your bots](/how-it-works/task-sessions/#work-for-your-bots).
+
+A schedule run can't give bots work, so one schedule can't be shared by several bots. Give each bot its own schedule.
 
 ## Tag a bot in the main chat
 
