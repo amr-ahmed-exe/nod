@@ -11,7 +11,9 @@ Nod can use a model that runs on your own computer, or on any server with an Ope
 
 Local models work in the [desktop app](/get-started/install-desktop/), [source installs](/get-started/install-from-source/), and [self-hosted servers](/deploy/self-host/).
 
-The model server must be reachable from Nod's server. On a remote install, `localhost` refers to that server; inside Docker, it refers to Nod's container.
+The model server must be reachable from Nod's server. On a remote install, `localhost` refers to that server. Plain `http://` works only for an address on the same machine as Nod, such as `localhost`. Any other address must be a public `https://` host name.
+
+A self-hosted server runs Nod in a Docker container, so `localhost` there is Nod's container, not your server. A model server installed on that server, or in another container, needs a public HTTPS address.
 
 ## Before you start
 
