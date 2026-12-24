@@ -4,7 +4,7 @@ use crate::db::Store;
 use crate::server::Live;
 use crate::util::iso_now;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 const SUMMARIES: &str = "chat_summaries";
@@ -134,14 +134,16 @@ pub fn settled(store: &Store, call: &Value) -> Value {
 }
 
 fn ledger_messages(store: &Store, rows: &[Row]) -> Vec<LedgerMessage> {
-    let mut read = HashSet::new();
+    let ids: Vec<String> = rows.iter().map(|row| row.turn.clone()).collect();
+    let mut turns: HashMap<String, Value> = store
+        .matching_field("turns", "id", &ids)
+        .into_iter()
+        .map(|turn| (text(&turn, "id"), turn))
+        .collect();
     let mut messages = Vec::new();
     for row in rows {
         messages.extend(row.said.clone().map(LedgerMessage::Owner));
-        if row.turn.is_empty() || !read.insert(row.turn.as_str()) {
-            continue;
-        }
-        let turn = store.get("turns", &row.turn).unwrap_or_default();
+        let turn = turns.remove(&row.turn).unwrap_or_default();
         let calls = turn["toolCalls"].as_array().into_iter().flatten();
         messages.extend(calls.map(|call| LedgerMessage::Call(settled(store, call))));
     }
