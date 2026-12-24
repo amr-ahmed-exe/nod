@@ -88,7 +88,7 @@ export function ChatSkeleton({
           <div className="composer-tools">
             <div className="composer-left" />
             <div className="composer-right">
-              <span className="button button-ghost button-icon">
+              <span className="button button-ghost button-icon composer-attach">
                 <Paperclip size={16} />
               </span>
               <span className="button button-ghost button-icon">

@@ -54,6 +54,13 @@ export const settingsSections = [
   { id: 'vault', label: 'Vault', title: () => uiText('section.vault'), path: '/vault' },
 ] as const;
 
+export const settingsListPath = '/settings';
+const phoneGeneralPath = '/settings/general';
+
 export function isSettingsPage(path: string) {
-  return settingsSections.some((section) => section.path === path);
+  return path === phoneGeneralPath || settingsSections.some((section) => section.path === path);
+}
+
+export function phoneSettingsPath(section: (typeof settingsSections)[number]) {
+  return section.id === 'general' ? phoneGeneralPath : section.path;
 }

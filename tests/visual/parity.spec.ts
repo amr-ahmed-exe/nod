@@ -247,7 +247,7 @@ test.describe('visual parity and theme contract', () => {
     });
   }
 
-  test('shows the answer choices and attached file of a reply', async ({ page }) => {
+  test('shows the answer choices and attached file of a reply', async ({ page }, testInfo) => {
     await installSyntheticRuntime(page, 'dark', [
       {
         id: 'msg-4',
@@ -280,11 +280,28 @@ test.describe('visual parity and theme contract', () => {
       },
     ]);
     await page.goto('/');
+    if (testInfo.project.name === 'mobile')
+      await page.getByRole('link', { name: /^Nod\b/ }).click();
     await expect(page.getByText('Cairo')).toBeVisible();
     await expect(page.getByText('synthetic-prices.csv').first()).toBeVisible();
   });
 
-  test('switches cleanly between Nod and a bot from the sidebar', async ({ page }) => {
+  test('opens a chat from the phone list and returns with the back arrow', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile', 'The list screen is the phone layout.');
+    await installSyntheticRuntime(page, 'amoled');
+    await page.goto('/');
+    await expect(page).toHaveURL(/\/chats$/);
+    await page.getByRole('link', { name: /^Researcher/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/bot/${BOT_ID}$`));
+    await page.getByRole('button', { name: 'Back to chats' }).click();
+    await expect(page).toHaveURL(/\/chats$/);
+    await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+  });
+
+  test('switches cleanly between Nod and a bot from the sidebar', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name === 'mobile', 'Phones switch chats from the list screen.');
     await installSyntheticRuntime(page, 'amoled');
     await page.goto('/');
     const nav = page.getByRole('navigation', { name: 'Chats' });

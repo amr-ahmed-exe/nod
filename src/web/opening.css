@@ -122,12 +122,6 @@
   border-top: 1px solid var(--color-border-secondary);
   margin: 25px 0 30px;
 }
-@media (max-width: 760px) {
-  .opening-chat {
-    padding: 12px 16px;
-  }
-}
-
 :root:has(.opening-chat) {
   --font-sans: system-ui, sans-serif;
   --font-mono: monospace;

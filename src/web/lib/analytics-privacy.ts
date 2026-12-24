@@ -22,13 +22,22 @@ export function analyticsRoute(value: string) {
     const path = new URL(value, `https://${analyticsHost}`).pathname.replace(/\/$/, '') || '/';
     if (/^\/payments\/[^/]+$/.test(path)) return '/payments';
     if (path === '/pages') return '/artifacts';
+    if (path === '/chats') return '/';
     if (preparedWorkId(path)) return '/prepared';
     if (/^\/bot\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(path))
       return '/';
     if (
-      /^\/settings\/(models|memory|skills|computer-use|devices|notifications|voice|privacy)$/.test(
-        path,
-      )
+      [
+        '/settings/general',
+        '/settings/models',
+        '/settings/memory',
+        '/settings/skills',
+        '/settings/computer-use',
+        '/settings/devices',
+        '/settings/notifications',
+        '/settings/voice',
+        '/settings/privacy',
+      ].includes(path)
     )
       return '/settings';
     return routes.has(path) ? path : '/not-found';

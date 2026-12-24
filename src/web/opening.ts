@@ -9,6 +9,7 @@ import { desktopSettingsAvailable } from './lib/desktop';
 import { showOpening, hideOpening, type OpeningChat } from './lib/opening';
 import type { AppState } from '../shared/contracts';
 import { readUiPreference } from './lib/ui-preferences';
+import { phoneLayoutQuery } from './lib/phone-query';
 import './opening.css';
 import { interfaceReady, uiText } from './lib/language-store';
 
@@ -199,7 +200,8 @@ async function start() {
       session?.settings?.botsIntroSeen &&
       state &&
       state.messages.length &&
-      location.pathname === '/'
+      location.pathname === '/' &&
+      !window.matchMedia(phoneLayoutQuery).matches
     ) {
       const chat = preview(owner, state);
       const loaded = chat && (await Promise.race([import('./lib/composer-editor'), timeout]));

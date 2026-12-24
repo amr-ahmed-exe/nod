@@ -100,6 +100,12 @@ Work you start from a paired phone counts as started by you in the desktop app. 
 Turn off **Local file access** in **Settings → Privacy & data** if a phone shouldn't reach them. Turn off the other tools you turned on for your computer in the same way.
 :::
 
+## The screens on your phone
+
+The app opens on your list of chats, with a bar at the bottom for **Chats**, **Artifacts**, **Apps** and **More**. Android's Back closes what is open, then returns to the list. See [On a phone](/use/chat/#on-a-phone).
+
+Settings that only your computer can change show why on the phone. See [What a phone can't do](#what-a-phone-cant-do).
+
 ## What the app can't do yet
 
 Voice, file downloads and notifications don't work in the Android app yet. Nothing on your phone tells you that a reply or an approval card is waiting, so open the app to check, or connect [Telegram or WhatsApp](/use/channels/).
