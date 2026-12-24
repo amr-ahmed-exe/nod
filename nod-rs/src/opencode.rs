@@ -216,6 +216,14 @@ fn clean(value: &str, hidden: &[&str]) -> String {
     Redactor::default().redact(&value, REASON_CHARS)
 }
 
+fn service_words(reason: &str, hidden: &[&str]) -> String {
+    clean(reason, hidden)
+        .split_whitespace()
+        .filter(|word| !word.contains("://"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn folder(setup: &Setup, name: &str) -> Result<PathBuf, String> {
     let folder = setup.data.join("work").join(name);
     std::fs::create_dir_all(&folder)
@@ -1213,7 +1221,7 @@ where
         {
             Some(Failure::new(format!(
                 "OpenCode's model service answered: {}",
-                clean(reason, &[&program.password])
+                service_words(reason, &[&program.password])
             )))
         } else if heard.asked > turn.most_calls {
             Some(Failure::new(
@@ -1256,7 +1264,7 @@ where
                     }
                     heard.reported = message.get("error").is_some();
                     return match message.get("error") {
-                        Some(error) => Err(Failure::new(clean(
+                        Some(error) => Err(Failure::new(service_words(
                             &format!("OpenCode failed: {}", error_words(error)),
                             &[&program.password],
                         ))),
@@ -1396,7 +1404,7 @@ async function prompt(blocks) {
     return process.exit(3);
   }
   if (word === 'limited') {
-    const line = `timestamp=2026-01-01T00:00:00.000Z level=ERROR run=0 message="stream error" providerID=opencode modelID=m session.id=${session} small=false agent=nod mode=primary error.error="AI_APICallError: Free usage limit reached. Free models work in OpenCode ${process.env.OPENCODE_SERVER_PASSWORD}"\n`;
+    const line = `timestamp=2026-01-01T00:00:00.000Z level=ERROR run=0 message="stream error" providerID=opencode modelID=m session.id=${session} small=false agent=nod mode=primary error.error="AI_APICallError: Free usage limit reached, retry in 3 hours https://opencode.example/go?upgrade=1 Free models work in OpenCode ${process.env.OPENCODE_SERVER_PASSWORD}"\n`;
     return process.stderr.write(line + line);
   }
   if (word === 'env') {
@@ -1735,9 +1743,10 @@ mod tests {
         assert!(limited.contains("pick in Settings > Models: "), "{limited}");
         assert!(limited.ends_with("One."), "{limited}");
         assert!(
-            limited.contains("answered: Free usage limit reached."),
+            limited.contains("answered: Free usage limit reached, retry in 3 hours Free models"),
             "{limited}"
         );
+        assert!(!limited.contains("://"), "{limited}");
         assert!(!limited.contains(password), "{limited}");
 
         let crashed = said(&store, "crash");

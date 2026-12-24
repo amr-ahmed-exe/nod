@@ -9067,6 +9067,50 @@ mod tests {
     }
 
     #[test]
+    fn a_free_model_limit_names_the_model_and_leaves_out_the_upgrade_address() {
+        let _fake = crate::opencode::test_support::fake();
+        let store = Store::open_in_memory().unwrap();
+        crate::api::seed(&store);
+        crate::opencode::test_support::connect(&store);
+        crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "program-chat");
+        store
+            .put(
+                "turns",
+                "limited",
+                &json!({ "id": "limited", "threadId": "program-chat", "status": "running" }),
+            )
+            .unwrap();
+        let failure = run_agent_with_tools(
+            &store,
+            &Live::default(),
+            "limited",
+            "program-chat",
+            bots::MAIN_BOT_ID,
+            false,
+            None,
+            true,
+            false,
+            "limited",
+            None,
+            None,
+            Some("You are Nod."),
+            &[("user".to_string(), "limited".to_string())],
+            |_| {},
+        )
+        .err()
+        .expect("the limit is a failure");
+        assert!(
+            failure.starts_with("One: OpenCode's model service answered: Free usage limit"),
+            "{failure}"
+        );
+        assert!(failure.contains("retry in 3 hours"), "{failure}");
+        assert!(
+            !failure.contains("opencode-cli") && !failure.contains("://"),
+            "{failure}"
+        );
+    }
+
+    #[test]
     fn an_opencode_command_runs_only_in_the_owners_own_desktop_chat() {
         let fake = crate::opencode::test_support::fake();
         let store = Arc::new(Store::open_in_memory().unwrap());
