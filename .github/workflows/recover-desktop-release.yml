@@ -54,7 +54,7 @@ jobs:
             echo "Run $RUN_ID is not a Build desktop release run." >&2
             exit 1
           fi
-          for job in "Check release prerequisites" "Build and check the Windows installer" "Build and check the Linux app" "Build the Windows runtime"; do
+          for job in "Check release prerequisites" "Build and check the Windows installer" "Build and check the Linux app" "Build the Windows runtime" "Build and check the Android app"; do
             conclusion=$(gh run view "$RUN_ID" -R "$GITHUB_REPOSITORY" --json jobs --jq ".jobs[] | select(.name == \"$job\") | .conclusion // empty" | head -n 1)
             if [ "$conclusion" != "success" ]; then
               echo "$job did not pass: ${conclusion:-missing}." >&2
@@ -128,12 +128,9 @@ jobs:
         env:
           RUN_ID: ${{ inputs.run_id }}
         run: |
-          saved=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name')
-          if grep -qx android-release-apk <<< "$saved"; then
-            gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n android-release-apk -D .local/artifacts/android
-            echo "NOD_ANDROID_DIR=.local/artifacts/android" >> "$GITHUB_ENV"
-          else
-            echo "::warning title=No Android app in this release::Run $RUN_ID saved no Android app."
+          if ! gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n android-release-apk -D .local/artifacts/android; then
+            echo "Run $RUN_ID has no saved Android app to download, and Nod is released only with it. Start a new release build." >&2
+            exit 1
           fi
 
       - name: Download the original provenance
@@ -156,6 +153,7 @@ jobs:
           NOD_WINDOWS_DIR: .local/artifacts/windows
           NOD_LINUX_DIR: .local/artifacts/linux
           NOD_RUNTIME_DIR: .local/artifacts/runtime
+          NOD_ANDROID_DIR: .local/artifacts/android
         run: node .github/scripts/desktop-release.mjs stage-all
 
       - name: Publish or update the draft

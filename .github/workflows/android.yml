@@ -7,6 +7,7 @@ on:
       - link/**
       - mobile/**
       - src/web/**
+      - desktop/release.json
       - .github/workflows/android.yml
   workflow_dispatch:
 
@@ -88,6 +89,53 @@ jobs:
             ${{ runner.temp }}/apk/nod-android-arm64.apk
             ${{ runner.temp }}/apk/SHA256SUMS
           retention-days: 14
+
+  release-apk:
+    name: Build and check the release app with a throwaway key
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+          components: rustfmt
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('mobile/package-lock.json', 'mobile/src-tauri/Cargo.lock', 'mobile/scripts/prepare-android.mjs') }}
+          restore-keys: gradle-
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/src-tauri
+      - name: Read the version to be released
+        run: echo "NOD_DESKTOP_VERSION=$(node -p "require('./desktop/release.json').version")" >> "$GITHUB_ENV"
+      - name: Build the app
+        timeout-minutes: 40
+        run: |
+          node mobile/scripts/release-identity.mjs
+          bash mobile/scripts/build-apk.sh aarch64
+      - name: Sign and check it as a release, with a key made for this run
+        run: |
+          export NOD_ANDROID_KEYSTORE_PASSWORD=$(openssl rand -hex 32)
+          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.p12" -storetype PKCS12 \
+            -storepass:env NOD_ANDROID_KEYSTORE_PASSWORD -keypass:env NOD_ANDROID_KEYSTORE_PASSWORD \
+            -alias nod -keyalg RSA -keysize 4096 -validity 10950 -dname CN=Nod
+          keytool -exportcert -keystore "$RUNNER_TEMP/throwaway.p12" -storetype PKCS12 \
+            -storepass:env NOD_ANDROID_KEYSTORE_PASSWORD -alias nod -file "$RUNNER_TEMP/throwaway.der"
+          export NOD_ANDROID_CERT_SHA256=$(sha256sum "$RUNNER_TEMP/throwaway.der" | cut -d ' ' -f 1)
+          export NOD_ANDROID_KEYSTORE_BASE64=$(base64 -w 0 "$RUNNER_TEMP/throwaway.p12")
+          rm "$RUNNER_TEMP/throwaway.p12" "$RUNNER_TEMP/throwaway.der"
+          bash mobile/scripts/sign-release-apk.sh "$RUNNER_TEMP/release-check/nod.apk"
 
   web:
     runs-on: ubuntu-24.04

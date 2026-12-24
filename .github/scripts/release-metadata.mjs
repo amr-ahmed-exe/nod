@@ -114,7 +114,7 @@ export function writeMetadata(stageDir, plan, platforms, root, env = process.env
   const names = [
     ...windows.files.map((file) => file.name),
     ...linux.files.map((file) => file.name),
-    ...(android ? [android.name] : []),
+    android.name,
     'release.json',
     'release-win32-x64.json',
     'release-linux-x64.json',
@@ -166,8 +166,7 @@ export function writeNotes(root, plan, files) {
     downloads.push(
       '- [Linux x64 server, no GUI](' + releaseUrl(plan, 'nod-linux-x86_64-headless.tar.gz') + ')',
     );
-  if (names.has(ANDROID_APP))
-    downloads.push('- [Android 9 or newer, 64-bit ARM](' + releaseUrl(plan, ANDROID_APP) + ')');
+  downloads.push('- [Android 9 or newer, 64-bit ARM](' + releaseUrl(plan, ANDROID_APP) + ')');
   const runtime = files.find((file) => file.name === 'nod-Runtime-win32-x64.tar.gz');
   const descriptor = files.find((file) => file.name.indexOf('runtime-win32-x64-') === 0);
   if (runtime)
@@ -207,18 +206,16 @@ export function writeNotes(root, plan, files) {
     'Linux: `tar -xzf nod-linux-x86_64.tar.gz`, then run `./nod`. On Debian or Ubuntu, install `nod-linux-x86_64.deb` instead.',
   );
   lines.push('');
-  if (names.has(ANDROID_APP)) {
-    lines.push(
-      'Android: open `' +
-        ANDROID_APP +
-        '` on the phone and allow the install. See [Your Android phone](https://github.com/' +
-        plan.repository +
-        '/blob/' +
-        plan.source +
-        '/docs/src/content/docs/connect/phone.md#install-the-app).',
-    );
-    lines.push('');
-  }
+  lines.push(
+    'Android: open `' +
+      ANDROID_APP +
+      '` on the phone and allow the install. See [Your Android phone](https://github.com/' +
+      plan.repository +
+      '/blob/' +
+      plan.source +
+      '/docs/src/content/docs/connect/phone.md#install-the-app).',
+  );
+  lines.push('');
   lines.push('## Verify');
   lines.push('');
   lines.push('```sh');

@@ -19,14 +19,13 @@ export function stageRelease(root, env = process.env) {
   const windowsDir = resolve(root, env.NOD_WINDOWS_DIR || 'dist/windows');
   const linuxDir = resolve(root, env.NOD_LINUX_DIR || 'dist/linux');
   const runtimeDir = resolve(root, env.NOD_RUNTIME_DIR || '.local/windows-runtime');
+  const androidDir = resolve(root, env.NOD_ANDROID_DIR || 'dist/android');
   const stageDir = join(root, 'dist', 'desktop');
   rmSync(stageDir, { recursive: true, force: true });
   mkdirSync(stageDir, { recursive: true });
   const windows = stageWindows(windowsDir, runtimeDir, stageDir, plan);
   const linux = stageLinux(linuxDir, stageDir);
-  const android = env.NOD_ANDROID_DIR
-    ? stageAndroid(resolve(root, env.NOD_ANDROID_DIR), stageDir)
-    : null;
+  const android = stageAndroid(androidDir, stageDir);
   const metadata = writeMetadata(stageDir, plan, { windows, linux, android }, root, env);
   writeNotes(root, plan, metadata.files);
   const result = {
