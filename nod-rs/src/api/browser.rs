@@ -23,6 +23,7 @@ const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(12);
 const CHUNK_PUSH: usize = 8 * 1024;
 pub(super) const SNAPSHOT_CHARS: usize = 40_000;
 const SCRIPT_RESULT_CHARS: usize = 4_000;
+const HIT_CHARS: usize = 200;
 const SCREEN_BYTES: usize = 16 * 1024 * 1024;
 const KEPT_SHOTS: usize = 4;
 const LABELS: &str = "Label [N] in the picture is ref @eN. For something without a label, call click_at with x and y in these picture pixels.";
@@ -773,7 +774,7 @@ fn raw_argument(args: &Value, key: &str, limit: usize) -> Result<Option<String>,
 
 fn selector_argument(args: &Value) -> Result<String, String> {
     string_argument(args, "selector", 2000)?
-        .ok_or_else(|| "That browser step needs a control or selector.".to_string())
+        .ok_or_else(|| "That step needs selector: an @eN ref from the last snapshot, or CSS.".to_string())
 }
 
 fn points_argument(args: &Value) -> Result<Option<Value>, String> {
@@ -1558,6 +1559,10 @@ pub fn execute_approved(
     ) {
         Ok(result) => {
             let mut body = json!({ "ok": true, "url": value_text(&result, "url") });
+            if action_name == "click_at" {
+                let hit = element_words(&action["seen"]["controls"]);
+                body["hit"] = json!(hit.chars().take(HIT_CHARS).collect::<String>());
+            }
             if action_name == "open" {
                 super::browser_handoff::clear_secret_screen(store, thread);
             }
@@ -2802,6 +2807,7 @@ mod tests {
                     "origin": "https://shop.test",
                     "url": "https://shop.test/",
                     "target": "a".repeat(64),
+                    "controls": [{ "role": "button", "name": "Buy" }],
                     "view": view
                 }),
                 _ => {
@@ -2846,7 +2852,8 @@ mod tests {
         let card = store.all("approvals").remove(0);
         assert_eq!(value_text(&card, "kind"), "browser_click_at");
         assert!(value_text(&card, "preview").contains("Position: 50, 25 of 200 x 100"));
-        execute_approved(&store, &runtime, &live, "browser_click_at", &card["action"]).unwrap();
+        let done = execute_approved(&store, &runtime, &live, "browser_click_at", &card["action"]);
+        assert_eq!(done.unwrap()["hit"], json!("button \"Buy\""));
         let sent = acted.lock().unwrap().remove(0);
         assert_eq!(
             (&sent["action"], &sent["x"], &sent["y"]),
