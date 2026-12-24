@@ -301,6 +301,25 @@ pub(super) fn is_secret_name(name: &str) -> bool {
             .any(|suffix| lower.ends_with(&format!(".{suffix}")))
 }
 
+pub(super) fn secret_pathspecs() -> Vec<String> {
+    let excluded = |pattern: String| format!(":(top,exclude,icase,glob)**/{pattern}");
+    SECRET_NAMES
+        .iter()
+        .chain([&".*"])
+        .flat_map(|name| {
+            [
+                excluded((*name).to_string()),
+                excluded(format!("{name}/**")),
+            ]
+        })
+        .chain(
+            SECRET_SUFFIXES
+                .iter()
+                .map(|suffix| excluded(format!("*.{suffix}"))),
+        )
+        .collect()
+}
+
 fn is_binary_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     BINARY_SUFFIXES
@@ -313,7 +332,7 @@ pub(super) fn is_program_name(name: &str) -> bool {
         .is_some_and(|(_, suffix)| PROGRAM_SUFFIXES.contains(&suffix.to_ascii_lowercase().as_str()))
 }
 
-fn is_secret_component(name: &str) -> bool {
+pub(super) fn is_secret_component(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     name.starts_with('.') || SECRET_NAMES.contains(&lower.as_str())
 }
@@ -436,7 +455,7 @@ fn search_for_program(closed: &[PathBuf], folder: &str) -> Option<bool> {
     Some(false)
 }
 
-fn closed_to_programs(store: &crate::db::Store) -> Vec<PathBuf> {
+pub(super) fn closed_to_programs(store: &crate::db::Store) -> Vec<PathBuf> {
     let home = home_directory().unwrap_or_default();
     kept_out_paths(store, crate::api::OWNER)
         .into_iter()
@@ -561,7 +580,7 @@ fn canonical_or(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn shown_path(path: &Path) -> String {
+pub(super) fn shown_path(path: &Path) -> String {
     let text = path.to_string_lossy().to_string();
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
@@ -3190,7 +3209,7 @@ fn read_value(path: &Path) -> Result<Value, String> {
     }))
 }
 
-fn read_text_file(path: &Path, limit: u64) -> Result<String, String> {
+pub(super) fn read_text_file(path: &Path, limit: u64) -> Result<String, String> {
     let name = path
         .file_name()
         .and_then(|value| value.to_str())

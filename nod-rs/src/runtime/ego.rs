@@ -106,6 +106,7 @@ impl Ego {
             Watch {
                 input: Some(script(&job)),
                 limit,
+                head: 0,
                 cap: OUTPUT_CAP,
                 contain: false,
                 spare_children: true,

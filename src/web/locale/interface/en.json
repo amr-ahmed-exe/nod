@@ -1659,10 +1659,10 @@
   "models.choose_6": "Choose a model",
   "models.connect_2": "Connect a model",
   "models.opencode_desc": "Free models through the OpenCode program on this computer",
-  "models.opencode_about": "Nod runs the OpenCode program installed on this computer. Only your own chats in the desktop app use it, and only Nod’s browser tools work with it. Turning it on only reads its list of models.",
+  "models.opencode_about": "Nod runs the OpenCode program installed on this computer. Only your own chats in the desktop app use it, and of Nod’s tools only the browser and commands on this computer work with it. Turning it on only reads its list of models.",
   "models.opencode_on": "Turn on OpenCode",
   "models.opencode_reading": "Reading its models…",
-  "models.opencode_only": "With OpenCode, only Nod’s browser tools work.",
+  "models.opencode_only": "With OpenCode, only Nod’s browser tools and commands on this computer work.",
   "models.opencode_data": "Messages to this model may be logged or used for training.",
   "vault.logins": {
     "one": "{count} login",

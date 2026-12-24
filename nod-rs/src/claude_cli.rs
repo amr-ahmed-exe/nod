@@ -537,6 +537,7 @@ fn run_capped(
         process::Watch {
             input: None,
             limit: timeout,
+            head: 0,
             cap,
             contain: false,
             spare_children: false,

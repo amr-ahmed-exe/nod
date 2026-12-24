@@ -452,6 +452,7 @@ fn run_job(host: &Host, action: &Value, stopped: &dyn Fn() -> bool) -> Result<Va
         Watch {
             input: command.input,
             limit: Duration::from_secs(job.minutes * 60),
+            head: 0,
             cap: OUTPUT_CAP,
             contain: true,
             spare_children: false,
@@ -817,6 +818,7 @@ process.stdin.on('end', () => {
             Watch {
                 input: command.input,
                 limit: Duration::from_secs(3),
+                head: 0,
                 cap: OUTPUT_CAP,
                 contain: true,
                 spare_children: false,
