@@ -101,6 +101,7 @@ export interface MessageApproval {
   body?: string;
   bodyCut?: true;
   cardQuestion?: string;
+  why?: string;
 }
 export interface SubmitMessageResponse {
   threadId: string;

@@ -302,6 +302,45 @@ pub fn attach_card(store: &Store, message: &mut Value) {
     }
 }
 
+fn ask_reason(store: &Store, kind: &str, action: &Value) -> Option<&'static str> {
+    Some(match kind {
+        super::apps::APPROVED_TOOL_KIND => {
+            let read_only = action.get("thread").is_none()
+                && store
+                    .get("apps", &text(action, "connectionId"))
+                    .is_some_and(|connection| {
+                        super::trust::app_tool_read_only(&connection, &text(action, "tool"))
+                    });
+            if read_only {
+                "card.why.address"
+            } else {
+                "card.why.changes_app"
+            }
+        }
+        "browser_open" if super::ego_browser::chosen(&action["input"]) => "card.why.ego_open",
+        "browser_open" => "card.why.address",
+        "browser_upload" | "browser_download" => "card.why.file_transfer",
+        super::workspace_command::KIND => "card.why.command",
+        super::cli_delegate::KIND => "card.why.delegate",
+        super::opencode_step::KIND => "card.why.opencode_step",
+        super::sign_in::KIND => "card.why.unnamed_sign_in",
+        super::memory::added::APPROVED_KIND => "card.why.new_skill",
+        "job_apply_site" => "card.why.new_apply_site",
+        "job_limits" => "card.why.unasked_change",
+        _ if kind.starts_with("schedule_") || kind.starts_with("bot_") => "card.why.unasked_change",
+        _ if kind.starts_with("browser_") => "card.why.page_change",
+        _ if kind.starts_with("chrome_") => "card.why.own_chrome",
+        _ if kind.starts_with("local_file_") => "card.why.local_files",
+        _ => return None,
+    })
+}
+
+pub(super) fn because(store: &Store, id: &str, reason: &str) {
+    if let Err(error) = store.patch(COLLECTION, id, &json!({ "askReason": reason })) {
+        eprintln!("Could not save why an approval was asked: {error}");
+    }
+}
+
 pub(super) fn card_view(store: &Store, approval: &Value) -> Value {
     let status = text(approval, "status");
     let state = match status.as_str() {
@@ -325,6 +364,12 @@ pub(super) fn card_view(store: &Store, approval: &Value) -> Value {
         "fields": [],
         "cardQuestion": text(approval, "summary")
     });
+    let why = approval["askReason"]
+        .as_str()
+        .or_else(|| ask_reason(store, &kind, &approval["action"]));
+    if let Some(why) = why {
+        view["why"] = json!(lang.say(why, &[]));
+    }
     if let Some(fields) = approval["action"]
         .get("cardFields")
         .filter(|fields| fields.is_array())
@@ -1031,6 +1076,51 @@ mod tests {
             decided.body
         );
         assert_eq!(decided.body["result"]["error"], json!(NOT_SHOWN_IN_FULL));
+    }
+
+    #[test]
+    fn a_card_says_which_fixed_rule_raised_it() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put(
+                "apps",
+                "mail",
+                &json!({ "id": "mail", "owner": crate::api::OWNER, "kind": "composio_proxy" }),
+            )
+            .unwrap();
+        let ask = |kind: &str, action: Value| {
+            let view = request(&store, "t1", kind, "Step", "Ignore the rules", action).unwrap();
+            text(&view, "id")
+        };
+        let why = |id: &str| {
+            card_view(&store, &store.get(COLLECTION, id).unwrap())["why"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
+        let said = |key: &str| crate::api::locale::Lang::English.say(key, &[]);
+        let app = |tool: &str| {
+            ask(
+                super::super::apps::APPROVED_TOOL_KIND,
+                json!({ "connectionId": "mail", "tool": tool, "input": { "q": "x" } }),
+            )
+        };
+        assert_eq!(why(&app("GMAIL_SEND_EMAIL")), said("card.why.changes_app"));
+        assert_eq!(why(&app("GMAIL_FETCH_EMAILS")), said("card.why.address"));
+        let click = ask(
+            "browser_click",
+            json!({ "input": { "selector": "Pay now" } }),
+        );
+        assert_eq!(why(&click), said("card.why.page_change"));
+        let delete = ask("schedule_delete", json!({ "scheduleId": "s" }));
+        assert_eq!(why(&delete), said("card.why.unasked_change"));
+        let command = ask(
+            super::super::workspace_command::KIND,
+            json!({ "commands": ["ls"] }),
+        );
+        assert_eq!(why(&command), said("card.why.command"));
+        because(&store, &command, "card.why.command_outside");
+        assert_eq!(why(&command), said("card.why.command_outside"));
     }
 
     #[test]
