@@ -458,6 +458,8 @@
   "fixed.entry_selector": "Private entry needs a field ref from a current snapshot, such as @e5. Nod filled nothing.",
   "browser.yes": "Yes",
   "browser.no": "No",
+  "browser.takeover.paused": "You took over Nod's browser. Nod paused, and continues when you return it.",
+  "browser.takeover.yours": "You took over Nod's browser.",
   "browser.sign_in.title": "Sign in with a saved login",
   "browser.sign_in.site": "Site",
   "browser.sign_in.login": "Saved login",

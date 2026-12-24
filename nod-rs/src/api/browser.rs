@@ -102,7 +102,7 @@ fn is_uuid(value: &str) -> bool {
         })
 }
 
-fn only_keys(body: &Value, allowed: &[&str]) -> Result<(), String> {
+pub(super) fn only_keys(body: &Value, allowed: &[&str]) -> Result<(), String> {
     let Some(object) = body.as_object() else {
         return Err("Check the browser request.".to_string());
     };
@@ -159,6 +159,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
     if path == "/api/browser/action" && method == "POST" {
         return Some(action(ctx));
+    }
+    if path == "/api/browser-handoff/start" && method == "POST" {
+        return Some(super::browser_handoff::start(ctx));
     }
     if path == "/api/browser-handoff" && method == "POST" {
         return Some(handoff_control(ctx));
@@ -224,7 +227,7 @@ fn owned_doc(doc: &Value, owner: &str) -> bool {
         .is_none_or(|value| value.is_empty() || value == owner)
 }
 
-fn thread_archived(store: &Store, thread: &str) -> bool {
+pub(super) fn thread_archived(store: &Store, thread: &str) -> bool {
     store
         .get("threads", thread)
         .and_then(|doc| doc.get("archivedAt").cloned())
@@ -242,6 +245,27 @@ fn latest_browser_turn(ctx: &Ctx, browser: &str) -> Option<Value> {
         })
         .filter(|turn| !thread_archived(ctx.store, &text(turn, "threadId")))
         .max_by_key(|turn| text(turn, "createdAt"))
+}
+
+pub(super) fn chat_browser(ctx: &Ctx, thread: &str) -> Option<String> {
+    chat_browser_state(ctx, thread).map(|state| value_text(&state, "browserId"))
+}
+
+fn chat_browser_state(ctx: &Ctx, thread: &str) -> Option<Value> {
+    let sessions: Vec<String> = ctx
+        .store
+        .newest_in_thread("turns", thread, 50)
+        .iter()
+        .filter(|turn| owned_doc(turn, ctx.owner))
+        .map(|turn| text(turn, "sessionId"))
+        .collect();
+    if sessions.is_empty() {
+        return None;
+    }
+    ctx.live.browser_states().into_iter().find(|state| {
+        let browser = value_text(state, "browserId");
+        browser == thread || sessions.contains(&browser)
+    })
 }
 
 #[allow(clippy::result_large_err)]
@@ -333,14 +357,18 @@ fn origin_for(
         .filter(|origin| !origin.is_empty())
 }
 
-fn browser_snapshot(
-    store: &Store,
-    runtime: &crate::runtime::RuntimeManager,
-    browser: &str,
-    runtime_status: Option<&Value>,
-) -> Reply {
-    let bot = bots::browser_bot(store, browser);
-    match runtime.browser_request(&bot, browser, "screenshot", None, SCREENSHOT_TIMEOUT) {
+fn browser_snapshot(ctx: &Ctx, browser: &str, runtime_status: &Value) -> Reply {
+    let bot = bots::browser_bot(ctx.store, browser);
+    let taken = ctx
+        .runtime
+        .browser_request(&bot, browser, "screenshot", None, SCREENSHOT_TIMEOUT);
+    if taken
+        .as_ref()
+        .is_err_and(|error| error.code.as_deref() == Some("browser_not_open"))
+    {
+        ctx.live.close_browser_state(browser);
+    }
+    match taken {
         Ok(Value::Null) => Reply::error(404, "No browser view is available yet."),
         Ok(Value::String(encoded)) => match decode_base64(&encoded) {
             Some(bytes) if valid_png(&bytes) => Reply::bytes(200, bytes, "image/png".to_string()),
@@ -361,7 +389,7 @@ fn browser_snapshot(
                 }
                 Reply::json(409, body)
             }
-            None => unready_from(runtime_status, error.message),
+            None => unready_from(Some(runtime_status), error.message),
         },
     }
 }
@@ -429,7 +457,7 @@ fn unready_reply(ctx: &Ctx) -> Reply {
     )
 }
 
-fn bridge_reply(error: BridgeError) -> Reply {
+pub(super) fn bridge_reply(error: BridgeError) -> Reply {
     let redactor = Redactor::default();
     let message = redactor.message(&error.message);
     let detail = error
@@ -475,6 +503,9 @@ fn status(ctx: &Ctx) -> Reply {
         Err(reply) => return reply,
     };
     let Some((thread, browser)) = scope else {
+        if let Some(thread) = ctx.param("thread") {
+            return Reply::ok(json!({ "currentBrowser": chat_browser_state(ctx, &thread) }));
+        }
         let current = ctx.live.browser_state().filter(|state| {
             state
                 .get("browserId")
@@ -529,48 +560,50 @@ fn screenshot(ctx: &Ctx) -> Reply {
         Ok(scope) => scope,
         Err(reply) => return reply,
     };
+    let chat = ctx.param("thread");
+    let task = scope.is_some();
+    let shown = || match &chat {
+        Some(thread) => chat_browser(ctx, thread),
+        None => ctx.live.browser_thread(),
+    };
     let (thread, browser) = match scope {
         Some(scope) => scope,
         None => {
-            let Some(browser) = ctx.live.browser_thread() else {
+            let Some(browser) = shown() else {
                 return Reply::error(404, "No browser view is available yet.");
             };
-            let thread = latest_browser_turn(ctx, &browser)
-                .map(|turn| text(&turn, "threadId"))
-                .unwrap_or_default();
+            let thread = chat.clone().unwrap_or_else(|| {
+                latest_browser_turn(ctx, &browser)
+                    .map(|turn| text(&turn, "threadId"))
+                    .unwrap_or_default()
+            });
             (thread, browser)
         }
     };
-    if credential_entry_open(ctx.store, &thread, &browser) {
-        return Reply::json(
+    let entering = || {
+        Reply::json(
             423,
             json!({ "error": "Browser observations are paused during credential entry." }),
-        );
+        )
+    };
+    if credential_entry_open(ctx.store, &thread, &browser) {
+        return entering();
     }
     let runtime_status = ctx.runtime.status_json();
-    let mut reply = browser_snapshot(
-        ctx.store,
-        ctx.runtime.as_ref(),
-        &browser,
-        Some(&runtime_status),
-    );
+    let mut reply = browser_snapshot(ctx, &browser, &runtime_status);
     if reply.status == 200 {
-        if let Some(live) = ctx.live.browser_thread()
-            && live != browser
-        {
+        if !task && shown().as_deref() != Some(browser.as_str()) {
             return Reply::json(
                 409,
                 json!({ "error": "The browser session changed. Request a new view." }),
             );
         }
         if credential_entry_open(ctx.store, &thread, &browser) {
-            return Reply::json(
-                423,
-                json!({ "error": "Browser observations are paused during credential entry." }),
-            );
+            return entering();
         }
         reply = reply
             .with_header("X-Screen-State", "live")
+            .with_header("X-Browser-Id", browser)
             .with_header("X-Screen-Captured-At", storage::now_iso());
     }
     reply
@@ -3457,5 +3490,46 @@ mod tests {
         assert!(!clicked.message.contains("Reinstalling"));
         let moved = older_browser_hint(blocked("browser_target_changed"), "press");
         assert!(moved.message.contains("Reinstalling"));
+    }
+
+    #[test]
+    fn each_chat_is_shown_its_own_browser_and_a_closed_one_is_not_served() {
+        use super::super::browser_handoff::rig::Rig;
+        let rig = Rig::new("https://example.com");
+        rig.turn("chat-one", json!({ "sessionId": "chat-one" }));
+        rig.turn("chat-two", json!({ "sessionId": "browser-two" }));
+        rig.answer("screenshot", |_, _| {
+            Ok(json!(crate::util::base64_encode(&[
+                0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
+            ])))
+        });
+        rig.live.set_browser_state("chat-one", Some("One"));
+        rig.live.set_browser_state("browser-two", Some("Two"));
+        for (chat, browser) in [("chat-one", "chat-one"), ("chat-two", "browser-two")] {
+            let state = rig.get("/api/browser", &[("thread", chat)]);
+            assert_eq!(state.body["currentBrowser"]["browserId"], json!(browser));
+            let screen = rig.get("/api/browser/screen", &[("thread", chat)]);
+            assert_eq!(screen.status, 200, "{:?}", screen.body);
+            assert!(
+                screen
+                    .extra_headers
+                    .contains(&("X-Browser-Id".to_string(), browser.to_string()))
+            );
+        }
+        let none = rig.get("/api/browser/screen", &[("thread", "chat-three")]);
+        assert_eq!(none.status, 404);
+        rig.answer("screenshot", |_, _| {
+            Err(BridgeError {
+                message: "No page is open.".to_string(),
+                code: Some("browser_not_open".to_string()),
+                detail: None,
+                uncertain: false,
+            })
+        });
+        let closed = rig.get("/api/browser/screen", &[("thread", "chat-one")]);
+        assert_eq!(closed.status, 409);
+        assert_eq!(closed.body["code"], json!("browser_not_open"));
+        let state = rig.get("/api/browser", &[("thread", "chat-one")]);
+        assert_eq!(state.body["currentBrowser"]["status"], json!("closed"));
     }
 }

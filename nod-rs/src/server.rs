@@ -62,13 +62,15 @@ pub struct LocalServer {
     pub runtime: Arc<RuntimeManager>,
 }
 
+const BROWSERS_REMEMBERED: usize = 100;
+
 pub struct Live {
     subscribers: Mutex<Vec<(u64, Sender<String>)>>,
     active_sse: AtomicUsize,
     next_id: AtomicU64,
     origin: OnceLock<String>,
     runtime: OnceLock<Weak<RuntimeManager>>,
-    browser: Mutex<Option<Value>>,
+    browsers: Mutex<Vec<Value>>,
     revision: Mutex<Option<String>>,
     #[cfg(feature = "desktop")]
     phone: OnceLock<Arc<crate::phone::Phone>>,
@@ -88,7 +90,7 @@ impl Live {
             next_id: AtomicU64::new(1),
             origin: OnceLock::new(),
             runtime: OnceLock::new(),
-            browser: Mutex::new(None),
+            browsers: Mutex::new(Vec::new()),
             revision: Mutex::new(None),
             #[cfg(feature = "desktop")]
             phone: OnceLock::new(),
@@ -123,40 +125,54 @@ impl Live {
             return;
         }
         let thread: String = thread.chars().take(100).collect();
-        let previous = self
-            .browser
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone())
-            .and_then(|state| {
-                (state.get("browserId").and_then(Value::as_str) == Some(thread.as_str())).then(
-                    || {
-                        state
-                            .get("title")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string()
-                    },
-                )
-            })
-            .unwrap_or_default();
+        let Ok(mut browsers) = self.browsers.lock() else {
+            return;
+        };
+        let previous = browsers
+            .iter()
+            .position(|state| state["browserId"] == json!(thread))
+            .map(|at| browsers.remove(at));
         let title = title
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(|value| value.chars().take(100).collect::<String>())
-            .unwrap_or(previous);
-        if let Ok(mut guard) = self.browser.lock() {
-            *guard = Some(json!({
-                "browserId": thread,
-                "title": title,
-                "status": "running",
-                "lastActivityAt": storage::now_iso(),
-            }));
+            .unwrap_or_else(|| {
+                previous
+                    .as_ref()
+                    .and_then(|state| state["title"].as_str())
+                    .unwrap_or_default()
+                    .to_string()
+            });
+        browsers.push(json!({
+            "browserId": thread,
+            "title": title,
+            "status": "running",
+            "lastActivityAt": storage::now_iso(),
+        }));
+        if browsers.len() > BROWSERS_REMEMBERED {
+            browsers.remove(0);
         }
     }
 
+    pub fn close_browser_state(&self, thread: &str) {
+        if let Ok(mut browsers) = self.browsers.lock()
+            && let Some(state) = browsers
+                .iter_mut()
+                .find(|state| state["browserId"] == json!(thread))
+        {
+            state["status"] = json!("closed");
+        }
+    }
+
+    pub fn browser_states(&self) -> Vec<Value> {
+        self.browsers
+            .lock()
+            .map(|browsers| browsers.iter().rev().cloned().collect())
+            .unwrap_or_default()
+    }
+
     pub fn browser_state(&self) -> Option<Value> {
-        self.browser.lock().ok().and_then(|guard| guard.clone())
+        self.browser_states().into_iter().next()
     }
 
     pub fn browser_thread(&self) -> Option<String> {

@@ -5075,7 +5075,7 @@ where
         owner_prompt,
     );
     let program_step = |step: &super::opencode_step::Step<'_>| {
-        let stopped = || store.exists("stopped-turns", turn_id);
+        let stopped = || halted(store, turn_id);
         let decided = super::opencode_step::decide(
             &super::opencode_step::Turn {
                 store,
@@ -5218,6 +5218,12 @@ where
         }
         finished
     };
+    let _pausable = (owner_started
+        && !is_schedule_run
+        && !task_session
+        && allow_question
+        && super::browser_handoff::in_app_turn(store, turn_id))
+    .then(|| super::turn_pause::pausable(turn_id, thread));
     let remind = |_answer: &str| {
         let waiting = pending_question.lock().is_ok_and(|slot| slot.is_some())
             || super::turn_pause::waiting(turn_id)
@@ -5246,7 +5252,7 @@ where
             MOST_ROUNDS,
             &mut on_stream,
             &mut on_calls,
-            || store.exists("stopped-turns", turn_id),
+            || halted(store, turn_id),
             |run| {
                 if owner_started {
                     return None;
@@ -5422,6 +5428,10 @@ fn apply_workspace_directives(
     (clean, attachments, notes)
 }
 
+fn halted(store: &Store, turn_id: &str) -> bool {
+    store.exists("stopped-turns", turn_id) || super::turn_pause::owner_asked(turn_id)
+}
+
 fn complete_turn_for_bot(
     store: &Store,
     target: TurnOutcomeTarget<'_>,
@@ -5448,27 +5458,45 @@ fn complete_turn_for_bot(
         finish_turn(store, target.turn_id, "cancelled", Some("Stopped."));
         return;
     }
-    match result {
-        Ok((_, _, attachments)) if pause.is_some() => {
-            let pause = pause.expect("checked above");
-            let speaker = super::turn_pause::Speaker {
-                owner: target.owner,
-                thread: target.thread,
-                turn_id: target.turn_id,
-                bot_id: target.bot_id,
-                bot_name: target.bot_name,
-                bot_role: target.bot_role,
-                stream_id: target.stream_id,
-            };
+    let speaker = super::turn_pause::Speaker {
+        owner: target.owner,
+        thread: target.thread,
+        turn_id: target.turn_id,
+        bot_id: target.bot_id,
+        bot_name: target.bot_name,
+        bot_role: target.bot_role,
+        stream_id: target.stream_id,
+    };
+    let mut after_reply = None;
+    let result = match (pause, result) {
+        (Some(mut pause), Ok(reply)) if pause.by_owner => {
+            pause.resume = false;
+            after_reply = Some(pause);
+            Ok(reply)
+        }
+        (Some(pause), result) => {
+            let attachments = result.map(|reply| reply.2).unwrap_or_default();
             let mut message =
                 super::turn_pause::message(&pause, &speaker, process_steps, attachments);
             attach(&mut message);
             if let Err(error) = super::turn_pause::open_handoff(store, &speaker, &pause, &message) {
                 finish_turn(store, target.turn_id, "failed", Some(&error));
             }
+            return;
         }
+        (None, Err(error)) if error == crate::llm::TURN_STOPPED => {
+            finish_turn(store, target.turn_id, "succeeded", None);
+            return;
+        }
+        (None, result) => result,
+    };
+    match result {
         Ok((answer, thinking, attachments)) => {
             let draft = super::bot_pass::take_draft(target.turn_id);
+            let (answer, question) = match (question, &after_reply) {
+                (Some(question), Some(_)) => (question.text, None),
+                (question, _) => (answer, question),
+            };
             if let Some(question) = question {
                 let mut message = json!({
                     "id": uuid(),
@@ -5523,6 +5551,14 @@ fn complete_turn_for_bot(
                 message["presentation"] = draft;
             }
             attach(&mut message);
+            if let Some(pause) = after_reply {
+                if let Err(error) =
+                    super::turn_pause::open_handoff(store, &speaker, &pause, &message)
+                {
+                    finish_turn(store, target.turn_id, "failed", Some(&error));
+                }
+                return;
+            }
             if let Err(error) = store.put("messages", &assistant_id, &message) {
                 finish_turn(store, target.turn_id, "failed", Some(&error));
                 return;
@@ -6333,6 +6369,133 @@ mod tests {
             .collect();
         let round = json!({ "choices": [{ "delta": { "tool_calls": calls } }] });
         format!("data: {round}\n\ndata: [DONE]\n\n")
+    }
+
+    fn owner_browser(live: &Arc<Live>) -> Arc<crate::runtime::RuntimeManager> {
+        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        live.set_runtime(Arc::downgrade(&runtime));
+        runtime.force_ready_for_test();
+        runtime
+    }
+
+    #[test]
+    fn a_take_over_stops_the_reply_between_steps_and_hands_the_browser_to_the_owner() {
+        let (store, live, handle) = scripted_model(vec![model_round(vec![
+            ("browser", json!({ "action": "snapshot" })),
+            (
+                "browser",
+                json!({ "action": "scroll", "direction": "down" }),
+            ),
+        ])]);
+        let runtime = owner_browser(&live);
+        let steps = Arc::new(Mutex::new(Vec::new()));
+        {
+            let steps = steps.clone();
+            let store = store.clone();
+            let live = live.clone();
+            let owner = runtime.clone();
+            runtime.script_browser_for_test(Arc::new(move |method, input, _| {
+                if method == "act" {
+                    steps.lock().unwrap().push(input["action"].clone());
+                    let query = std::collections::HashMap::new();
+                    let asked = crate::api::dispatch(&Ctx {
+                        method: "POST",
+                        path: "/api/browser-handoff/start",
+                        query: &query,
+                        body: json!({ "threadId": "thread-script" }),
+                        body_bytes: &[],
+                        content_type: "application/json",
+                        store: &store,
+                        live: &live,
+                        runtime: &owner,
+                        owner: super::super::OWNER,
+                    });
+                    assert_eq!(asked.body["pausing"], json!(true), "{:?}", asked.body);
+                }
+                Ok(json!({ "origin": "https://example.com", "url": "https://example.com/" }))
+            }));
+        }
+        store
+            .put(
+                "turns",
+                "asked",
+                &json!({ "id": "asked", "threadId": "thread-script", "status": "running", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        load_every_tool(&store, "thread-script", true, true);
+        let lease = begin_turn(&store, "thread-script").unwrap();
+        let run = run_agent_with_tools(
+            &store,
+            &live,
+            "asked",
+            "thread-script",
+            bots::MAIN_BOT_ID,
+            false,
+            None,
+            true,
+            true,
+            "Read the page",
+            None,
+            None,
+            Some("Use tools."),
+            &[("user".to_string(), "Read the page".to_string())],
+            |_| {},
+        );
+        drop(lease);
+        let stopped = run.map(|run| run.outcome.text).unwrap_err();
+        assert_eq!(stopped, crate::llm::TURN_STOPPED);
+        assert_eq!(steps.lock().unwrap().len(), 1);
+        assert_eq!(handle.join().unwrap().len(), 1);
+        let settle = |turn: &str, result: Result<(String, String, Vec<Value>), String>| {
+            complete_turn_for_bot(
+                &store,
+                TurnOutcomeTarget {
+                    owner: super::super::OWNER,
+                    thread: "thread-script",
+                    turn_id: turn,
+                    bot_id: bots::MAIN_BOT_ID,
+                    bot_name: "Nod",
+                    bot_role: "main",
+                    stream_id: "stream",
+                },
+                &[],
+                result,
+                None,
+            );
+            let turn = store.get("turns", turn).unwrap();
+            assert_eq!(turn["status"], json!("waiting"), "{turn}");
+            let message = store
+                .get("messages", &text(&turn, "handoffMessageId"))
+                .unwrap();
+            let record = store.get("browser_handoffs", &text(&turn, "id")).unwrap();
+            (text(&message, "text"), record["resume"].clone())
+        };
+        let (shown, resume) = settle("asked", Err(stopped));
+        assert_eq!(shown, Lang::English.say("browser.takeover.paused", &[]));
+        assert_eq!(resume, json!(true));
+
+        for id in ["failed", "answered"] {
+            store
+                .put(
+                    "turns",
+                    id,
+                    &json!({ "id": id, "threadId": "thread-script", "status": "running", "createdAt": iso_now() }),
+                )
+                .unwrap();
+        }
+        let pause = |by_owner: bool| super::super::turn_pause::PendingPause {
+            text: "Sign in, then return.".to_string(),
+            browser_id: "thread-script".to_string(),
+            by_owner,
+            resume: true,
+        };
+        assert!(super::super::turn_pause::set("failed", pause(false)));
+        let (shown, _) = settle("failed", Err("The model is unavailable.".to_string()));
+        assert_eq!(shown, "Sign in, then return.");
+        assert!(super::super::turn_pause::set("answered", pause(true)));
+        let answer = ("All done.".to_string(), String::new(), Vec::new());
+        let (shown, resume) = settle("answered", Ok(answer));
+        assert_eq!((shown.as_str(), resume), ("All done.", json!(false)));
     }
 
     fn scripted_model(

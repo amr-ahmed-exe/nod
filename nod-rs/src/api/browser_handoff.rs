@@ -2,8 +2,10 @@ use super::turn_pause::{self, PendingPause};
 use super::{Ctx, Reply, bots, text};
 use crate::db::Store;
 use crate::llm::ToolExecResult;
+use crate::runtime::RuntimeManager;
+use crate::runtime::browser_bridge::BridgeError;
 use crate::server::Live;
-use crate::util::{iso_now, parse_iso};
+use crate::util::{iso_now, parse_iso, uuid};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -18,6 +20,10 @@ pub const NOT_ASKED: &str = "A handoff needs a short instruction for the owner i
 pub const NOTE_TO_MODEL: &str = "The owner now has the private browser and sees your message. End this turn now without more text. Nod continues the request when they return the browser. Never ask for a password or a code in chat.";
 pub const TOO_LONG: &str = "The handoff instruction is longer than 600 characters. Shorten it.";
 pub const EMPTY_AFTER_CLEAN: &str = "The handoff instruction held only links, so nothing was left to show. Write it in plain words without addresses.";
+pub const NO_CHAT: &str = "That chat is not available.";
+pub const NOTHING_OPEN: &str =
+    "No page is open in Nod's browser, so there is nothing to take over.";
+pub const NOT_NOW: &str = "Nod is working on something that cannot pause for you. Take over the browser when it finishes.";
 
 const SCREENS: &str = "browser_secret_screens";
 pub const SCREEN_WITHHELD: &str = "\n[The picture of the private browser screen was not sent to the model: a sign-in or a handoff may have left a password or code field in view. Take a snapshot instead, or open the page again.]";
@@ -52,6 +58,7 @@ pub enum Ending {
     Cancelled,
     Stopped,
     Expired,
+    Restarted,
 }
 
 impl Ending {
@@ -61,6 +68,7 @@ impl Ending {
             Ending::Cancelled => "cancelled",
             Ending::Stopped => "stopped",
             Ending::Expired => "expired",
+            Ending::Restarted => "closed",
         }
     }
 
@@ -70,6 +78,10 @@ impl Ending {
             Ending::Expired => (
                 "succeeded",
                 json!("The browser handoff ran out of time and was closed."),
+            ),
+            Ending::Restarted => (
+                "succeeded",
+                json!("Nod restarted, so the browser handoff was closed."),
             ),
             _ => ("succeeded", Value::Null),
         }
@@ -201,16 +213,9 @@ pub fn tool(call: &Call<'_>) -> ToolExecResult {
         return failure("The private browser is not ready yet.");
     }
     let bot = bots::browser_bot(call.store, call.thread);
-    match runtime.browser_request(&bot, call.thread, "currentPage", None, READING) {
-        Ok(page)
-            if page
-                .get("origin")
-                .and_then(Value::as_str)
-                .is_some_and(|o| !o.is_empty()) => {}
-        Ok(_) => return failure(NO_PAGE),
-        Err(error) if error.code.as_deref() == Some("browser_not_open") => {
-            return failure(NO_PAGE);
-        }
+    match page_is_open(&runtime, &bot, call.thread) {
+        Ok(true) => {}
+        Ok(false) => return failure(NO_PAGE),
         Err(error) => return super::browser::bridge_tool_failure(error),
     }
     if turn_pause::waiting(call.turn_id) {
@@ -225,12 +230,172 @@ pub fn tool(call: &Call<'_>) -> ToolExecResult {
         PendingPause {
             text: message,
             browser_id: call.thread.to_string(),
+            by_owner: false,
+            resume: true,
         },
     );
     ToolExecResult {
         content: json!({ "ok": true, "paused": true, "note": NOTE_TO_MODEL }).to_string(),
         is_error: false,
     }
+}
+
+fn page_is_open(runtime: &RuntimeManager, bot: &str, browser: &str) -> Result<bool, BridgeError> {
+    match runtime.browser_request(bot, browser, "currentPage", None, READING) {
+        Ok(page) => Ok(page
+            .get("origin")
+            .and_then(Value::as_str)
+            .is_some_and(|origin| !origin.is_empty())),
+        Err(error) if error.code.as_deref() == Some("browser_not_open") => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn pending_in_thread(store: &Store, owner: &str, thread: &str) -> Option<String> {
+    store
+        .all(COLLECTION)
+        .into_iter()
+        .filter(|doc| text(doc, "status") == "pending" && text(doc, "threadId") == thread)
+        .find(|doc| owned(doc, owner) && !expired(doc))
+        .map(|doc| text(&doc, "id"))
+}
+
+pub fn open_give_back(
+    store: &Store,
+    owner: &str,
+    thread: &str,
+    browser: &str,
+    bot_id: &str,
+) -> Result<String, String> {
+    let turn_id = uuid();
+    let bot = bots::get_bot(store, bot_id).unwrap_or(Value::Null);
+    store.put(
+        "turns",
+        &turn_id,
+        &json!({
+            "id": turn_id,
+            "owner": owner,
+            "threadId": thread,
+            "botId": bot_id,
+            "status": "queued",
+            "source": "user",
+            "sessionId": browser,
+            "createdAt": iso_now(),
+            "finishedAt": Value::Null,
+            "error": Value::Null
+        }),
+    )?;
+    let pause = PendingPause {
+        text: super::owner_language::of_thread(store, thread).say("browser.takeover.yours", &[]),
+        browser_id: browser.to_string(),
+        by_owner: true,
+        resume: false,
+    };
+    let (bot_name, bot_role) = (text(&bot, "name"), text(&bot, "role"));
+    let stream_id = format!("takeover:{turn_id}");
+    let speaker = turn_pause::Speaker {
+        owner,
+        thread,
+        turn_id: &turn_id,
+        bot_id,
+        bot_name: &bot_name,
+        bot_role: &bot_role,
+        stream_id: &stream_id,
+    };
+    let message = turn_pause::message(&pause, &speaker, &[], Vec::new());
+    if let Err(error) = turn_pause::open_handoff(store, &speaker, &pause, &message) {
+        store.delete("turns", &turn_id);
+        return Err(error);
+    }
+    Ok(turn_id)
+}
+
+pub fn start(ctx: &Ctx) -> Reply {
+    if let Err(error) = super::browser::only_keys(&ctx.body, &["threadId"]) {
+        return Reply::error(400, error);
+    }
+    let thread = text(&ctx.body, "threadId");
+    let Some(latest) = ctx
+        .store
+        .newest_in_thread("turns", &thread, 1)
+        .pop()
+        .filter(|turn| owned(turn, ctx.owner))
+        .filter(|_| !super::browser::thread_archived(ctx.store, &thread))
+    else {
+        return Reply::error(404, NO_CHAT);
+    };
+    expire_due(ctx.store, Some(ctx.live.as_ref()));
+    if let Some(turn_id) = pending_in_thread(ctx.store, ctx.owner, &thread) {
+        return Reply::ok(json!({ "ok": true, "turnId": turn_id, "pausing": false }));
+    }
+    let running = turn_pause::pausable_turn(&thread);
+    if let Some(turn_id) = running.as_deref().filter(|turn| turn_pause::waiting(turn)) {
+        return Reply::ok(json!({ "ok": true, "turnId": turn_id, "pausing": true }));
+    }
+    let idle = ctx.store.lock_turn_within(&thread, Duration::ZERO).ok();
+    let running = running.filter(|turn| in_app_turn(ctx.store, turn));
+    if idle.is_none() && running.is_none() {
+        return Reply::error(409, NOT_NOW);
+    }
+    if !ctx.runtime.browser_ready() {
+        return Reply::error(503, "The private browser is not ready yet.");
+    }
+    let browser = match idle {
+        Some(_) => super::browser::chat_browser(ctx, &thread).unwrap_or_else(|| thread.clone()),
+        None => thread.clone(),
+    };
+    let bot = bots::browser_bot(ctx.store, &browser);
+    match page_is_open(ctx.runtime.as_ref(), &bot, &browser) {
+        Ok(true) => {}
+        Ok(false) => {
+            ctx.live.close_browser_state(&browser);
+            return Reply::json(
+                409,
+                json!({ "error": NOTHING_OPEN, "code": "browser_not_open" }),
+            );
+        }
+        Err(error) => return super::browser::bridge_reply(error),
+    }
+    if let Err(error) = ctx.runtime.browser_hold(&bot, &browser, true) {
+        return super::browser::bridge_reply(error);
+    }
+    mark_secret_screen(ctx.store, &thread);
+    let reply = match (idle, running) {
+        (None, Some(turn_id)) => {
+            let asked = turn_pause::ask(
+                &turn_id,
+                PendingPause {
+                    text: super::owner_language::of_thread(ctx.store, &thread)
+                        .say("browser.takeover.paused", &[]),
+                    browser_id: browser.clone(),
+                    by_owner: true,
+                    resume: true,
+                },
+            );
+            if !asked && !turn_pause::waiting(&turn_id) {
+                release_browser(Some(ctx.live.as_ref()), ctx.store, &browser);
+                return Reply::error(409, "The reply just finished. Try again.");
+            }
+            json!({ "ok": true, "turnId": turn_id, "pausing": true })
+        }
+        _ => {
+            let bot_id = text(&latest, "botId");
+            let bot_id = if bot_id.is_empty() {
+                bots::MAIN_BOT_ID
+            } else {
+                &bot_id
+            };
+            match open_give_back(ctx.store, ctx.owner, &thread, &browser, bot_id) {
+                Ok(turn_id) => json!({ "ok": true, "turnId": turn_id, "pausing": false }),
+                Err(error) => {
+                    release_browser(Some(ctx.live.as_ref()), ctx.store, &browser);
+                    return Reply::error(500, format!("Could not hand over the browser: {error}"));
+                }
+            }
+        }
+    };
+    ctx.refresh();
+    Reply::ok(reply)
 }
 
 pub fn complete(store: &Store, owner: &str, turn_id: &str) -> Result<bool, (u16, String)> {
@@ -253,15 +418,18 @@ pub fn complete(store: &Store, owner: &str, turn_id: &str) -> Result<bool, (u16,
     result.map(|_| moved)
 }
 
-fn release(live: Option<&Live>, store: &Store, doc: &Value) {
+fn release_browser(live: Option<&Live>, store: &Store, browser: &str) {
     let Some(runtime) = live.and_then(Live::runtime) else {
         return;
     };
-    let browser = text(doc, "browserId");
     if browser.is_empty() {
         return;
     }
-    let _ = runtime.browser_hold(&bots::browser_bot(store, &browser), &browser, false);
+    let _ = runtime.browser_hold(&bots::browser_bot(store, browser), browser, false);
+}
+
+fn release(live: Option<&Live>, store: &Store, doc: &Value) {
+    release_browser(live, store, &text(doc, "browserId"));
 }
 
 fn settle_turn(store: &Store, turn_id: &str, ending: Ending) {
@@ -303,6 +471,9 @@ fn end_one(store: &Store, live: Option<&Live>, doc: &Value, ending: Ending) -> b
 }
 
 pub fn supersede_thread(store: &Store, live: Option<&Live>, thread: &str, ending: Ending) -> usize {
+    for asked in turn_pause::withdraw_owner_requests(thread) {
+        release_browser(live, store, &asked.browser_id);
+    }
     store
         .all(COLLECTION)
         .into_iter()
@@ -317,6 +488,15 @@ pub fn expire_due(store: &Store, live: Option<&Live>) -> usize {
         .into_iter()
         .filter(|doc| text(doc, "status") == "pending" && expired(doc))
         .filter(|doc| end_one(store, live, doc, Ending::Expired))
+        .count()
+}
+
+pub fn close_owner_handoffs(store: &Store) -> usize {
+    store
+        .all(COLLECTION)
+        .into_iter()
+        .filter(|doc| text(doc, "status") == "pending" && doc["byOwner"] == json!(true))
+        .filter(|doc| end_one(store, None, doc, Ending::Restarted))
         .count()
 }
 
@@ -343,7 +523,8 @@ pub fn resume(ctx: &Ctx, turn_id: &str) {
     let turn = ctx.store.get("turns", turn_id).unwrap_or(Value::Null);
     let thread = text(&turn, "threadId");
     settle_turn(ctx.store, turn_id, Ending::Superseded);
-    if thread.is_empty() {
+    if thread.is_empty() || doc["resume"] == json!(false) {
+        ctx.refresh();
         return;
     }
     let bot = text(&turn, "botId");
@@ -732,6 +913,112 @@ mod tests {
         assert_eq!(crate::images::count(&fresh.content), 1);
     }
 
+    fn finished_turn(rig: &Rig, thread: &str) -> String {
+        rig.turn(thread, json!({ "status": "succeeded" }))
+    }
+
+    fn take_over(rig: &Rig, thread: &str) -> Reply {
+        rig.post("/api/browser-handoff/start", json!({ "threadId": thread }))
+    }
+
+    #[test]
+    fn taking_over_between_turns_holds_the_page_and_returning_starts_no_model_turn() {
+        let rig = Rig::new("https://example.com");
+        let thread = main_thread(&rig);
+        finished_turn(&rig, &thread);
+        let started = take_over(&rig, &thread);
+        assert_eq!(started.status, 200, "{:?}", started.body);
+        let turn = text(&started.body, "turnId");
+        assert_eq!(
+            rig.store.get("turns", &turn).unwrap()["status"],
+            json!("waiting")
+        );
+        assert!(pending(&rig.store, crate::api::OWNER, &turn).is_some());
+        assert!(secret_screen(&rig.store, &thread));
+        assert_eq!(rig.inputs("hold"), vec![json!({ "held": true })]);
+        assert_eq!(text(&take_over(&rig, &thread).body, "turnId"), turn);
+        assert_eq!(rig.inputs("hold").len(), 1);
+        let turns = rig.store.all("turns").len();
+        let done = rig.post("/api/browser-handoff/done", json!({ "turnId": turn }));
+        assert_eq!(done.status, 200, "{:?}", done.body);
+        assert_eq!(rig.store.all("turns").len(), turns);
+        assert_eq!(
+            rig.store.get("turns", &turn).unwrap()["status"],
+            json!("succeeded")
+        );
+        assert_eq!(rig.inputs("hold").last(), Some(&json!({ "held": false })));
+
+        let again = text(&take_over(&rig, &thread).body, "turnId");
+        super::super::chat::stop_work(&rig.store, &rig.live, &thread);
+        assert_eq!(
+            rig.store.get("browser_handoffs", &again).unwrap()["status"],
+            json!("stopped")
+        );
+        let restarted = text(&take_over(&rig, &thread).body, "turnId");
+        assert_eq!(close_owner_handoffs(&rig.store), 1);
+        assert_eq!(
+            rig.store.get("browser_handoffs", &restarted).unwrap()["status"],
+            json!("closed")
+        );
+        assert_eq!(
+            rig.store.get("turns", &restarted).unwrap()["handoffMessageId"],
+            Value::Null
+        );
+    }
+
+    #[test]
+    fn a_take_over_is_refused_without_a_page_a_known_chat_or_a_turn_that_can_pause() {
+        let rig = Rig::new("https://example.com");
+        let thread = main_thread(&rig);
+        assert_eq!(take_over(&rig, &thread).status, 404);
+        rig.turn(
+            "theirs",
+            json!({ "owner": "someone-else", "status": "succeeded" }),
+        );
+        assert_eq!(take_over(&rig, "theirs").status, 404);
+        finished_turn(&rig, &thread);
+        {
+            let _running = rig.store.lock_turn(&thread).unwrap();
+            let busy = take_over(&rig, &thread);
+            assert_eq!(busy.status, 409);
+            assert_eq!(busy.body["error"], json!(NOT_NOW));
+        }
+        rig.answer("currentPage", |_, _| {
+            Err(BridgeError {
+                message: "Open a page first.".to_string(),
+                code: Some("browser_not_open".to_string()),
+                detail: None,
+                uncertain: false,
+            })
+        });
+        rig.live.set_browser_thread(&thread);
+        let closed = take_over(&rig, &thread);
+        assert_eq!(closed.status, 409);
+        assert_eq!(closed.body["code"], json!("browser_not_open"));
+        assert_eq!(rig.live.browser_state().unwrap()["status"], json!("closed"));
+        assert_eq!(rig.count("hold"), 0);
+        assert!(rig.store.all("browser_handoffs").is_empty());
+    }
+
+    #[test]
+    fn a_new_message_withdraws_a_take_over_that_is_still_waiting_for_the_step_to_end() {
+        let rig = Rig::new("https://example.com");
+        let thread = main_thread(&rig);
+        let turn = rig.turn(&thread, json!({}));
+        let running = rig.store.lock_turn(&thread).unwrap();
+        let _pausable = turn_pause::pausable(&turn, &thread);
+        let asked = take_over(&rig, &thread);
+        assert_eq!(asked.status, 200, "{:?}", asked.body);
+        assert_eq!(asked.body["pausing"], json!(true));
+        assert!(turn_pause::owner_asked(&turn));
+        assert_eq!(take_over(&rig, &thread).body["pausing"], json!(true));
+        assert_eq!(rig.inputs("hold"), vec![json!({ "held": true })]);
+        supersede_thread(&rig.store, Some(&rig.live), &thread, Ending::Superseded);
+        assert!(!turn_pause::waiting(&turn));
+        assert_eq!(rig.inputs("hold").last(), Some(&json!({ "held": false })));
+        drop(running);
+    }
+
     #[test]
     fn handoffs_in_two_chats_do_not_end_each_other() {
         let rig = Rig::new("https://example.com");
@@ -879,11 +1166,28 @@ pub(super) mod rig {
         }
 
         pub fn post(&self, path: &str, body: Value) -> Reply {
-            let query = HashMap::new();
+            self.request("POST", path, &HashMap::new(), body)
+        }
+
+        pub fn get(&self, path: &str, query: &[(&str, &str)]) -> Reply {
+            let query = query
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect();
+            self.request("GET", path, &query, Value::Null)
+        }
+
+        fn request(
+            &self,
+            method: &str,
+            path: &str,
+            query: &HashMap<String, String>,
+            body: Value,
+        ) -> Reply {
             dispatch(&Ctx {
-                method: "POST",
+                method,
                 path,
-                query: &query,
+                query,
                 body,
                 body_bytes: &[],
                 content_type: "application/json",
