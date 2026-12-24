@@ -1586,6 +1586,9 @@ fn update_people(store: &Store, owner: &str, args: &Value) -> Result<Value, Stri
         person["updatedAt"] = json!(iso_now());
         store.put("job_people", &text(&person, "id"), &person)?;
         if accepting {
+            if previous == "invited" {
+                super::job_accepts::forget_accept(store, owner, &person);
+            }
             jobs::maybe_make_draft(store, owner, &person, true, Map::new());
         }
         results.push(json!({

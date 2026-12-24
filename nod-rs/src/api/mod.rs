@@ -38,6 +38,7 @@ pub mod feedback;
 #[cfg(feature = "desktop")]
 pub mod file_save;
 pub mod interactions;
+pub mod job_accepts;
 pub mod job_apply;
 pub mod job_events;
 pub mod job_helper;
@@ -240,6 +241,7 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| approvals::handle(ctx))
         .or_else(|| traces::handle(ctx))
         .or_else(|| interactions::handle(ctx))
+        .or_else(|| job_accepts::handle(ctx))
         .or_else(|| job_mail::handle(ctx))
         .or_else(|| onboarding::handle(ctx))
         .or_else(|| job_helper::handle(ctx))

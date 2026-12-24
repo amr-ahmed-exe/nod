@@ -1040,7 +1040,11 @@ mod tests {
             super::check_mail(&store, &live, "owner-test", "run", scheduled, Some(reader))
         };
         let shown = || send(&store, "GET", Value::Null).body["lastFailure"].clone();
-        assert!(shown()["reason"].as_str().is_some_and(|reason| !reason.is_empty()));
+        assert!(
+            shown()["reason"]
+                .as_str()
+                .is_some_and(|reason| !reason.is_empty())
+        );
         let (_, quiet) = check(true, &down).unwrap_err();
         assert!(quiet.contains("HTTP 503"), "{quiet}");
         assert!(quiet.contains("Don't message the owner"), "{quiet}");
@@ -1058,6 +1062,95 @@ mod tests {
         assert_eq!(empty["counts"]["emails"], json!(0));
         assert_eq!(shown(), Value::Null);
         assert!(send(&store, "GET", Value::Null).body["lastRun"].is_object());
+    }
+
+    #[test]
+    fn waiting_accepts_are_picked_or_dismissed_one_at_a_time_and_stay_with_their_owner() {
+        use super::super::job_accepts;
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let person = |id: &str, name: &str, status: &str| {
+            let record = json!({
+                "id": id, "owner": "owner-test", "companyId": "c1", "profileKey": id,
+                "name": name, "status": status, "revision": 1,
+                "times": { "invited": "2026-01-01T00:00:00.000Z" }
+            });
+            store.put("job_people", id, &record).unwrap();
+        };
+        person("sam", "Sam Example", "invited");
+        person("kim", "Kim Example", "asked");
+        let ago = |days: i64| crate::util::iso(chrono::Utc::now() - chrono::Duration::days(days));
+        for (id, name, days) in [
+            ("a1", "Samuel Example", 1),
+            ("a2", "Samuel Example", 2),
+            ("old", "Ada Example", 40),
+        ] {
+            job_accepts::keep_accept(&store, "owner-test", id, name, &ago(days), &[]);
+        }
+        let ids = |reply: &Reply| -> Vec<String> {
+            reply.body["accepts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|accept| super::text_of(accept, "id"))
+                .collect()
+        };
+        let call = |owner: &str, method: &str, path: &str, body: Value| {
+            send_as(&store, owner, method, path, body)
+        };
+        let shown = call("owner-test", "GET", "/api/jobs/accepts", Value::Null);
+        assert_eq!(ids(&shown), ["a1", "a2"]);
+        assert_eq!(shown.body["people"].as_array().unwrap().len(), 1);
+        let foreign = call(
+            "someone-else",
+            "POST",
+            "/api/jobs/accepts/a1",
+            json!({ "personId": "sam" }),
+        );
+        assert_eq!(foreign.status, 404);
+        let gone = call(
+            "someone-else",
+            "DELETE",
+            "/api/jobs/accepts/a1",
+            Value::Null,
+        );
+        assert_eq!(gone.status, 404);
+        let taken = call(
+            "owner-test",
+            "POST",
+            "/api/jobs/accepts/a1",
+            json!({ "personId": "kim" }),
+        );
+        assert_eq!(taken.status, 409, "{:?}", taken.body);
+        assert!(super::text_of(&taken.body, "error").starts_with("Kim Example is already asked"));
+        let picked = call(
+            "owner-test",
+            "POST",
+            "/api/jobs/accepts/a1",
+            json!({ "personId": "sam" }),
+        );
+        assert_eq!(picked.status, 200, "{:?}", picked.body);
+        assert_eq!(ids(&picked), ["a2"]);
+        let sam = store.get("job_people", "sam").unwrap();
+        assert_eq!(sam["status"], json!("accepted"));
+        assert!(super::text_of(&sam["times"], "accepted") < ago(0));
+        let dismissed = call("owner-test", "DELETE", "/api/jobs/accepts/a2", Value::Null);
+        assert!(ids(&dismissed).is_empty());
+
+        let twin = "40000000-0000-4000-8000-000000000021";
+        person(twin, "Twin Example", "invited");
+        for (id, days) in [("earlier", 3), ("latest", 1)] {
+            job_accepts::keep_accept(&store, "owner-test", id, "Twin", &ago(days), &[]);
+        }
+        let marked = call(
+            "owner-test",
+            "PATCH",
+            &format!("/api/jobs/people/{twin}"),
+            json!({ "status": "accepted", "revision": 1 }),
+        );
+        assert_eq!(marked.status, 200, "{:?}", marked.body);
+        let left = call("owner-test", "GET", "/api/jobs/accepts", Value::Null);
+        assert_eq!(ids(&left), ["earlier"]);
     }
 
     #[test]

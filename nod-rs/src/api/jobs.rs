@@ -2976,6 +2976,9 @@ pub(super) fn update_person(ctx: &Ctx, id: &str) -> Reply {
     if let Err(error) = ctx.store.put("job_people", &id, &updated) {
         return Reply::error(500, error);
     }
+    if status_changed && next_status == "accepted" && person_status(&current) == "invited" {
+        super::job_accepts::forget_accept(ctx.store, ctx.owner, &updated);
+    }
     if (status_changed && next_status == "accepted")
         || (language_changed
             && (!text(&current, "draft").is_empty()

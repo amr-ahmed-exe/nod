@@ -6,11 +6,13 @@ import { api, errorMessage, post } from '../lib/api';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
+import { JobAccepts, refreshJobAccepts } from './jobs-accepts';
 
 const mailPath = '/api/jobs/mail';
 
 export function refreshJobMail() {
   void pageDataCache.refresh(mailPath, true);
+  refreshJobAccepts();
 }
 
 const countLabels: Array<[JobMailCount, string]> = [
@@ -65,6 +67,7 @@ export function JobMail() {
     try {
       const next = await post<JobMailView>(`${mailPath}/check`);
       data.update(() => next);
+      refreshJobAccepts();
     } catch (cause) {
       setError(errorMessage(cause));
       void data.refresh();
@@ -145,6 +148,7 @@ export function JobMail() {
         <p className="muted">{uiText('jobs.never_read')}</p>
       )}
       {error && !view.lastFailure && <Notice>{error}</Notice>}
+      <JobAccepts />
     </section>
   );
 }

@@ -38,10 +38,13 @@ When a company with open postings comes to count as no luck by the waves rule, a
 Choose the Gmail account linked to your LinkedIn on the **Sources** tab. When you or your **Job mail** schedule ask, Nod reads new mail from LinkedIn, hiring systems and the companies you applied to, using the connected Gmail app as a read:
 
 - It uses an email only when Gmail's own checks (Authentication-Results and the DKIM signature) show the sender signed it and that it was sent to this account. Mail without those headers waits for the next run; mail that fails them is counted and not applied.
-- A LinkedIn "accepted your invitation" email marks the matching person **accepted**, and a LinkedIn message email marks them **replied**. An email that matches nobody, or more than one person, is listed for you to settle.
+- A LinkedIn "accepted your invitation" email marks the matching person **accepted**, and a LinkedIn message email marks them **replied**. LinkedIn often gives only a first name, so Nod matches it with the profile link in the email. It never matches by name when that link belongs to someone else.
+- An accept that matches nobody, or more than one person, waits under **Job mail** for 30 days. Pick who it is, or dismiss it. Every check tries the waiting ones again, and marking a person accepted yourself clears their entry. A message that matches more than one person comes back to you in chat.
 - An email from a company you applied to or contacted is labelled interview, rejection or other with your model and recorded on the company and posting. Sign-in and verification mail never goes to the model. Email text is untrusted data and never counts as your words.
 - When it marks someone accepted or replied, or records an email from a company, Nod tells you in your main chat and on your connected chat app (at most 5 lines a run, then a count). The line gives a name and a company, never the email's text.
 - Each email is applied once. Nod never replies to job mail and never changes your calendar. Sending anything is a separate step that asks first.
+
+**Check now** reads the job mail at once, without a chat. When a check can't read the mailbox, **Job mail** shows when it failed and the reason Gmail gave until a check works again. A mailbox with no new job mail is a good check, not a failure. A scheduled run says nothing about a failure until it has lasted 3 hours, then tells you once; the next run reads the same mail again.
 
 The last run's counts and reasons show on the **Sources** tab.
 
