@@ -776,12 +776,29 @@ pub fn eligible(store: &Store, owner: &str) -> Vec<Eligible> {
             continue;
         }
         let key = text(&company, "key");
-        let mut urls: Vec<String> = Vec::new();
-        let careers = text(&company, "careersUrl");
-        if !careers.is_empty() {
-            urls.push(careers);
+        let mut urls: Vec<String> = vec![text(&company, "careersUrl")];
+        if let Some(origins) = company.get("applyOrigins").and_then(Value::as_array) {
+            urls.extend(
+                origins
+                    .iter()
+                    .filter_map(|origin| origin.as_str().map(str::to_string)),
+            );
         }
-        urls.extend(mine.iter().map(|posting| text(posting, "url")));
+        let linked: Vec<(&Value, Vec<Value>)> = mine
+            .iter()
+            .map(|posting| {
+                let links =
+                    store.matching_field("job_posting_links", "postingId", &[text(posting, "id")]);
+                (*posting, links)
+            })
+            .collect();
+        urls.extend(
+            linked
+                .iter()
+                .flat_map(|(_, links)| links)
+                .filter(|link| text(link, "source") != "email")
+                .map(|link| text(link, "url")),
+        );
         let mut domains: Vec<String> = Vec::new();
         let mut boards = BTreeSet::new();
         for url in urls.iter().filter(|url| !url.is_empty()) {
@@ -800,16 +817,11 @@ pub fn eligible(store: &Store, owner: &str) -> Vec<Eligible> {
             key,
             domains,
             boards,
-            postings: mine
+            postings: linked
                 .iter()
-                .map(|posting| {
+                .map(|(posting, links)| {
                     let mut keys = vec![text(posting, "urlKey")];
-                    let extra = store.matching_field(
-                        "job_posting_links",
-                        "postingId",
-                        &[text(posting, "id")],
-                    );
-                    keys.extend(extra.iter().map(|link| text(link, "urlKey")));
+                    keys.extend(links.iter().map(|link| text(link, "urlKey")));
                     EligiblePosting {
                         id: text(posting, "id"),
                         title: text(posting, "title"),
@@ -2082,6 +2094,43 @@ mod tests {
         assert_eq!(result["counts"]["toAsk"], json!(0));
         assert_eq!(status_of(&store, "kim"), "invited");
         assert!(job_accepts::waiting(&store, "owner").is_empty());
+    }
+
+    #[test]
+    fn a_company_gets_no_reply_address_from_a_job_alert_email() {
+        let store = Store::open_in_memory().expect("store");
+        company(&store, "c1", "Acme", "acme");
+        let alert = |source: &str, url: &str| {
+            json!({
+                "url": url, "title": "Data Engineer", "company": "Acme",
+                "location": "Remote", "detail": source
+            })
+        };
+        let import = |source: &str, url: &str| {
+            super::super::job_sources::import_rows(
+                &store,
+                "owner",
+                source,
+                source,
+                &[alert(source, url)],
+            )
+        };
+        assert_eq!(import("web", "https://jobs.example.test/openings/1").new, 1);
+        assert_eq!(
+            import("email", "https://acme-careers.test/jobs/12345-engineer").merged,
+            1
+        );
+        let mut posting = store.all("job_postings").remove(0);
+        posting["status"] = json!("applied");
+        store
+            .put("job_postings", &text(&posting, "id"), &posting)
+            .unwrap();
+        let domains = || eligible(&store, "owner").remove(0).domains;
+        assert!(domains().is_empty(), "{:?}", domains());
+        let mut approved = store.get("job_companies", "c1").unwrap();
+        approved["applyOrigins"] = json!(["https://acme-careers.test"]);
+        store.put("job_companies", "c1", &approved).unwrap();
+        assert_eq!(domains(), ["acme-careers.test"]);
     }
 
     #[test]
