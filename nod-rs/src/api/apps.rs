@@ -547,6 +547,8 @@ pub fn service_refusal(error: &str) -> Option<bool> {
     Some(rest[3..].starts_with(" (code "))
 }
 
+pub const UNKNOWN_ACTION: &str = "The connection service did not know";
+
 #[derive(Clone, Copy)]
 enum ProxyTimeouts {
     Quick,
@@ -5385,7 +5387,7 @@ fn execute_failure(tool: &str, error: String, read_only: bool) -> CallError {
         .and_then(|code| code.parse::<u16>().ok());
     match status {
         Some(404) => CallError::NotRun(format!(
-            "{error} The connection service did not know {tool}. If this action name did not come from SEARCH_TOOLS, find the exact name there before calling it again."
+            "{error} {UNKNOWN_ACTION} {tool}. If this action name did not come from SEARCH_TOOLS, find the exact name there before calling it again."
         )),
         Some(code) if code >= 500 => CallError::Unknown(error),
         Some(_) => CallError::NotRun(error),

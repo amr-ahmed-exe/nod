@@ -46,6 +46,11 @@ fn tool_key(request: &ToolCallRequest) -> String {
     .to_string()
 }
 
+fn unknown_actions_key(request: &ToolCallRequest) -> Option<String> {
+    (request.name == "CONNECTED_MCP_CALL")
+        .then(|| json!([request.name, request.arguments["connectionId"]]).to_string())
+}
+
 fn counts_as_read(request: &ToolCallRequest) -> bool {
     request.name == "CONNECTED_MCP_CALL" || request.name.starts_with("mcp__")
 }
@@ -78,12 +83,14 @@ impl ToolGuard {
                 "Not run: this read already ran {MOST_READS} times in this turn and each result is above. {NEXT_STEP}"
             ));
         }
-        let (count, last) = self.failures.get(&key)?;
-        (*count >= MOST_FAILURES).then(|| {
-            format!(
-                "Not run: this tool failed {count} times in a row in this turn. The last error was: {last} Do not call it again. Use another way, or tell the owner what failed and why."
-            )
-        })
+        let (count, last) = [Some(key), unknown_actions_key(request)]
+            .into_iter()
+            .flatten()
+            .filter_map(|key| self.failures.get(&key))
+            .find(|(count, _)| *count >= MOST_FAILURES)?;
+        Some(format!(
+            "Not run: this tool failed {count} times in a row in this turn. The last error was: {last} Do not call it again. Use another way, or tell the owner what failed and why."
+        ))
     }
 
     pub fn settle(&mut self, request: &ToolCallRequest, result: &mut ToolExecResult) {
@@ -92,15 +99,22 @@ impl ToolGuard {
             let first_in_batch = self
                 .batch
                 .insert(json!([request.name, request.arguments]).to_string());
-            let failure = self.failures.entry(key).or_default();
-            if first_in_batch {
-                failure.0 += 1;
+            let unknown = unknown_actions_key(request)
+                .filter(|_| result.content.contains(super::apps::UNKNOWN_ACTION));
+            for key in [Some(key), unknown].into_iter().flatten() {
+                let failure = self.failures.entry(key).or_default();
+                if first_in_batch {
+                    failure.0 += 1;
+                }
+                failure.1 = reason(&result.content);
             }
-            failure.1 = reason(&result.content);
             self.repeated = None;
             return;
         }
         self.failures.remove(&key);
+        if let Some(key) = unknown_actions_key(request) {
+            self.failures.remove(&key);
+        }
         if counts_as_read(request) && !result.content.contains("approval_required") {
             let reads = self.reads.entry(key).or_default();
             *reads += 1;
@@ -229,6 +243,28 @@ mod tests {
         }
         assert!(guard.refusal(&app("list_items")).is_some());
         assert!(guard.refusal(&app("read_item")).is_none());
+    }
+
+    #[test]
+    fn five_unknown_app_actions_under_new_names_stop_the_app_for_the_turn() {
+        let mut guard = ToolGuard::default();
+        let app = |connection: &str, tool: &str| {
+            call(
+                "CONNECTED_MCP_CALL",
+                json!({ "connectionId": connection, "tool": tool }),
+            )
+        };
+        let unknown = format!("{} THAT_ACTION.", super::super::apps::UNKNOWN_ACTION);
+        for round in 0..MOST_FAILURES {
+            assert!(guard.refusal(&app("app-1", "MAIL_NEXT")).is_none());
+            guard.begin_batch();
+            guard.settle(
+                &app("app-1", &format!("MAIL_GUESS_{round}")),
+                &mut outcome(&unknown, true),
+            );
+        }
+        assert!(guard.refusal(&app("app-1", "MAIL_NEXT")).is_some());
+        assert!(guard.refusal(&app("app-2", "MAIL_NEXT")).is_none());
     }
 
     #[test]
