@@ -139,7 +139,9 @@ impl<'a> ModelCall<'a> {
 
 fn light_model(store: &Store) -> Option<Value> {
     let state = super::models_state(store);
-    let light = state.get("light").filter(|light| !light.is_null())?;
+    let light = state
+        .get("light")
+        .filter(|light| !light.is_null() && !crate::opencode::chosen(&state, light))?;
     let connection = text(light, "connectionId");
     state
         .get("connections")
@@ -4050,6 +4052,27 @@ mod tests {
             recorded_call(&store, &live, &side, "s", "i").unwrap(),
             "From chat."
         );
+
+        let program = json!({ "connectionId": "program", "modelId": "kept", "effort": "off" });
+        state["connections"].as_array_mut().unwrap().push(json!({
+            "id": "program", "provider": crate::opencode::PROVIDER, "method": "program",
+            "label": "OpenCode", "status": "connected",
+            "models": [{ "id": "kept", "name": "Kept", "keepsData": true }]
+        }));
+        state["light"] = program.clone();
+        state["backups"] = json!([program]);
+        store.set_setting("models", &state);
+        assert_eq!(
+            recorded_call(&store, &live, &side, "s", "i").unwrap(),
+            "From chat."
+        );
+        state["selection"] = program;
+        store.set_setting("models", &state);
+        assert_eq!(
+            recorded_call(&store, &live, &side, "s", "i").unwrap_err(),
+            crate::opencode::NOT_HERE
+        );
+        assert!(store.all("opencode_sessions").is_empty());
     }
 
     #[test]
