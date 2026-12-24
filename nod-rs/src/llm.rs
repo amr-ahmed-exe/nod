@@ -2514,8 +2514,16 @@ where
         Err(failure) => Err(CandidateError {
             retryable: !failure.stopped && !failure.acted && !failure.emitted,
             emitted_any: failure.emitted || failure.acted,
+            cause: Cause {
+                kind: failure
+                    .service
+                    .then(|| model_health::classify(None, &failure.message))
+                    .filter(|kind| {
+                        !matches!(kind, Kind::Other | Kind::ContextTooLong | Kind::NoPictures)
+                    }),
+                wait: None,
+            },
             message: failure.message,
-            cause: Default::default(),
         }),
     }
 }

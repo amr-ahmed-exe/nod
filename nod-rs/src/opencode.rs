@@ -25,9 +25,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const PROVIDER: &str = "opencode-cli";
 pub const DEFAULT_MODEL: &str = "opencode/deepseek-v4.1-flash-free";
-pub const NOT_HERE: &str = "OpenCode answers only your own messages in the chat of the Nod desktop app. It cannot run schedules, background work, channels or other bots. Choose another model for this.";
-pub const ONLY_MAIN: &str =
-    "OpenCode can be the chat model only, not a backup or the model of a schedule, task or bot.";
+pub const NOT_HERE: &str = "OpenCode works only in your own chats with Nod and its bots, and in schedules and background tasks, in the Nod desktop app. It cannot run phone chats, group chats, work handed to a bot or Nod's own small jobs. Choose another model for this or add a backup.";
+const UNATTENDED_NOTE: &str = "[This is a scheduled run or a background task, so nobody is there to answer a card. Your own file, search, web and command tools are off: use only nod_browser and nod_browser_run. A step that needs the owner's approval is refused. Say what was not done and why.]";
 pub const BROWSER_TOOLS: [&str; 2] = ["browser", "browser_run"];
 const ZERO_RETENTION: [&str; 3] = [
     "opencode/deepseek-v4.1-flash-free",
@@ -44,6 +43,7 @@ const TURN_LIMIT: Duration = Duration::from_secs(20 * 60);
 const RETRY_GRACE: Duration = Duration::from_secs(20);
 const CANCEL_LIMIT: Duration = Duration::from_secs(5);
 const IDLE_LIMIT: Duration = Duration::from_secs(5 * 60);
+const UNATTENDED_IDLE_LIMIT: Duration = Duration::from_secs(60);
 const LIST_LIMIT: Duration = Duration::from_secs(90);
 const ADMIN_LIMIT: Duration = Duration::from_secs(60);
 const OUTPUT_CAP: usize = 32 * 1024 * 1024;
@@ -68,6 +68,8 @@ pub struct Chat<'a> {
     pub result: &'a dyn Fn(&str, &str),
     pub bridge: &'a RefCell<Option<PathBuf>>,
     pub note: &'a str,
+    pub unattended: bool,
+    pub blocked: Option<&'static str>,
 }
 
 pub struct Turn<'a> {
@@ -89,6 +91,7 @@ pub struct Failure {
     pub stopped: bool,
     pub acted: bool,
     pub emitted: bool,
+    pub service: bool,
     refused: bool,
 }
 
@@ -99,6 +102,7 @@ impl Failure {
             stopped: false,
             acted: false,
             emitted: false,
+            service: false,
             refused: false,
         }
     }
@@ -129,7 +133,7 @@ fn setup() -> Result<Setup, String> {
     if let Some(setup) = TEST_SETUP.with(|cell| cell.borrow().clone()) {
         return Ok(setup);
     }
-    if !available() {
+    if cfg!(test) || !available() {
         return Err("OpenCode works only in the Nod desktop app on Windows.".to_string());
     }
     let environment = tools::this_environment();
@@ -286,12 +290,19 @@ fn sweep(store: &Store, setup: &Setup) {
     }
 }
 
-fn between_turns(job: impl FnOnce(&mut Option<Program>) + Send + 'static) {
+fn between_turns(stop_programs: bool, job: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
-        let mut held = PROGRAM
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        job(&mut held);
+        let mut held = LANES.map(|lane| {
+            lane.program
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        });
+        if stop_programs {
+            for program in &mut held {
+                **program = None;
+            }
+        }
+        job();
     });
 }
 
@@ -303,7 +314,7 @@ pub fn forget(store: &Arc<Store>, thread: &str) {
         return;
     };
     let store = Arc::clone(store);
-    between_turns(move |_| sweep(&store, &setup));
+    between_turns(false, move || sweep(&store, &setup));
 }
 
 pub fn release(store: &Store, thread: &str) {
@@ -317,8 +328,7 @@ pub fn remove(store: &Arc<Store>) {
         .map_or_else(|_| data_folder(), |setup| setup.data)
         .join("data");
     let store = Arc::clone(store);
-    between_turns(move |held| {
-        *held = None;
+    between_turns(true, move || {
         match std::fs::remove_dir_all(&data) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 eprintln!("Could not delete OpenCode's copy of the chats: {error}");
@@ -436,8 +446,25 @@ struct Program {
     used: Instant,
 }
 
-static PROGRAM: Mutex<Option<Program>> = Mutex::new(None);
-static CLOSE_WANTED: AtomicBool = AtomicBool::new(false);
+struct Lane {
+    program: Mutex<Option<Program>>,
+    closing: AtomicBool,
+    idle: Duration,
+}
+
+impl Lane {
+    const fn new(idle: Duration) -> Self {
+        Self {
+            program: Mutex::new(None),
+            closing: AtomicBool::new(false),
+            idle,
+        }
+    }
+}
+
+static OWNERS: Lane = Lane::new(IDLE_LIMIT);
+static UNATTENDED: Lane = Lane::new(UNATTENDED_IDLE_LIMIT);
+static LANES: [&Lane; 2] = [&OWNERS, &UNATTENDED];
 static WATCHER: Once = Once::new();
 
 fn identity(setup: &Setup) -> String {
@@ -453,10 +480,12 @@ fn identity(setup: &Setup) -> String {
 }
 
 fn close() {
-    CLOSE_WANTED.store(true, Ordering::SeqCst);
-    if let Ok(mut held) = PROGRAM.try_lock() {
-        *held = None;
-        CLOSE_WANTED.store(false, Ordering::SeqCst);
+    for lane in LANES {
+        lane.closing.store(true, Ordering::SeqCst);
+        if let Ok(mut held) = lane.program.try_lock() {
+            *held = None;
+            lane.closing.store(false, Ordering::SeqCst);
+        }
     }
 }
 
@@ -465,12 +494,14 @@ fn watch_idle() {
         std::thread::spawn(|| {
             loop {
                 std::thread::sleep(Duration::from_secs(30));
-                if let Ok(mut held) = PROGRAM.try_lock()
-                    && held
-                        .as_ref()
-                        .is_some_and(|program| program.used.elapsed() >= IDLE_LIMIT)
-                {
-                    *held = None;
+                for lane in LANES {
+                    if let Ok(mut held) = lane.program.try_lock()
+                        && held
+                            .as_ref()
+                            .is_some_and(|program| program.used.elapsed() >= lane.idle)
+                    {
+                        *held = None;
+                    }
                 }
             }
         });
@@ -478,12 +509,13 @@ fn watch_idle() {
 }
 
 fn acquire<E: FnMut(StreamEvent<'_>)>(
+    lane: &'static Lane,
     stopped: &dyn Fn() -> bool,
     on_event: &mut E,
 ) -> Result<MutexGuard<'static, Option<Program>>, Failure> {
     let mut said = false;
     loop {
-        match PROGRAM.try_lock() {
+        match lane.program.try_lock() {
             Ok(held) => return Ok(held),
             Err(TryLockError::Poisoned(poisoned)) => {
                 let mut held = poisoned.into_inner();
@@ -998,11 +1030,19 @@ where
     E: FnMut(StreamEvent<'_>),
     H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
 {
+    if let Some(reason) = chat.blocked {
+        return Err(Failure::new(reason));
+    }
     let setup = setup().map_err(Failure::new)?;
-    let mut held = acquire(stopped, on_event)?;
+    let lane = if chat.unattended {
+        &UNATTENDED
+    } else {
+        &OWNERS
+    };
+    let mut held = acquire(lane, stopped, on_event)?;
     watch_idle();
     let wanted = identity(&setup);
-    if CLOSE_WANTED.swap(false, Ordering::SeqCst)
+    if lane.closing.swap(false, Ordering::SeqCst)
         || held
             .as_mut()
             .is_some_and(|program| program.identity != wanted || !program.client.running())
@@ -1031,7 +1071,7 @@ where
     );
     program.used = Instant::now();
     let dead = !program.client.running();
-    if CLOSE_WANTED.swap(false, Ordering::SeqCst) || dead {
+    if lane.closing.swap(false, Ordering::SeqCst) || dead {
         *held = None;
     }
     outcome
@@ -1057,7 +1097,7 @@ where
             .iter()
             .filter(|tool| BROWSER_TOOLS.contains(&tool.name.as_str()))
             .cloned()
-            .chain([computer_command::spec()])
+            .chain((!chat.unattended).then(computer_command::spec))
             .collect(),
         program.client.sender(),
     )
@@ -1123,11 +1163,16 @@ where
             .map_or(&[], |saved| saved.owners.as_slice()),
         &crate::api::turn_state::browser_context(chat.store, chat.thread, answered_at),
     );
-    if !resumed {
-        for note in [chat.note, &opencode_step::folders_note(chat.store)] {
-            if !note.is_empty() {
-                blocks.insert(0, json!({ "type": "text", "text": note }));
-            }
+    let folders = if resumed || chat.unattended {
+        String::new()
+    } else {
+        opencode_step::folders_note(chat.store)
+    };
+    let unattended = if chat.unattended { UNATTENDED_NOTE } else { "" };
+    let note = if resumed { "" } else { chat.note };
+    for note in [unattended, note, &folders] {
+        if !note.is_empty() {
+            blocks.insert(0, json!({ "type": "text", "text": note }));
         }
     }
     let prompt = program
@@ -1188,6 +1233,7 @@ where
     let failed = |mut failure: Failure| {
         failure.acted = heard.calls > 0;
         failure.emitted = !heard.text.is_empty();
+        failure.service = heard.reported;
         if heard.reported {
             failure
                 .message
@@ -1223,6 +1269,9 @@ where
     }
     if heard.text.trim().is_empty() && heard.calls == 0 {
         return Err(failed(match &heard.refused {
+            Some(tool) if chat.unattended => format!(
+                "OpenCode asked to use {tool} and gave no answer. Nobody is there to answer a card in scheduled or background work, so Nod refused it."
+            ),
             Some(tool) => format!(
                 "OpenCode asked to use {tool}, which Nod does not allow, and gave no answer."
             ),
@@ -1556,6 +1605,13 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
         _turn: MutexGuard<'static, ()>,
     }
 
+    impl Fake {
+        pub(crate) fn share(&self) -> impl FnOnce() + Send + 'static {
+            let setup = TEST_SETUP.with(|cell| cell.borrow().clone());
+            move || TEST_SETUP.with(|cell| *cell.borrow_mut() = setup)
+        }
+    }
+
     impl Drop for Fake {
         fn drop(&mut self) {
             TEST_SETUP.with(|cell| *cell.borrow_mut() = None);
@@ -1653,6 +1709,16 @@ mod tests {
     }
 
     fn turn(store: &Store, history: &[(&str, &str)], stopped: &dyn Fn(&str) -> bool) -> Ran {
+        turn_in(store, "chat", false, history, stopped)
+    }
+
+    fn turn_in(
+        store: &Store,
+        thread: &str,
+        unattended: bool,
+        history: &[(&str, &str)],
+        stopped: &dyn Fn(&str) -> bool,
+    ) -> Ran {
         let history: Vec<(String, String)> = history
             .iter()
             .map(|(role, text)| (role.to_string(), text.to_string()))
@@ -1669,12 +1735,14 @@ mod tests {
             &Chat {
                 store,
                 live: &crate::server::Live::default(),
-                thread: "chat",
+                thread,
                 turn: "turn",
                 step: &|_| Verdict::Refused,
                 result: &|_, _| {},
                 bridge: &Default::default(),
                 note: "",
+                unattended,
+                blocked: None,
             },
             &Turn {
                 model: "opencode/two",
@@ -1794,6 +1862,39 @@ mod tests {
             assert!(given.get().unwrap().elapsed() < CANCEL_LIMIT * 3);
         }
         assert!(said(&store, "after").starts_with("new ses_"));
+    }
+
+    #[test]
+    fn a_scheduled_run_that_hangs_does_not_keep_the_owners_chat_waiting() {
+        let fake = fake();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let started = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let scheduled = {
+            let share = fake.share();
+            let (store, started, done) = (store.clone(), started.clone(), done.clone());
+            std::thread::spawn(move || {
+                share();
+                let history = [("user", "hang")];
+                turn_in(&store, "nightly", true, &history, &|text| {
+                    started.store(!text.is_empty(), Ordering::SeqCst);
+                    done.load(Ordering::SeqCst)
+                })
+                .answer
+                .err()
+                .map(|failure| failure.stopped)
+            })
+        };
+        let began = Instant::now();
+        while !started.load(Ordering::SeqCst) {
+            assert!(began.elapsed() < Duration::from_secs(20), "never started");
+            std::thread::sleep(POLL);
+        }
+        let answered = said(&store, "hello");
+        assert!(answered.starts_with("new ses_"), "{answered}");
+        assert!(!scheduled.is_finished());
+        done.store(true, Ordering::SeqCst);
+        assert_eq!(scheduled.join().unwrap(), Some(true));
     }
 
     #[test]
