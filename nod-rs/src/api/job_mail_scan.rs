@@ -721,6 +721,7 @@ pub struct Eligible {
     pub id: String,
     pub name: String,
     pub key: String,
+    pub aliases: Vec<String>,
     pub domains: Vec<String>,
     pub boards: BTreeSet<String>,
     pub postings: Vec<EligiblePosting>,
@@ -796,13 +797,16 @@ pub fn eligible(store: &Store, owner: &str) -> Vec<Eligible> {
             linked
                 .iter()
                 .flat_map(|(_, links)| links)
-                .filter(|link| text(link, "source") != "email")
+                .filter(|link| text(link, "source") != "email" && link["unconfirmed"] != true)
                 .map(|link| text(link, "url")),
         );
+        let aliases = super::job_companies::alias_keys(&company);
         let mut domains: Vec<String> = Vec::new();
         let mut boards = BTreeSet::new();
         for url in urls.iter().filter(|url| !url.is_empty()) {
-            if let Some(domain) = careers_domain(url, &key)
+            if let Some(domain) = std::iter::once(&key)
+                .chain(&aliases)
+                .find_map(|key| careers_domain(url, key))
                 && !domains.contains(&domain)
             {
                 domains.push(domain);
@@ -815,6 +819,7 @@ pub fn eligible(store: &Store, owner: &str) -> Vec<Eligible> {
             id,
             name: text(&company, "name"),
             key,
+            aliases,
             domains,
             boards,
             postings: linked
@@ -871,7 +876,9 @@ pub fn employer_of<'a>(mail: &Mail, companies: &'a [Eligible]) -> Employer<'a> {
             .find(|posting| posting.keys.iter().any(|key| keys.contains(key)))
     };
     let named = |company: &Eligible| {
-        company.key.len() >= 3 && words.contains(&format!(" {} ", company.key))
+        std::iter::once(&company.key)
+            .chain(&company.aliases)
+            .any(|key| key.len() >= 3 && words.contains(&format!(" {key} ")))
     };
     let titled = |company: &Eligible| {
         company.postings.iter().any(|posting| {
@@ -2126,6 +2133,18 @@ mod tests {
             .put("job_postings", &text(&posting, "id"), &posting)
             .unwrap();
         let domains = || eligible(&store, "owner").remove(0).domains;
+        assert!(domains().is_empty(), "{:?}", domains());
+        let scheduled = |url: &str| {
+            super::super::job_sources::import_links(
+                &store,
+                "owner",
+                "web",
+                "web",
+                &[alert("web", url)],
+                false,
+            )
+        };
+        scheduled("https://acme-jobs.test/jobs/777-engineer");
         assert!(domains().is_empty(), "{:?}", domains());
         let mut approved = store.get("job_companies", "c1").unwrap();
         approved["applyOrigins"] = json!(["https://acme-careers.test"]);

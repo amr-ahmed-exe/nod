@@ -4743,7 +4743,8 @@ where
                     live,
                     thread,
                     covered,
-                    super::schedules::is_affirmative_reply(owner_prompt),
+                    super::schedules::is_affirmative_reply(owner_prompt)
+                        && !super::phone_turn::is_phone(store, turn_id),
                     limited,
                     &req.arguments,
                 ),
@@ -7261,6 +7262,25 @@ mod tests {
         let cards = store.all("approvals");
         assert_eq!(cards.len(), 1, "{cards:?}");
         assert_eq!(cards[0]["kind"], json!("schedule_create"));
+    }
+
+    #[test]
+    fn a_bare_yes_starts_the_morning_brief_only_from_a_nod_client() {
+        for (starter, made) in [(Starter::Owner, 1), (Starter::Channel, 0)] {
+            let (store, live, handle) = scripted_model(vec![
+                model_call(
+                    "schedule_create",
+                    json!({ "title": "Morning brief", "prompt": "Brief me", "cron": "0 8 * * *" }),
+                ),
+                MODEL_DONE.to_string(),
+            ]);
+            let offer = json!({ "id": "offer", "threadId": "thread-script", "role": "assistant", "scheduleDefaultKey": "first-brief", "createdAt": iso_now() });
+            store.put("messages", "offer", &offer).unwrap();
+            run_scripted_turn(&store, &live, starter, "yes");
+            drop(handle);
+            assert_eq!(store.all("schedules").len(), made);
+            assert_eq!(store.all("approvals").len(), 1 - made);
+        }
     }
 
     #[test]

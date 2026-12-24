@@ -12,15 +12,26 @@ export const sidebarItems = [
 ] as const;
 
 type NavigationGuard = (path: string, proceed: () => void) => boolean;
-let navigationGuard: NavigationGuard | null = null;
+const navigationGuards: NavigationGuard[] = [];
 let committedNavigation = false;
 const historyObservers = new WeakMap<History, { listeners: Set<() => void>; stop(): void }>();
 
 export function guardNavigation(guard: NavigationGuard) {
-  navigationGuard = guard;
+  navigationGuards.push(guard);
   return () => {
-    if (navigationGuard === guard) navigationGuard = null;
+    const index = navigationGuards.indexOf(guard);
+    if (index >= 0) navigationGuards.splice(index, 1);
   };
+}
+
+function allowed(path: string, proceed: () => void, guards = [...navigationGuards]): boolean {
+  const guard = guards.at(-1);
+  if (!guard) return true;
+  const rest = guards.slice(0, -1);
+  const next = () => {
+    if (allowed(path, proceed, rest)) proceed();
+  };
+  return guard(path, next) && allowed(path, proceed, rest);
 }
 
 function navigationIndex() {
@@ -102,14 +113,14 @@ export function subscribeNavigation(listener: () => void) {
       restoring = false;
       return;
     }
-    if (!accepted && !committedNavigation && next !== current && navigationGuard) {
+    if (!accepted && !committedNavigation && next !== current && navigationGuards.length) {
       const distance = nextIndex - index;
       const proceed = () => {
         accepted = true;
         if (distance) window.history.go(distance);
         else replaceNavigation(next);
       };
-      if (!navigationGuard(next, proceed)) {
+      if (!allowed(next, proceed)) {
         if (distance) {
           restoring = true;
           window.history.go(-distance);
@@ -147,13 +158,13 @@ export function navigate(path: string, arrived?: () => void) {
     committedNavigation = false;
     arrived?.();
   };
-  if (!navigationGuard || navigationGuard(path, proceed)) proceed();
+  if (allowed(path, proceed)) proceed();
 }
 
 export const arrivedByLink = () => committedNavigation;
 
 export function confirmNavigation(proceed: () => void) {
-  if (!navigationGuard || navigationGuard('', proceed)) proceed();
+  if (allowed('', proceed)) proceed();
 }
 
 export { isEditingTarget } from './focus';

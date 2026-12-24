@@ -66,6 +66,18 @@ When a company with open postings comes to count as no luck by the waves rule, a
 
 Nod records the people you invited at each company. On the **Companies** tab, select a company and change a person's status from the list next to their name. Going back to an earlier status undoes the later ones: it clears their dates, the follow-up, and, when you go back to **Invited**, the message Nod prepared, unless you edited it yourself. The page shows what will be cleared and asks before it does it. An invite keeps its original date, so undoing an accept never counts as an invite today. In chat, Nod moves someone back only when you say the later status was a mistake.
 
+The **Companies** tab and the **Postings** tab link each company to its people on LinkedIn: **People on LinkedIn** once Nod knows the company's page, which a [browser helper](#browser-helper) saves when you log an invite, and **Find it on LinkedIn**, a company search for its name, until then. These are plain links for your own browser. Nod never opens them, and the model never receives them.
+
+**Add a person** on the Companies tab saves someone you invited without a chat: their LinkedIn profile link, the company, a name and whether they are still invited or already accepted. Nod only keeps the link. Someone already in the list is refused with their company and status.
+
+**Delete** on a posting, a person or a company removes it for good, after you confirm. A scan, alert or channel never brings a deleted posting's links back, nor the same job (company, title and place) from another link for 90 days. A person goes with their dates, follow-up, message and any accept waiting with their profile link; an invite of the last week still counts toward your daily and weekly limits, because LinkedIn counts it too. A company goes with its people and postings, and can't be deleted while its apply chat is open.
+
+A company LinkedIn shows as "Example Co, now Something Else", "Example Co, formerly Something Else" or "Example Co (Zedland)" joins plain "Example Co"; the company keeps its first name and lists the others under **Also saved as**. Two companies with different LinkedIn pages stay apart. **Not the same** keeps a listed name apart from then on, and what is already saved stays. When one company is saved twice, open the one to keep, select **Merge** and choose the other: its people, postings and finished apply chat move over. A company with an open apply chat has to be the one you keep.
+
+Search postings by title, company or place, and companies by any of their names. The numbers on the filters count what matches, and **Show more** goes on until every match is shown.
+
+Unsaved edits to a CV, the profile, the templates or a prepared message stay while you move between the Jobs tabs, a dot marks the tab that has them, and Nod asks before you leave the Jobs page with them. What you type while a save is on its way is kept too.
+
 ## Job mail
 
 Choose the Gmail account linked to your LinkedIn on the **Sources** tab. When you or your **Job mail** schedule ask, Nod reads new mail from LinkedIn, hiring systems and the companies you applied to, using the connected Gmail app as a read:
@@ -73,7 +85,7 @@ Choose the Gmail account linked to your LinkedIn on the **Sources** tab. When yo
 - It uses an email only when Gmail's own checks (Authentication-Results and the DKIM signature) show the sender signed it and that it was sent to this account. Mail without those headers waits for the next run; mail that fails them is counted and not applied.
 - A LinkedIn "accepted your invitation" email marks the matching person **accepted**, and a LinkedIn message email marks them **replied**. LinkedIn often gives only a first name, so Nod matches it with the profile link in the email. It never matches by name when that link belongs to someone else.
 - An accept that matches nobody, or more than one person, waits under **Job mail** for 30 days. Pick who it is, or dismiss it. Every check tries the waiting ones again, and marking a person accepted yourself clears their entry. A message that matches more than one person comes back to you in chat.
-- A company's own email address is trusted only from its careers page, a site you approved for applying there, and job links from your own scans and imports. A link from a job-alert email never adds one, even for a job you applied to.
+- A company's own email address is trusted only from its careers page, a site you approved for applying there, and job links from scans and from imports you started. A link from a job-alert email, or a web page a schedule read, never adds one, even for a job you applied to.
 - An email from a company you applied to or contacted is labelled interview, rejection or other with your model and recorded on the company and posting. Sign-in and verification mail never goes to the model. Email text is untrusted data and never counts as your words.
 - When it marks someone accepted or replied, or records an email from a company, Nod tells you in your main chat and on your connected chat app (at most 5 lines a run, then a count). The line gives a name and a company, never the email's text.
 - Each email is applied once. Nod never replies to job mail and never changes your calendar. Sending anything is a separate step that asks first.

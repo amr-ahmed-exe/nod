@@ -50,14 +50,16 @@ pub(super) fn described(
     };
     let empty = |row: &Value, key: &str| clean(row[key].as_str().unwrap_or(""), 600).is_empty();
     let done = |key: &str| {
-        store
-            .get("job_posting_links", &link_id(owner, key))
-            .and_then(|link| store.get("job_postings", &text(&link, "postingId")))
-            .is_some_and(|posting| {
-                !text(&posting, "excerpt").is_empty()
-                    || text(&posting, "scoreKind") == "full"
-                    || !waiting(&posting)
-            })
+        let link = link_id(owner, key);
+        store.exists(super::job_sources::DELETED_POSTINGS, &link)
+            || store
+                .get("job_posting_links", &link)
+                .and_then(|link| store.get("job_postings", &text(&link, "postingId")))
+                .is_some_and(|posting| {
+                    !text(&posting, "excerpt").is_empty()
+                        || text(&posting, "scoreKind") == "full"
+                        || !waiting(&posting)
+                })
     };
     let wanted: Vec<(usize, String)> = rows
         .iter()

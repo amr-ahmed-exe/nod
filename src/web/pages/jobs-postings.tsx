@@ -14,6 +14,7 @@ import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage, post } from '../lib/api';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
+import { DeleteButton, JobSearch, useKept } from './jobs-list';
 import { JobMail, refreshJobMail } from './jobs-mail';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
@@ -101,14 +102,11 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
   const format = useDateFormat();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const move = async (status: JobPostingStatus) => {
+  const change = async (method: 'PATCH' | 'DELETE', body?: unknown) => {
     setBusy(true);
     setError('');
     try {
-      await send(`/api/jobs/postings/${posting.id}`, 'PATCH', {
-        status,
-        revision: posting.revision,
-      });
+      await send(`/api/jobs/postings/${posting.id}`, method, body);
       onChanged();
     } catch (cause) {
       setError(errorMessage(cause));
@@ -117,6 +115,8 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
       setBusy(false);
     }
   };
+  const move = (status: JobPostingStatus) =>
+    change('PATCH', { status, revision: posting.revision });
   const place = [posting.company, posting.location].filter(Boolean).join(' · ');
   const programme = [posting.programme, posting.track].filter(Boolean).join(' · ');
   const note = posting.summary || posting.excerpt;
@@ -221,6 +221,15 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
             {uiText('jobs.apply_chat')}
           </Button>
         )}
+        {posting.peopleLink && (
+          <Button
+            size="sm"
+            variant="secondary"
+            render={<a href={posting.peopleLink.url} target="_blank" rel="noopener noreferrer" />}
+          >
+            {uiText(posting.peopleLink.page ? 'jobs.people_on_linkedin' : 'jobs.find_on_linkedin')}
+          </Button>
+        )}
         {posting.status !== 'shortlisted' && !applied && (
           <Button
             size="sm"
@@ -246,6 +255,11 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
             {uiText('jobs.back_to_new')}
           </Button>
         )}
+        <DeleteButton
+          confirm={uiText('jobs.delete_posting')}
+          disabled={busy}
+          onDelete={() => void change('DELETE')}
+        />
       </div>
       {error && <Notice>{error}</Notice>}
     </article>
@@ -258,10 +272,12 @@ export function Postings() {
   const [status, setStatus] = useState<StatusFilter>('new');
   const [minScore, setMinScore] = useState('');
   const [source, setSource] = useState<JobSourceKind | ''>('');
+  const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(100);
   const query = new URLSearchParams({ status, limit: String(limit) });
   if (minScore) query.set('minScore', minScore);
   if (source) query.set('source', source);
+  if (search) query.set('search', search);
   const path = `/api/jobs/postings?${query}`;
   useEffect(() => {
     postingsPath = path;
@@ -270,7 +286,8 @@ export function Postings() {
     };
   }, [path]);
   const data = usePageData<JobPostingsView>(path);
-  const counts = data.data?.counts;
+  const view = useKept(data.data, status);
+  const counts = view?.counts;
   const total = counts ? Object.values(counts).reduce((sum, count) => sum + count, 0) : undefined;
   return (
     <div className="jobs-panel">
@@ -289,6 +306,13 @@ export function Postings() {
           }))}
           onValueChange={(value) => {
             setStatus(value);
+            setLimit(100);
+          }}
+        />
+        <JobSearch
+          label={uiText('jobs.search_postings')}
+          onSearch={(value) => {
+            setSearch(value);
             setLimit(100);
           }}
         />
@@ -325,22 +349,26 @@ export function Postings() {
           <Notice>
             {uiText('jobs.postings_failed')} {data.error}
           </Notice>
-        ) : !data.data ? (
+        ) : !view ? (
           <Loading label={uiText('jobs.postings_loading')} />
-        ) : data.data.postings.length ? (
-          <div className="saved-plan-list">
-            {data.data.postings.map((posting) => (
+        ) : view.postings.length ? (
+          <div className="saved-plan-list" aria-busy={!data.data}>
+            {view.postings.map((posting) => (
               <PostingCard key={posting.id} posting={posting} onChanged={refreshPostings} />
             ))}
-            {data.data.postings.length < data.data.total && limit < 500 && !minScore && !source && (
+            {view.postings.length < view.total && (
               <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 100)}>
-                {uiText('common.show_6')}
+                {uiText('jobs.show_more_of', { shown: view.postings.length, total: view.total })}
               </Button>
             )}
           </div>
         ) : (
           <p className="muted">
-            {status === 'new' ? uiText('jobs.no_new_postings') : uiText('jobs.no_postings')}
+            {search || minScore || source
+              ? uiText('jobs.no_match')
+              : status === 'new'
+                ? uiText('jobs.no_new_postings')
+                : uiText('jobs.no_postings')}
           </p>
         )}
       </div>
