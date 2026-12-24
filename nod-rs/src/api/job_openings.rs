@@ -1,5 +1,5 @@
 use super::job_sources::{clean, fold};
-use super::{jobs, text};
+use super::{job_postings, jobs, text};
 use crate::db::Store;
 use crate::util::iso_now;
 use regex::Regex;
@@ -11,6 +11,8 @@ use std::sync::LazyLock;
 const QUICK_MOST: f64 = 3.5;
 const OPTIONS_SHOWN: usize = 40;
 const WRONG_POSTING: &str = "That posting isn't one of this person's company's postings.";
+const CLOSED_POSTING: &str =
+    "That job is closed: it's no longer in the company's hiring system. Choose another one.";
 
 pub(super) type Failure = (u16, String);
 
@@ -367,6 +369,7 @@ struct Posting {
     programme: String,
     track: String,
     status: String,
+    closed: bool,
     score: Option<f64>,
     score_kind: String,
     first_seen_at: String,
@@ -379,6 +382,7 @@ fn posting_of(doc: &Value) -> Posting {
         programme: text(doc, "programme"),
         track: text(doc, "track"),
         status: text(doc, "status"),
+        closed: job_postings::closed(doc),
         score: doc.get("score").and_then(Value::as_f64),
         score_kind: text(doc, "scoreKind"),
         first_seen_at: text(doc, "firstSeenAt"),
@@ -503,7 +507,11 @@ fn postings(store: &Store, owner: &str, company_id: &str, uses: &BTreeSet<String
     };
     let mut rows: Vec<Posting> = jobs::owned_docs(store, "job_postings", owner)
         .iter()
-        .filter(|doc| text(doc, "companyId") == company_id && text(doc, "status") != "skipped")
+        .filter(|doc| {
+            text(doc, "companyId") == company_id
+                && text(doc, "status") != "skipped"
+                && !job_postings::closed(doc)
+        })
         .map(posting_of)
         .collect();
     rows.sort_by(|left, right| {
@@ -531,6 +539,9 @@ fn named(store: &Store, owner: &str, company_id: &str, id: &str) -> Result<Store
         return Err((404, WRONG_POSTING.to_string()));
     };
     let posting = posting_of(&doc);
+    if posting.closed {
+        return Err((409, CLOSED_POSTING.to_string()));
+    }
     if posting.status == "skipped" {
         doc["status"] = json!("shortlisted");
         doc["revision"] = json!(doc.get("revision").and_then(Value::as_i64).unwrap_or(0) + 1);
@@ -600,6 +611,9 @@ fn usable(store: &Store, owner: &str, company_id: &str, value: &Value) -> Option
         ));
     };
     let posting = known(store, owner, company_id, id)?;
+    if posting.closed {
+        return None;
+    }
     let fits = match opening.by {
         By::Owner => posting.status != "skipped",
         By::Guess => worth_asking(&posting),
@@ -787,7 +801,9 @@ impl Viewer {
         }
         let posting = opening.posting_id.as_ref().and_then(|id| self.0.get(id));
         let closed = opening.posting_id.is_some()
-            && posting.is_none_or(|posting| text(posting, "status") == "skipped");
+            && posting.is_none_or(|posting| {
+                job_postings::closed(posting) || text(posting, "status") == "skipped"
+            });
         json!({
             "by": opening.by.name(),
             "name": name,
@@ -874,7 +890,7 @@ pub fn adopt(store: &Store, owner: &str) {
             .unwrap_or_default();
         let open = !inputs.posting_id.is_empty()
             && known(store, owner, &company_id, &inputs.posting_id)
-                .is_some_and(|posting| posting.status != "skipped");
+                .is_some_and(|posting| !posting.closed && posting.status != "skipped");
         if !open {
             inputs.posting_id = String::new();
         }

@@ -145,6 +145,11 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
             {posting.scoreKind === 'full' ? '' : uiText('jobs.quick_mark')}
           </span>
         )}
+        {posting.closed && (
+          <span className="jobs-badge jobs-badge-warning" title={uiText('jobs.closed_hint')}>
+            {uiText('jobs.closed')}
+          </span>
+        )}
         {posting.status !== 'new' && (
           <span className="jobs-badge">{statusLabels[posting.status]}</span>
         )}
