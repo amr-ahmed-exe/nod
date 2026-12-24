@@ -1,7 +1,9 @@
 use super::job_sources::{anchors, clean, html_text, job_link, job_url, job_url_key, site_of};
 use crate::util::parse_iso;
+use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::sync::LazyLock;
 
 pub const IMPORT_BYTES: usize = 6 * 1024 * 1024;
 pub const MOST_ROWS: usize = 500;
@@ -75,6 +77,68 @@ pub struct History {
     pub rows: Vec<Value>,
     pub older: usize,
     pub not_added: usize,
+}
+
+static ASKS: LazyLock<[Regex; 4]> = LazyLock::new(|| {
+    [
+        r"(?i)(?-u:\b)[0-9]+\s*(?:\+|(?:-|–|to)\s*[0-9]+)?\s*\+?\s*(?:years?|yrs?)(?-u:\b)",
+        r"(?i)(?-u:\b)(?:graduat(?:e|es|ing|ion)|students?|interns?|internship|entry[ -]level|bachelor\S*|degree|military)(?-u:\b)",
+        r"(?i)(?-u:\b)(?:remote(?:ly)?|on-?site|relocat\w*|visa|work permit|authori[sz]ed to|citizen\w*|clearance|time ?zones?|fluen\w*|native)(?-u:\b)",
+        r"(?i)(?-u:\b)(?:experience|must have|required|proficien\w*)(?-u:\b)",
+    ]
+    .map(|pattern| Regex::new(pattern).expect("requirement pattern"))
+});
+static HYBRID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(?-u:\b)hybrid(?-u:\b)").expect("hybrid pattern"));
+static HYBRID_PRODUCT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^ (?:cloud|infra|env|deploy|arch|on-prem)").expect("hybrid product pattern")
+});
+static SENTENCE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[.!?;]\s+").expect("sentence pattern"));
+
+pub fn asked_for(text: &str, max: usize) -> String {
+    let mut parts = Vec::new();
+    let mut from = 0;
+    for found in SENTENCE.find_iter(text) {
+        parts.push(&text[from..=found.start()]);
+        from = found.end();
+    }
+    parts.push(&text[from..]);
+    let lines: Vec<String> = parts
+        .iter()
+        .flat_map(|part| part.split('\n'))
+        .map(|line| {
+            clean(line, 220)
+                .trim_start_matches(|character: char| {
+                    character.is_whitespace() || "-–•*·".contains(character)
+                })
+                .to_string()
+        })
+        .filter(|line| line.chars().count() > 3)
+        .collect();
+    let working_hybrid = |line: &str| {
+        HYBRID
+            .find_iter(line)
+            .any(|found| !HYBRID_PRODUCT.is_match(&line[found.end()..]))
+    };
+    let mut kept: Vec<&str> = Vec::new();
+    let mut length = 0;
+    for (index, wanted) in ASKS.iter().enumerate() {
+        for line in &lines {
+            let size = line.chars().count() + 3;
+            if !kept.contains(&line.as_str())
+                && (wanted.is_match(line) || index == 2 && working_hybrid(line))
+                && length + size <= max
+            {
+                kept.push(line);
+                length += size;
+            }
+        }
+    }
+    if kept.is_empty() {
+        kept = lines.iter().map(String::as_str).collect();
+    }
+    clean(&kept.join(" · "), max)
 }
 
 pub fn scan_history(text: &str, now_ms: i64) -> Result<History, String> {
@@ -611,6 +675,25 @@ mod tests {
         assert_eq!(found.company, "\u{65e5}\u{672c}");
         let plain = fields(&[], Some("Data Engineer at Acme"));
         assert_eq!(plain.title, "Data Engineer");
+    }
+
+    #[test]
+    fn what_a_job_asks_for_comes_first_in_its_excerpt() {
+        assert_eq!(
+            asked_for("Short text.\nNothing else here.", 600),
+            "Short text. \u{b7} Nothing else here."
+        );
+        assert_eq!(
+            asked_for(
+                "- Hybrid cloud work.\n- Fluent English\n\u{2022} 2\u{2013}4 years in data\nWe care.",
+                600
+            ),
+            "2\u{2013}4 years in data \u{b7} Fluent English"
+        );
+        assert_eq!(
+            asked_for("A hybrid role; two days in the office.", 600),
+            "A hybrid role;"
+        );
     }
 
     #[test]

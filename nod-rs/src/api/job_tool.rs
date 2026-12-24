@@ -1,7 +1,7 @@
 use super::job_sources::{self, PAGE_BYTES};
 use super::trust::{self, Gate};
 use super::{OWNER, approvals, job_mail, job_openings, jobs, text};
-use super::{job_apply, job_import, job_report, job_status};
+use super::{job_apply, job_import, job_postings, job_report, job_status};
 use crate::db::Store;
 use crate::llm::{ToolExecResult, ToolSpec};
 use crate::server::Live;
@@ -622,6 +622,9 @@ fn list(store: &Store, args: &Value) -> Result<Value, String> {
     let rows: Vec<Value> =
         jobs::posting_rows(store, OWNER, &status, min_score, source.as_deref(), 2000)
             .into_iter()
+            .filter(|posting| {
+                !job_postings::closed(posting) || text(posting, "status") == "applied"
+            })
             .filter(|posting| match scored.as_str() {
                 "none" => posting.get("score").is_none_or(Value::is_null),
                 "short" | "full" => text(posting, "scoreKind") == scored,
@@ -742,6 +745,7 @@ fn import_file(ctx: &ToolCtx, args: &Value) -> Result<Value, String> {
     }
     let content = String::from_utf8_lossy(&bytes).into_owned();
     let (rows, extra) = parse_import(&source, &content)?;
+    let rows = described(ctx, rows)?;
     let report = job_sources::import_rows(ctx.store, OWNER, &source, &source, &rows);
     if sweep {
         mark_sweep(ctx.store);
@@ -754,6 +758,15 @@ fn import_file(ctx: &ToolCtx, args: &Value) -> Result<Value, String> {
         }
     }
     Ok(value)
+}
+
+fn described(ctx: &ToolCtx, rows: Vec<Value>) -> Result<Vec<Value>, String> {
+    let stopped = || ctx.store.exists("stopped-turns", ctx.turn_id);
+    let rows = job_postings::described(ctx.store, OWNER, ctx.live.job_texts(), rows, &stopped);
+    if stopped() {
+        return Err("The task was stopped, so nothing was imported.".to_string());
+    }
+    Ok(rows)
 }
 
 fn json_rows(content: &str, what: &str, most: usize) -> Result<Vec<Value>, String> {
@@ -850,7 +863,7 @@ fn import_web(ctx: &ToolCtx, args: &Value) -> Result<Value, String> {
     if rows.len() > 200 {
         return Err("import takes at most 200 postings at a time.".to_string());
     }
-    let prepared = job_import::web_rows(rows);
+    let prepared = described(ctx, job_import::web_rows(rows))?;
     let report = job_sources::import_rows(ctx.store, OWNER, "web", "web", &prepared);
     ctx.live.notify("jobs");
     Ok(report.to_value(SHOWN))
@@ -1253,6 +1266,11 @@ fn update_postings(ctx: &ToolCtx, args: &Value) -> Result<Value, String> {
                 "short"
             } else {
                 check.as_str()
+            };
+            let score = if check != "full" && text(&posting, "excerpt").is_empty() {
+                score.min(job_postings::TITLE_ONLY_MOST)
+            } else {
+                score
             };
             if posting.get("score").and_then(Value::as_f64) != Some(score)
                 || text(&posting, "scoreKind") != kind
@@ -1812,6 +1830,86 @@ mod tests {
             .unwrap();
         assert_eq!(hidden["companyId"], Value::Null);
         assert_eq!(store.all("job_companies").len(), 1);
+    }
+
+    #[test]
+    fn a_quick_look_at_a_title_alone_never_scores_high() {
+        let store = Store::open_in_memory().expect("store");
+        let live = Live::default();
+        let owner = ToolCtx {
+            store: &store,
+            live: &live,
+            thread: "t",
+            turn_id: "u",
+            owner_started: true,
+            schedule_id: None,
+            owner_prompt: "",
+        };
+        let added = run(
+            &owner,
+            &json!({ "action": "import", "source": "web", "postings": [
+                { "url": "https://a.example/jobs/1", "title": "Engineer", "company": "Acme" },
+                { "url": "https://a.example/jobs/2", "title": "Analyst", "company": "Acme", "summary": "You need 4 years." }
+            ] }),
+        );
+        assert!(!added.is_error, "{}", added.content);
+        let check = |title: &str, kind: &str| {
+            let id = store
+                .all("job_postings")
+                .iter()
+                .find(|posting| posting["title"] == title)
+                .map(|posting| text(posting, "id"))
+                .unwrap();
+            let ran = run(
+                &owner,
+                &json!({ "action": "posting_update", "postings": [{ "id": id, "score": 4.6, "check": kind }] }),
+            );
+            assert!(!ran.is_error, "{}", ran.content);
+            store.get("job_postings", &id).unwrap()["score"].clone()
+        };
+        assert_eq!(check("Engineer", "short"), json!(3.5));
+        assert_eq!(check("Analyst", "short"), json!(4.6));
+        assert_eq!(check("Engineer", "full"), json!(4.6));
+    }
+
+    #[test]
+    fn an_import_reads_the_job_first_and_a_stopped_one_saves_nothing() {
+        let store = Store::open_in_memory().expect("store");
+        let live = Live::default();
+        live.set_job_texts(std::sync::Arc::new(crate::api::job_text::create_job_texts(
+            Some(Box::new(|_: &str, _| {
+                Ok((
+                    200,
+                    br#"{"descriptionPlain":"You need 4 years of experience."}"#.to_vec(),
+                ))
+            })),
+        )));
+        let owner = ToolCtx {
+            store: &store,
+            live: &live,
+            thread: "t",
+            turn_id: "u",
+            owner_started: true,
+            schedule_id: None,
+            owner_prompt: "",
+        };
+        let import = |ctx: &ToolCtx, name: &str| {
+            run(
+                ctx,
+                &json!({ "action": "import", "source": "web", "postings": [
+                    { "url": format!("https://jobs.lever.co/example/{name}"), "title": name, "company": "Acme" }
+                ] }),
+            )
+        };
+        let added = import(&owner, "first");
+        assert!(!added.is_error, "{}", added.content);
+        assert_eq!(
+            store.all("job_postings")[0]["excerpt"],
+            json!("You need 4 years of experience.")
+        );
+        store.put("stopped-turns", "u", &json!({})).unwrap();
+        assert!(import(&owner, "second").is_error);
+        assert_eq!(store.all("job_postings").len(), 1);
     }
 
     #[test]

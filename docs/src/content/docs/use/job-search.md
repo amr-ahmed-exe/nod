@@ -18,7 +18,7 @@ Ask Nod to look for roles, or add sources on the **Sources** tab. Nod reads only
 
 Every address goes through the same guard as the browser and web tools: private, local and internal addresses are refused, and the reply keeps its size and time limits. A posting seen twice, by link or by company, title and place, is merged and keeps each source. Nod tracks the company of each posting; placeholder names such as "Confidential" are not tracked.
 
-The scan settings Nod writes for `career-ops` keep a title with one of your target roles or a looser form of it, such as `DevOps` for a DevOps engineer. When your profile has regions, they keep a place that names one of them, a main city of its country such as Cairo, a wider area such as EMEA, or remote work open to everyone.
+The scan settings Nod writes for `career-ops` keep a title with one of your target roles or a looser form of it, such as `DevOps` for a DevOps engineer. When your profile has regions, they keep a place that names one of them, a main city of its country such as Cairo or Riyadh, a wider area such as EMEA, or remote work open to everyone. For Egypt and the Gulf states they also keep a place written in Arabic. They leave out a place that names another country or one of its cities, even for remote work, unless it also names one of yours or a wider area that holds it.
 
 ### Job scanners
 
@@ -29,17 +29,21 @@ Nod can also scan for postings with [career-ops](https://github.com/career-ops-h
 
 A scan is a command in the private computer that uses the internet, so it runs only in work you start, after you allow it on a card. A schedule can't run it: the Job radar uses your other sources. The scanners send no CV, name or contact details, and call no model. A few boards you might add yourself, for jobs in Belgium, Brazil, Canada, the Czech Republic, Singapore or Sweden, are searched with your target role names.
 
-For a person in Egypt or the Gulf, expect little: the six boards and the sweep list mostly remote and foreign jobs, and a posting marked remote for another country, such as `Brazil; Remote`, can pass the location filter. No board in career-ops is a local job site such as Wuzzuf or Bayt: for those Nod uses its browser, and for a local employer, follow the company.
+For a person in Egypt or the Gulf, expect little: the six boards and the sweep list mostly remote and foreign jobs, and with Egypt or a Gulf state as your region, the location filter leaves out one marked remote for a country you didn't name, such as `Brazil; Remote`. No board in career-ops is a local job site such as Wuzzuf or Bayt: for those Nod uses its browser, and for a local employer, follow the company.
 
 The scanners come with the workspace image. When the private computer is older, Nod says so and uses the other sources until you [update the private browser](/deploy/desktop-app/#updating-the-private-browser).
 
 Postings start as **new**. Nod can score them from 0 to 5, summarize them and mark them shortlisted or skipped. Marking one **applied** takes the owner's own work or the company's apply chat.
 
+A score is marked **quick look** until Nod has read the whole job and scored it in full. For a job on Ashby, Greenhouse, Lever, Recruitee, SmartRecruiters or Workable, Nod first reads what it asks for, such as the years of experience, from that system's public data, so the quick look knows more than the title. A job known only by its title scores at most 3.5 on a quick look.
+
+While Nod runs, it reads these systems again about a minute after it starts and every 12 hours, for up to 200 new and shortlisted postings, four at a time. A posting that is no longer there shows **Closed**, goes to the end of the list, stops counting as an open posting and is not offered for a referral message. It reopens if a later read finds it. A page that can't be read, because of an error or no connection, closes nothing.
+
 ## The job each person is asked about
 
 When a person is logged as invited, Nod saves the job or programme you will ask them about. It is your choice for that company when you made one. Otherwise it is Nod's guess: the programme your profile names at that company, otherwise the company's best open posting that scores 3 or more, otherwise your only programme or your only target role. When none of these fits, nothing is saved.
 
-On the Jobs page, **Ask them about** on a person and **Invite people here for** on a company change it, and so does telling Nod in chat. A choice for a company also moves the people there who are invited or accepted and whom you didn't choose for yourself. The person's card says when Nod picked it, when the posting was skipped or deleted, when Nod only had a quick look at it or it scored below 3, and when the message doesn't name it.
+On the Jobs page, **Ask them about** on a person and **Invite people here for** on a company change it, and so does telling Nod in chat. A choice for a company also moves the people there who are invited or accepted and whom you didn't choose for yourself. When a job closes, or you skip or delete it, the cards of its people say so and their next message asks about another one. The person's card also says when Nod picked it, when Nod only had a quick look at it or it scored below 3, and when the message doesn't name it.
 
 The referral message asks about that job. Choosing another one on the person's card makes the message again and replaces your edits. A choice for the whole company, a choice made in chat or by a helper, and a changed template leave a message you edited. When Nod adjusts a message, it can't drop the name of the company or of the job or programme. When it can't make a message again, because a value is missing, the old one stays and says what it needs.
 

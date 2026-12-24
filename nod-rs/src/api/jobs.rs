@@ -1,4 +1,5 @@
 use super::job_openings::{self, OpeningInputs};
+use super::job_postings;
 use super::{Ctx, Reply, preferences_state, text};
 use crate::db::Store;
 use crate::util::{iso_now, parse_iso, uuid};
@@ -2351,13 +2352,14 @@ fn company_summary(
 ) -> CompanySummary {
     let id = text(company, "id");
     let status = text(company, "status");
-    let open_postings = postings
-        .iter()
-        .filter(|posting| matches!(text(posting, "status").as_str(), "new" | "shortlisted"))
-        .count() as i64;
-    let best_score = postings
-        .iter()
-        .filter(|posting| matches!(text(posting, "status").as_str(), "new" | "shortlisted"))
+    let open = || {
+        postings.iter().filter(|posting| {
+            matches!(text(posting, "status").as_str(), "new" | "shortlisted")
+                && !job_postings::closed(posting)
+        })
+    };
+    let open_postings = open().count() as i64;
+    let best_score = open()
         .filter_map(|posting| posting.get("score").and_then(Value::as_f64))
         .reduce(f64::max);
     let rule = if status == "auto" {
@@ -2706,21 +2708,7 @@ pub(super) fn company_detail(store: &Store, owner: &str, id: &str) -> Option<Val
         .into_iter()
         .filter(|posting| text(posting, "companyId") == id)
         .collect();
-    postings.sort_by(|left, right| {
-        let left_score = left.get("score").and_then(Value::as_f64);
-        let right_score = right.get("score").and_then(Value::as_f64);
-        let order = match (left_score, right_score) {
-            (Some(left), Some(right)) => right
-                .partial_cmp(&left)
-                .unwrap_or(std::cmp::Ordering::Equal),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        };
-        order
-            .then_with(|| text(right, "firstSeenAt").cmp(&text(left, "firstSeenAt")))
-            .then_with(|| text(left, "id").cmp(&text(right, "id")))
-    });
+    postings.sort_by(posting_order);
     let first = super::job_events::first_drafts(store, owner);
     let viewer = job_openings::viewer(store, owner);
     let mut detail = found.company;
@@ -3766,6 +3754,7 @@ pub(super) fn posting_view(store: &Store, owner: &str, posting: &Value) -> Value
         "summary": text(posting, "summary"),
         "excerpt": text(posting, "excerpt"),
         "status": status,
+        "closed": job_postings::closed(posting),
         "programme": text(posting, "programme"),
         "track": text(posting, "track"),
         "appliedAt": if status == "applied" { posting.get("appliedAt").cloned().unwrap_or(Value::Null) } else { Value::Null },
@@ -3806,22 +3795,26 @@ pub(super) fn posting_rows(
             })
         })
         .collect();
-    rows.sort_by(|left, right| {
-        let left_score = left.get("score").and_then(Value::as_f64);
-        let right_score = right.get("score").and_then(Value::as_f64);
-        let order = match (left_score, right_score) {
-            (Some(left), Some(right)) => right
-                .partial_cmp(&left)
-                .unwrap_or(std::cmp::Ordering::Equal),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        };
-        order
-            .then_with(|| text(right, "firstSeenAt").cmp(&text(left, "firstSeenAt")))
-            .then_with(|| text(left, "id").cmp(&text(right, "id")))
-    });
+    rows.sort_by(posting_order);
     rows.into_iter().take(limit).collect()
+}
+
+fn posting_order(left: &Value, right: &Value) -> std::cmp::Ordering {
+    let left_score = left.get("score").and_then(Value::as_f64);
+    let right_score = right.get("score").and_then(Value::as_f64);
+    let order = match (left_score, right_score) {
+        (Some(left), Some(right)) => right
+            .partial_cmp(&left)
+            .unwrap_or(std::cmp::Ordering::Equal),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    };
+    job_postings::closed(left)
+        .cmp(&job_postings::closed(right))
+        .then(order)
+        .then_with(|| text(right, "firstSeenAt").cmp(&text(left, "firstSeenAt")))
+        .then_with(|| text(left, "id").cmp(&text(right, "id")))
 }
 
 fn posting_counts(store: &Store, owner: &str) -> Map<String, Value> {
@@ -5836,6 +5829,70 @@ mod tests {
 
     fn about(who: &str, job: &str, company: &str) -> String {
         format!("Hello {who}, about {job} at {company} (Data track).")
+    }
+
+    #[test]
+    fn a_closed_job_is_shown_as_closed_and_nobody_is_asked_about_it() {
+        let search = Search::new(
+            json!([]),
+            "{greeting} {first_name}, about {role} at {company}.",
+        );
+        let (ann, sigma) = search.invite("ann", "Sigma Example");
+        let gone = search.job(&sigma, "Gone Engineer", 4.8, "full");
+        let open = search.job(&sigma, "Open Analyst", 3.6, "full");
+        search.pick(&sigma, json!({ "postingId": gone }));
+        let (bob, _) = search.invite("bob", "Sigma Example");
+        assert_eq!(search.see(&sigma, &bob).0, "Gone Engineer");
+        search.set(
+            "job_postings",
+            &gone,
+            "closedAt",
+            json!("2026-02-01T00:00:00.000Z"),
+        );
+
+        let view = search.company(&sigma);
+        assert_eq!(view["openPostings"], json!(1));
+        assert_eq!(view["bestScore"], json!(3.6));
+        assert_eq!(view["opening"]["name"], json!("Open Analyst"));
+        let offered: Vec<String> = view["openings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| text(entry, "name"))
+            .collect();
+        assert_eq!(offered, ["Open Analyst"]);
+        let shown: Vec<(String, bool)> = view["postings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|posting| (text(posting, "id"), posting["closed"] == json!(true)))
+            .collect();
+        assert_eq!(shown, [(open.clone(), false), (gone.clone(), true)]);
+        let listed = search
+            .tool(json!({ "action": "list" }))
+            .expect("postings")
+            .to_string();
+        assert!(!listed.contains("Gone Engineer"), "{listed}");
+        assert_eq!(
+            search.person(&sigma, &bob)["opening"]["closed"],
+            json!(true)
+        );
+        let refused = search.change(&sigma, &ann, json!({ "opening": { "postingId": gone } }));
+        assert_eq!(refused.status, 409, "{:?}", refused.body);
+        assert_eq!(
+            search
+                .change(&sigma, &bob, json!({ "status": "accepted" }))
+                .status,
+            200
+        );
+        assert_eq!(
+            search.see(&sigma, &bob),
+            seen(
+                "Open Analyst",
+                "guess",
+                "Hello Synthetic, about Open Analyst at Sigma Example."
+            )
+        );
     }
 
     #[test]
