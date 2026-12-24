@@ -20,6 +20,7 @@ const HOME: &str = "tauri://localhost/index.html?settings";
 
 const ANSWER_PATIENCE: Duration = Duration::from_secs(10);
 const ANSWER_LIMIT: usize = 4096;
+const RELEASE_PATIENCE: Duration = Duration::from_secs(4);
 
 #[derive(Default)]
 struct Link {
@@ -169,14 +170,18 @@ fn unanswered(error: reqwest::Error) -> Failure {
     Failure { code, detail }
 }
 
-async fn check(server: &Url) -> Result<(), Failure> {
-    let client = reqwest::Client::builder()
+fn client(patience: Duration) -> Result<reqwest::Client, Failure> {
+    reqwest::Client::builder()
         .tls_backend_preconfigured(trusted_certificates().map_err(Failure::app)?)
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(ANSWER_PATIENCE)
+        .timeout(patience)
         .build()
-        .map_err(unanswered)?;
+        .map_err(unanswered)
+}
+
+async fn check(server: &Url) -> Result<(), Failure> {
+    let client = client(ANSWER_PATIENCE)?;
     let health = server.join("api/health").map_err(Failure::app)?;
     let mut answer = client.get(health).send().await.map_err(unanswered)?;
     let status = answer.status().as_u16();
@@ -190,6 +195,21 @@ async fn check(server: &Url) -> Result<(), Failure> {
         code: problem.code(),
         detail: format!("HTTP {status}"),
     })
+}
+
+async fn redirected(client: &reqwest::Client, address: &str) -> Result<Option<String>, Failure> {
+    let answer = client.head(address).send().await.map_err(unanswered)?;
+    let status = answer.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    answer
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .filter(|_| status.is_redirection())
+        .and_then(|value| value.to_str().ok())
+        .map(|value| Some(value.to_string()))
+        .ok_or_else(|| Failure::app(format!("GitHub answered HTTP {status}.")))
 }
 
 #[cfg(target_os = "android")]
@@ -272,6 +292,31 @@ fn leave_if_unanswered(window: WebviewWindow, shown: &Url) {
             let _ = window.navigate(start);
         }
     });
+}
+
+#[derive(Serialize)]
+struct Update {
+    version: String,
+    page: String,
+}
+
+#[tauri::command]
+async fn newer(app: AppHandle) -> Result<Option<Update>, Failure> {
+    if app.config().identifier.ends_with(".preview") {
+        return Ok(None);
+    }
+    let client = client(RELEASE_PATIENCE)?;
+    let installed = app.package_info().version.to_string();
+    let Some(found) = redirected(&client, nod_link::LATEST_APP)
+        .await?
+        .and_then(|latest| nod_link::newer_app(&latest, &installed))
+    else {
+        return Ok(None);
+    };
+    Ok(redirected(&client, &found.file).await?.map(|_| Update {
+        version: found.version,
+        page: found.page,
+    }))
 }
 
 #[tauri::command]
@@ -417,7 +462,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     builder
         .manage(Link::default())
-        .invoke_handler(tauri::generate_handler![saved, connect, pair, open, forget])
+        .invoke_handler(tauri::generate_handler![saved, connect, pair, open, forget, newer])
         .setup(|app| {
             let handle = app.handle().clone();
             app.state::<Link>().set_server(saved_server(&handle));

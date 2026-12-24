@@ -4,6 +4,7 @@ mod device;
 mod error;
 mod host;
 mod http;
+mod release;
 #[cfg(test)]
 mod tests;
 
@@ -13,6 +14,7 @@ pub use device::{Computer, Device};
 pub use error::LinkError;
 pub use host::{Host, HostConfig, PairedDevice};
 pub use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey, endpoint::Connection};
+pub use release::{LATEST_APP, NewerApp, newer_app};
 
 pub(crate) const PROTOCOL: &[u8] = b"nod/link/1";
 pub(crate) const REFUSED: u32 = 1;
