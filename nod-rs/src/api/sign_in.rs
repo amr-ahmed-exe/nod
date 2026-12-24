@@ -919,7 +919,7 @@ mod tests {
     #[test]
     fn the_desktop_status_says_when_the_private_browser_is_older_than_this_release() {
         let rig = Rig::new("https://github.com");
-        let notice = |rig: &Rig| rig.runtime.status_json()["runtime"]["runtimeNotice"].clone();
+        let notice = |rig: &Rig| rig.runtime.status_json()["runtime"]["olderBrowser"].clone();
         rig.runtime.refresh_browser_image();
         assert_eq!(notice(&rig), Value::Null);
 
@@ -928,7 +928,7 @@ mod tests {
         for answer in older {
             rig.answer("hello", move |_, _| answer());
             rig.runtime.refresh_browser_image();
-            assert_eq!(notice(&rig), json!("download"));
+            assert_eq!(notice(&rig), json!(true));
         }
 
         rig.answer("hello", |_, _| {
@@ -1110,7 +1110,7 @@ mod tests {
         let result = run(&rig, &turn, "sign in to github", form());
         assert!(result.is_error);
         assert!(
-            result.content.contains("nod-Setup-x64.exe"),
+            result.content.contains("Update the private browser"),
             "{}",
             result.content
         );
@@ -1136,7 +1136,10 @@ mod tests {
             let turn = rig.turn(THREAD, json!({}));
             let result = run(&rig, &turn, "sign in to github", form());
             assert!(result.is_error, "{answer}");
-            assert!(result.content.contains("nod-Setup-x64.exe"), "{answer}");
+            assert!(
+                result.content.contains("Update the private browser"),
+                "{answer}"
+            );
             nothing_left_the_server(&rig);
         }
     }
@@ -1159,7 +1162,7 @@ mod tests {
         let turn = rig.turn(THREAD, json!({}));
         let result = run(&rig, &turn, "sign in to github", form());
         assert!(result.is_error);
-        assert!(result.content.contains("nod-Setup-x64.exe"));
+        assert!(result.content.contains("Update the private browser"));
         nothing_left_the_server(&rig);
     }
 
@@ -1188,7 +1191,7 @@ mod tests {
         };
         let outcome = perform(&rig.store, &rig.runtime, &plan);
         assert!(
-            matches!(outcome, Err(Failure::NotSent(ref text)) if text.contains("nod-Setup-x64.exe"))
+            matches!(outcome, Err(Failure::NotSent(ref text)) if text.contains("Update the private browser"))
         );
         nothing_left_the_server(&rig);
     }
@@ -1206,7 +1209,7 @@ mod tests {
         let result = run(&rig, &turn, "sign in to github", form());
         assert!(result.is_error);
         assert!(result.content.contains("not configured"));
-        assert!(!result.content.contains("nod-Setup-x64.exe"));
+        assert!(!result.content.contains("Update the private browser"));
         nothing_left_the_server(&rig);
     }
 

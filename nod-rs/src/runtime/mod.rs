@@ -7,6 +7,7 @@ pub mod confined;
 pub mod ego;
 pub mod errors;
 pub mod health;
+pub mod image_update;
 pub mod mode;
 pub mod outbound;
 pub mod platform;
@@ -93,36 +94,8 @@ pub(crate) type BrowserScript = Arc<
 
 const NOTICE_DISMISSED: &str = "runtimeNoticeDismissed";
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum BrowserImage {
-    Current,
-    Outdated,
-    Replaceable,
-}
-
-fn notice_key(image: BrowserImage) -> Option<String> {
-    let kind = match image {
-        BrowserImage::Current => return None,
-        BrowserImage::Outdated => "download",
-        BrowserImage::Replaceable => "reset",
-    };
-    Some(format!("{}:{kind}", env!("NOD_DESKTOP_VERSION")))
-}
-
-fn runtime_notice(
-    image: BrowserImage,
-    server: bool,
-    dismissed: Option<&str>,
-) -> Option<&'static str> {
-    let key = notice_key(image)?;
-    if server || dismissed == Some(key.as_str()) {
-        return None;
-    }
-    Some(if image == BrowserImage::Replaceable {
-        "reset"
-    } else {
-        "download"
-    })
+fn shows_older_browser(older: Option<bool>, server: bool, dismissed: Option<&str>) -> bool {
+    older == Some(true) && !server && dismissed != Some(env!("NOD_DESKTOP_VERSION"))
 }
 
 pub enum BrowserEntryCheck {
@@ -149,7 +122,9 @@ pub struct RuntimeManager {
     bridge: Mutex<Option<BridgeCallback>>,
     server: Option<mode::ServerRuntime>,
     memory: Mutex<Option<String>>,
-    browser_image: Mutex<Option<BrowserImage>>,
+    browser_older: Mutex<Option<bool>>,
+    updating_images: AtomicBool,
+    update_error: Mutex<Option<String>>,
     #[cfg(test)]
     browser_script: Mutex<Option<BrowserScript>>,
     #[cfg(test)]
@@ -185,7 +160,9 @@ impl RuntimeManager {
             bridge: Mutex::new(None),
             server,
             memory: Mutex::new(None),
-            browser_image: Mutex::new(None),
+            browser_older: Mutex::new(None),
+            updating_images: AtomicBool::new(false),
+            update_error: Mutex::new(None),
             #[cfg(test)]
             browser_script: Mutex::new(None),
             #[cfg(test)]
@@ -226,10 +203,9 @@ impl RuntimeManager {
         let status = self.status();
         let mut json = status.to_json();
         if status.state == Phase::Ready
-            && let Some(image) = self.browser_image()
-            && image != BrowserImage::Current
-            && let Some(kind) = runtime_notice(
-                image,
+            && self.browser_older() == Some(true)
+            && shows_older_browser(
+                self.browser_older(),
                 self.server.is_some(),
                 storage::read_json(&self.paths_snapshot().preferences_path)
                     .as_ref()
@@ -237,46 +213,41 @@ impl RuntimeManager {
                     .and_then(Value::as_str),
             )
         {
-            json["runtime"]["runtimeNotice"] = json!(kind);
+            json["runtime"]["olderBrowser"] = json!(true);
+        }
+        if self.updating_images.load(Ordering::SeqCst) {
+            json["runtime"]["updatingImages"] = json!(true);
+        }
+        if let Some(error) = self
+            .update_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+        {
+            json["runtime"]["updateError"] = json!(error);
         }
         json
     }
 
-    fn browser_image(&self) -> Option<BrowserImage> {
+    fn browser_older(&self) -> Option<bool> {
         *self
-            .browser_image
+            .browser_older
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn dismiss_runtime_notice(&self) -> Result<Value, String> {
-        if let Some(key) = self.browser_image().and_then(notice_key) {
-            self.save_preferences(json!({ NOTICE_DISMISSED: key }))?;
-            self.broadcast_status();
-        }
+        self.set_update_error(None);
+        self.save_preferences(json!({ NOTICE_DISMISSED: env!("NOD_DESKTOP_VERSION") }))?;
+        self.broadcast_status();
         Ok(self.status_json())
     }
 
-    fn outdated_image(&self) -> BrowserImage {
-        let imported = self
-            .persisted
+    fn set_update_error(&self, error: Option<String>) {
+        *self
+            .update_error
             .lock()
-            .ok()
-            .and_then(|saved| saved.as_ref().map(|saved| saved.guest.clone()));
-        let waiting = imported.is_some_and(|imported| {
-            assets::find_manifest(&self.paths_snapshot())
-                .ok()
-                .flatten()
-                .is_some_and(|manifest| {
-                    manifest.guest.sha256 != imported
-                        && storage::file_size(&manifest.guest_path()) == Some(manifest.guest.bytes)
-                })
-        });
-        if waiting {
-            BrowserImage::Replaceable
-        } else {
-            BrowserImage::Outdated
-        }
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = error;
     }
 
     pub fn is_ready(&self) -> bool {
@@ -361,13 +332,12 @@ impl RuntimeManager {
             Duration::from_secs(10),
         );
         let known = match hello {
-            Ok(answer) if browser_bridge::is_current_image(&answer) => Some(BrowserImage::Current),
-            Ok(_) => Some(self.outdated_image()),
-            Err(error) if error.stopped_before_answering() => Some(self.outdated_image()),
+            Ok(answer) => Some(!browser_bridge::is_current_image(&answer)),
+            Err(error) if error.stopped_before_answering() => Some(true),
             Err(_) => None,
         };
         *self
-            .browser_image
+            .browser_older
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = known;
         self.broadcast_status();
@@ -375,7 +345,7 @@ impl RuntimeManager {
 
     fn check_browser_image_soon(&self) {
         *self
-            .browser_image
+            .browser_older
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         if let Some(manager) = self.live.runtime() {
@@ -609,11 +579,15 @@ impl RuntimeManager {
             self.fail_status(&failure);
         }
 
-        if let Ok(mut guard) = lock.lock() {
-            *guard = false;
-            cvar.notify_all();
-        }
+        self.release_setup();
         self.status()
+    }
+
+    fn release_setup(&self) {
+        let (lock, cvar) = &self.setup_gate;
+        let mut active = lock.lock().unwrap_or_else(|error| error.into_inner());
+        *active = false;
+        cvar.notify_all();
     }
 
     pub fn install_wsl(&self) -> Status {
@@ -1167,7 +1141,10 @@ impl RuntimeManager {
                             "Fetching Nod Windows runtime information…",
                             Some(0.10),
                         );
-                        assets::fetch_latest_windows_runtime_manifest(&paths, &redactor)?
+                        assets::fetch_latest_windows_runtime_manifest(
+                            &paths.import_assets_root(),
+                            &redactor,
+                        )?
                     }
                 }
             }
@@ -1203,7 +1180,10 @@ impl RuntimeManager {
                         "Fetching Nod Windows runtime information…",
                         Some(0.10),
                     );
-                    assets::fetch_latest_windows_runtime_manifest(&paths, &redactor)?
+                    assets::fetch_latest_windows_runtime_manifest(
+                        &paths.import_assets_root(),
+                        &redactor,
+                    )?
                 }
             }
         };
@@ -1220,7 +1200,10 @@ impl RuntimeManager {
                 "Fetching Nod Windows runtime information…",
                 Some(0.10),
             );
-            manifest = assets::fetch_latest_windows_runtime_manifest(&paths, &redactor)?;
+            manifest = assets::fetch_latest_windows_runtime_manifest(
+                &paths.import_assets_root(),
+                &redactor,
+            )?;
         }
         if needs_download_or_import {
             let required = assets::required_bytes(&manifest);
@@ -1271,7 +1254,7 @@ impl RuntimeManager {
             paths.control_root.join("docker-config"),
         );
 
-        if plan == SetupPlan::AlreadyReady {
+        if plan == SetupPlan::AlreadyReady && !persisted.updating {
             let probe = health::probe_all(&docker, &identity);
             if probe.all_ready() {
                 self.mark_ready(persisted, probe, &paths.state_path, &redactor)?;
@@ -1280,20 +1263,14 @@ impl RuntimeManager {
         }
 
         self.start_guest_and_docker(&wsl, &paths.distribution, &identity, &docker, &redactor)?;
-        self.start_services(&wsl, &manifest, &paths, &identity, &docker, &redactor)?;
-
-        self.transition_status(
-            Phase::CheckingHealth,
-            "Verifying the workspace and private browser...",
-            Phase::CheckingHealth.progress_start(),
-        );
-        let health_report = health::wait_until_ready(
-            &docker,
-            &identity,
-            Duration::from_secs(90),
-            &redactor,
-            &|| self.cancelled.load(Ordering::SeqCst),
-        )?;
+        let mut persisted = persisted;
+        if persisted.updating {
+            manifest = self.restore_images(&wsl, &paths, &identity, &docker, &persisted.guest)?;
+            persisted.updating = false;
+            save_persisted_state(&paths.state_path, &persisted, &redactor)?;
+        }
+        let health_report =
+            self.start_containers(&wsl, &manifest, &paths, &identity, &docker, &redactor)?;
         self.mark_ready(persisted, health_report, &paths.state_path, &redactor)?;
         Ok(())
     }
@@ -1331,7 +1308,10 @@ impl RuntimeManager {
                     "Initial runtime download failed ({}); refreshing latest Windows release descriptor.",
                     first_err.message
                 ));
-                manifest = assets::fetch_latest_windows_runtime_manifest(paths, redactor)?;
+                manifest = assets::fetch_latest_windows_runtime_manifest(
+                    &paths.import_assets_root(),
+                    redactor,
+                )?;
                 assets::download_guest(
                     &manifest,
                     redactor,
@@ -2362,31 +2342,13 @@ mod tests {
 
     #[test]
     fn an_older_private_browser_is_announced_once_per_version_and_never_on_a_server() {
-        use super::{BrowserImage, notice_key, runtime_notice};
-        let shown = |image, server, dismissed: Option<String>| {
-            runtime_notice(image, server, dismissed.as_deref())
-        };
-        assert_eq!(shown(BrowserImage::Outdated, false, None), Some("download"));
-        assert_eq!(shown(BrowserImage::Replaceable, false, None), Some("reset"));
-        assert_eq!(shown(BrowserImage::Current, false, None), None);
-        assert_eq!(shown(BrowserImage::Outdated, true, None), None);
-        let dismissed = notice_key(BrowserImage::Outdated);
-        assert_eq!(
-            shown(BrowserImage::Outdated, false, dismissed.clone()),
-            None
-        );
-        assert_eq!(
-            shown(BrowserImage::Replaceable, false, dismissed),
-            Some("reset")
-        );
-        assert_eq!(
-            shown(
-                BrowserImage::Outdated,
-                false,
-                Some("0.0.1:download".to_string())
-            ),
-            Some("download")
-        );
+        let version = env!("NOD_DESKTOP_VERSION");
+        assert!(shows_older_browser(Some(true), false, None));
+        assert!(shows_older_browser(Some(true), false, Some("0.0.1")));
+        assert!(!shows_older_browser(Some(false), false, None));
+        assert!(!shows_older_browser(None, false, None));
+        assert!(!shows_older_browser(Some(true), true, None));
+        assert!(!shows_older_browser(Some(true), false, Some(version)));
     }
 
     #[test]
@@ -2428,7 +2390,9 @@ mod tests {
             bridge: Mutex::new(None),
             server: None,
             memory: Mutex::new(None),
-            browser_image: Mutex::new(None),
+            browser_older: Mutex::new(None),
+            updating_images: AtomicBool::new(false),
+            update_error: Mutex::new(None),
             browser_script: Mutex::new(None),
             workspace_files: Mutex::new(None),
         });
@@ -2516,7 +2480,9 @@ mod tests {
             bridge: Mutex::new(None),
             server: None,
             memory: Mutex::new(None),
-            browser_image: Mutex::new(None),
+            browser_older: Mutex::new(None),
+            updating_images: AtomicBool::new(false),
+            update_error: Mutex::new(None),
             browser_script: Mutex::new(None),
             workspace_files: Mutex::new(None),
         });

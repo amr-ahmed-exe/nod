@@ -642,14 +642,14 @@ fn select_release_asset<'a>(assets: &'a [Value], prefix: &str, exact: bool) -> O
 }
 
 pub fn fetch_latest_windows_runtime_manifest(
-    paths: &RuntimePaths,
+    target_root: &Path,
     _redactor: &Redactor,
 ) -> Result<RuntimeManifest, RuntimeError> {
     let default_repo = std::env::var("NOD_UPDATE_REPO")
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "amr-ahmed-exe/nod".to_string());
-    let target_root = paths.import_assets_root();
+    let target_root = target_root.to_path_buf();
 
     let api_url = std::env::var("NOD_DESKTOP_RELEASE_API")
         .ok()
@@ -1532,7 +1532,7 @@ pub fn install_runtime_archive(
     load_manifest(&target.join("manifest.json"))
 }
 
-fn replace_assets_dir(source: &Path, target: &Path) -> Result<(), RuntimeError> {
+pub fn replace_assets_dir(source: &Path, target: &Path) -> Result<(), RuntimeError> {
     let backup = target.with_file_name(format!("runtime-assets.old-{}", storage::random_suffix(6)));
     if target.exists() {
         fs::rename(target, &backup).map_err(|error| {

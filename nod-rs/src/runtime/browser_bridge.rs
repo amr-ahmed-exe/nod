@@ -31,7 +31,7 @@ const METHODS: &[&str] = &[
 ];
 const NEWER_METHODS: &[&str] = &["download", "hold", "injectCredentials", "upload"];
 const STOPPED: &str = "The private browser stopped before it answered.";
-const OLDER_IMAGE: &str = " If this keeps happening after an app update, the private browser may be an older version that does not know this step. Updating an older private browser takes the new runtime files beside nod-Setup-x64.exe and then a reset of the private computer, which deletes its files and saved web sign-ins.";
+const OLDER_IMAGE: &str = " If this keeps happening after an app update, the private browser may be an older version that does not know this step. In the desktop app the owner can update an older private browser with Update the private browser in the notice Nod shows; files and sign-ins stay.";
 
 fn protocol_number(name: &str) -> u64 {
     serde_json::from_str::<Value>(include_str!("../../../src/shared/browser-protocol.json"))
@@ -963,7 +963,7 @@ mod tests {
         let stopped = BridgeError::uncertain(STOPPED);
         let hinted = with_image_hint("upload", stopped);
         assert!(hinted.message.contains("older version"));
-        assert!(hinted.message.contains("Setup"));
+        assert!(hinted.message.contains("Update the private browser"));
         let plain = with_image_hint("act", BridgeError::uncertain(STOPPED));
         assert!(!plain.message.contains("older version"));
         let coded = with_image_hint(

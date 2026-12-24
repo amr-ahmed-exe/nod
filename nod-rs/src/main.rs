@@ -991,6 +991,15 @@ mod desktop_app {
             "desktop:install-wsl" => Ok(runtime.install_wsl().to_json()),
             "desktop:import-runtime" => Ok(runtime.import_runtime(None).to_json()),
             "desktop:dismiss-runtime-notice" => runtime.dismiss_runtime_notice(),
+            "desktop:check-image-update" | "desktop:update-images"
+                if api::computer_in_use(store) =>
+            {
+                Ok(json!({ "inUse": true }))
+            }
+            "desktop:check-image-update" => runtime
+                .image_update_download_bytes()
+                .map(|bytes| json!({ "downloadBytes": bytes })),
+            "desktop:update-images" => Ok(runtime.preload_update_images().to_json()),
             "desktop:reset-computer" => {
                 if !windows::confirm(
                     "Reset private computer",
@@ -1403,6 +1412,8 @@ mod desktop_app {
     chooseComputerDirectory: function() {{ return invoke('desktop:choose-computer-directory', []); }},
     resetComputer: function() {{ return invoke('desktop:reset-computer', []); }},
     dismissRuntimeNotice: function() {{ return invoke('desktop:dismiss-runtime-notice', []); }},
+    checkImageUpdate: function() {{ return invoke('desktop:check-image-update', []); }},
+    updateImages: function() {{ return invoke('desktop:update-images', []); }},
     showStartupLog: function() {{ return invoke('desktop:show-startup-log', []); }},
     getSettings: function() {{ return invoke('desktop:get-settings', []); }},
     saveSettings: function(input) {{ return invoke('desktop:save-settings', [input || {{}}]); }},

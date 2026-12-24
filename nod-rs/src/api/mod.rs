@@ -313,6 +313,8 @@ pub fn settle_onboarding(store: &Store) {
     store.set_setting("session", &fresh);
 }
 
+pub use browser_handoff::computer_in_use;
+
 pub fn onboarding_completed(store: &Store) -> bool {
     flag(&session_state(store), "onboardingCompleted", true)
 }
