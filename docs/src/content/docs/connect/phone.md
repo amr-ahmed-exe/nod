@@ -22,7 +22,7 @@ Google plans to require, on certified Android phones, that an app's developer is
 
 ### If you used a preview build
 
-A preview build is a separate app, also named **Nod**. Uninstall it, install the release, and connect again. If it was paired with your computer, select **Remove** next to the old phone in **Settings → Devices**.
+A preview build is a separate app, named **Nod** or **Nod preview**. Uninstall it, install the release, and connect again. If it was paired with your computer, select **Remove** next to the old phone in **Settings → Devices**.
 
 ### Update the app
 
