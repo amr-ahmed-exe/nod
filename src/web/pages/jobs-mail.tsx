@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { JobMailCount, JobMailView } from '../../shared/job-mail';
 import { Button, Field, Loading, Notice } from '../components/ui';
 import { usePageData } from '../hooks/use-page-data';
-import { api, errorMessage, post } from '../lib/api';
+import { api, ApiError, errorMessage, post } from '../lib/api';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
@@ -30,6 +30,12 @@ const countLabels: Array<[JobMailCount, string]> = [
   ['unreadable', 'jobs.mail_unreadable'],
 ];
 
+const refusalTexts: Record<string, string> = {
+  job_mail_no_account: 'jobs.check_no_account',
+  job_mail_account_gone: 'jobs.check_account_gone',
+  job_mail_no_address: 'jobs.check_no_address',
+};
+
 export function JobMail() {
   useInterfaceLanguage();
   const format = useDateFormat();
@@ -37,6 +43,12 @@ export function JobMail() {
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
+  const [refused, setRefused] = useState('');
+  const show = (cause: unknown) => {
+    const text = cause instanceof ApiError && cause.code ? refusalTexts[cause.code] : undefined;
+    if (text) setRefused(text);
+    else setError(errorMessage(cause));
+  };
   if (data.error)
     return (
       <Notice>
@@ -48,6 +60,7 @@ export function JobMail() {
   const choose = async (account: string) => {
     setBusy(true);
     setError('');
+    setRefused('');
     try {
       const next = await api<JobMailView>(mailPath, {
         method: 'PUT',
@@ -55,7 +68,7 @@ export function JobMail() {
       });
       data.update(() => next);
     } catch (cause) {
-      setError(errorMessage(cause));
+      show(cause);
       void data.refresh();
     } finally {
       setBusy(false);
@@ -64,12 +77,13 @@ export function JobMail() {
   const check = async () => {
     setChecking(true);
     setError('');
+    setRefused('');
     try {
       const next = await post<JobMailView>(`${mailPath}/check`);
       data.update(() => next);
       refreshJobAccepts();
     } catch (cause) {
-      setError(errorMessage(cause));
+      show(cause);
       void data.refresh();
     } finally {
       setChecking(false);
@@ -147,6 +161,7 @@ export function JobMail() {
       ) : (
         <p className="muted">{uiText('jobs.never_read')}</p>
       )}
+      {refused && <Notice>{uiText(refused)}</Notice>}
       {error && !view.lastFailure && <Notice>{error}</Notice>}
       <JobAccepts />
     </section>

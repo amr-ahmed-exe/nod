@@ -201,6 +201,36 @@ fn view(store: &Store, owner: &str) -> Value {
     })
 }
 
+const NO_ACCOUNT: (&str, &str) = (
+    "job_mail_no_account",
+    "Choose your Gmail account in the list above, then check again.",
+);
+const ACCOUNT_GONE: (&str, &str) = (
+    "job_mail_account_gone",
+    "This Gmail account is no longer connected. Choose another one above, or reconnect it on the Apps page.",
+);
+const NO_ADDRESS: (&str, &str) = (
+    "job_mail_no_address",
+    "Nod can't see this account's email address. Reconnect it on the Apps page, then check again.",
+);
+
+fn page_refusal(status: u16, (code, error): (&str, &str)) -> Reply {
+    Reply::json(status, json!({ "error": error, "code": code }))
+}
+
+fn unusable_account(store: &Store, owner: &str) -> Option<(&'static str, &'static str)> {
+    let account = text_of(&state(store), "account");
+    if account.is_empty() {
+        return Some(NO_ACCOUNT);
+    }
+    let Some(entry) = find_account(&accounts(store, owner), &account) else {
+        return Some(ACCOUNT_GONE);
+    };
+    super::job_mail_scan::mailbox_key(&text_of(&entry, "address"))
+        .is_empty()
+        .then_some(NO_ADDRESS)
+}
+
 fn put(ctx: &Ctx) -> Reply {
     let Some(object) = ctx.body.as_object() else {
         return Reply::error(400, "Send the job mail settings as an object.");
@@ -237,10 +267,7 @@ fn put(ctx: &Ctx) -> Reply {
     if let Some(id) = account.as_deref()
         && find_account(&accounts(ctx.store, ctx.owner), id).is_none()
     {
-        return Reply::error(
-            404,
-            "That isn't one of the owner's connected Gmail accounts. Use an id from mail_status accounts.",
-        );
+        return page_refusal(404, ACCOUNT_GONE);
     }
     saved["account"] = account.map_or(Value::Null, |value| json!(value));
     saved["revision"] = json!(current + 1);
@@ -485,6 +512,9 @@ fn check_now(ctx: &Ctx) -> Reply {
             return Reply::ok(view(ctx.store, ctx.owner));
         }
     };
+    if let Some(refusal) = unusable_account(ctx.store, ctx.owner) {
+        return page_refusal(409, refusal);
+    }
     let run = crate::util::uuid();
     match check_mail(ctx.store, ctx.live, ctx.owner, &run, false, None) {
         Ok(_) => {
@@ -917,6 +947,42 @@ mod tests {
         assert_eq!(reply.body["account"], Value::Null);
         assert_eq!(reply.body["accountGone"], json!(true));
         assert_eq!(reply.body["schedule"], Value::Null);
+    }
+
+    #[test]
+    fn the_page_is_told_what_to_do_there_and_never_what_the_model_would() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let told = |reply: Reply, code: &str| {
+            assert_eq!(reply.body["code"], json!(code), "{}", reply.body);
+            let words = reply.body["error"].as_str().unwrap();
+            assert!(
+                words.contains("above") || words.contains("Apps page"),
+                "{words}"
+            );
+            for model_only in ["mail_setup", "mail_status", "Ask ", "owner"] {
+                assert!(!words.contains(model_only), "{words}");
+            }
+        };
+        let check_now = || {
+            send_as(
+                &store,
+                "owner-test",
+                "POST",
+                "/api/jobs/mail/check",
+                Value::Null,
+            )
+        };
+        told(check_now(), "job_mail_no_account");
+        told(
+            send(&store, "PUT", json!({ "account": "gone", "revision": 0 })),
+            "job_mail_account_gone",
+        );
+        app(&store, "g2", "gmail", "connected", "Sam Example");
+        super::setup(&store, "owner-test", Some(Some("g2".to_string())), None).unwrap();
+        told(check_now(), "job_mail_no_address");
+        app(&store, "g2", "gmail", "disconnected", "Sam Example");
+        told(check_now(), "job_mail_account_gone");
     }
 
     #[test]
