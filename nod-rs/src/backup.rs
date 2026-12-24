@@ -21,6 +21,30 @@ const PARTIAL: &str = ".partial";
 const STATE: &str = "state.json";
 const PENDING: &str = "restore.json";
 const DEFERRED: &str = "beforeUpdate";
+const UNCHANGED: &str = "Your current data is unchanged. ";
+const UNCOPIED: &str = "Nod could not keep a copy of it first. ";
+const UNOPENED: &str = "The restored database did not open. ";
+const BUSY: &str = "A backup is already running.";
+const MISSING: &str = "That backup is no longer in the folder.";
+const INCOMPLETE: &str = "That backup is incomplete.";
+const INTERRUPTED: &str = "The restore was interrupted twice, so Nod stopped trying. The copy made before it is in the backup folder.";
+const STEPS: [(&str, &str); 15] = [
+    ("open the database", "backup_database"),
+    ("read the database", "backup_database"),
+    ("measure the database", "backup_database"),
+    ("close the database", "backup_database"),
+    ("remove an old database copy", "backup_database"),
+    ("prepare the restored database", "backup_database"),
+    ("switch to the restored database", "backup_database"),
+    ("write the backup", "backup_files"),
+    ("copy the settings files", "backup_files"),
+    ("create the backup folder", "backup_files"),
+    ("save the backup", "backup_files"),
+    ("save the backup settings", "backup_files"),
+    ("load the backup", "backup_load"),
+    ("prepare the restore", "backup_start"),
+    ("start the restore", "backup_start"),
+];
 const RESTORE_TRIES: u64 = 2;
 const TABLES: [(&str, &str); 4] = [
     ("docs", "collection,id,seq,body,updated_at"),
@@ -86,7 +110,7 @@ fn working() -> Result<MutexGuard<'static, ()>, String> {
     match WORKING.try_lock() {
         Ok(guard) => Ok(guard),
         Err(std::sync::TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
-        Err(std::sync::TryLockError::WouldBlock) => Err("A backup is already running.".to_string()),
+        Err(std::sync::TryLockError::WouldBlock) => Err(BUSY.to_string()),
     }
 }
 
@@ -292,7 +316,7 @@ fn backup(source: &Source, kind: &str) -> Result<String, String> {
 }
 
 fn load(url: &str, from: &Path) -> Result<(), String> {
-    let manifest = manifest(from).ok_or("That backup is incomplete.")?;
+    let manifest = manifest(from).ok_or(INCOMPLETE)?;
     drop(Store::open_database(url, from.to_path_buf())?);
     let mut client = connect(url)?;
     let action = "load the backup";
@@ -380,17 +404,15 @@ fn restore_files(source: &Source, from: &Path) -> Result<(), String> {
 pub fn restore(source: &Source, id: &str) -> Result<(), String> {
     let _working = working()?;
     if !list(&source.folder()).iter().any(|item| item["id"] == id) {
-        return Err("That backup is no longer in the folder.".to_string());
+        return Err(MISSING.to_string());
     }
     let from = source.folder().join(id);
-    replace_database(source, &from)
-        .map_err(|error| format!("Your current data is unchanged. {error}"))?;
+    replace_database(source, &from).map_err(|error| format!("{UNCHANGED}{error}"))?;
     restore_files(source, &from)
 }
 
 fn replace_database(source: &Source, from: &Path) -> Result<(), String> {
-    create(source, "restore")
-        .map_err(|error| format!("Nod could not keep a copy of it first. {error}"))?;
+    create(source, "restore").map_err(|error| format!("{UNCOPIED}{error}"))?;
     let size = manifest(from).map_or(0, |manifest| manifest["size"].as_u64().unwrap_or(0));
     require_space(
         &source.data,
@@ -415,9 +437,67 @@ fn replace_database(source: &Source, from: &Path) -> Result<(), String> {
     }
     if let Err(error) = Store::open_database(&source.url, source.data.clone()).map(drop) {
         rename_pair(&mut admin, (live, &staging), (&previous, live))?;
-        return Err(format!("The restored database did not open. {error}"));
+        return Err(format!("{UNOPENED}{error}"));
     }
     Ok(())
+}
+
+pub fn explain(message: &str) -> (Option<&'static str>, Map<String, Value>) {
+    let mut values = Map::new();
+    let mut put = |name: &str, value: &str| values.insert(name.to_string(), json!(value));
+    let mut rest = message;
+    for (name, lead) in [
+        ("unchanged", UNCHANGED),
+        ("uncopied", UNCOPIED),
+        ("unopened", UNOPENED),
+    ] {
+        if let Some(after) = rest.strip_prefix(lead) {
+            put(name, "yes");
+            rest = after;
+        }
+    }
+    let space = rest.split_once(" needs ").and_then(|(_, sizes)| {
+        sizes
+            .strip_suffix(" MB.")?
+            .split_once(" MB free and this disk has ")
+    });
+    let damaged = rest
+        .strip_prefix("That backup is damaged: ")
+        .and_then(|after| after.strip_suffix(" is not complete."));
+    let partial = rest
+        .strip_prefix("The chats were restored, but ")
+        .and_then(|after| after.split_once(" could not be written: "));
+    let step = STEPS.iter().find_map(|(action, code)| {
+        let cause = rest.strip_prefix(&format!("Could not {action}: "))?;
+        Some((*code, cause))
+    });
+    let code = match rest {
+        BUSY => Some("backup_busy"),
+        MISSING => Some("backup_missing"),
+        INCOMPLETE => Some("backup_incomplete"),
+        INTERRUPTED => Some("backup_interrupted"),
+        _ => {
+            if let Some((need, free)) = space {
+                put("need", need);
+                put("free", free);
+                Some("backup_space")
+            } else if let Some(table) = damaged {
+                put("table", table);
+                Some("backup_damaged")
+            } else if let Some((name, cause)) = partial {
+                put("name", name);
+                put("cause", cause);
+                Some("backup_partial")
+            } else if let Some((code, cause)) = step {
+                put("cause", cause);
+                Some(code)
+            } else {
+                put("cause", rest);
+                None
+            }
+        }
+    };
+    (code, values)
 }
 
 pub fn state(folder: &Path) -> Value {
@@ -520,7 +600,7 @@ pub fn start_nightly(source: Source, busy: impl Fn() -> bool + Send + 'static) {
 
 pub fn request_restore(folder: &Path, id: &str) -> Result<(), String> {
     if !list(folder).iter().any(|item| item["id"] == id) {
-        return Err("That backup is no longer in the folder.".to_string());
+        return Err(MISSING.to_string());
     }
     storage::write_json(&folder.join(PENDING), &json!({ "id": id }))
         .map_err(|error| format!("Could not prepare the restore: {error}"))
@@ -554,7 +634,7 @@ pub fn apply_pending(source: &Source) {
             .map_err(failed("start the restore"))
             .and_then(|()| restore(source, pending["id"].as_str().unwrap_or_default()))
     } else {
-        Err("The restore was interrupted twice, so Nod stopped trying. The copy made before it is in the backup folder.".to_string())
+        Err(INTERRUPTED.to_string())
     };
     if let Err(message) = &outcome {
         eprintln!("Nod could not restore the backup: {message}");
@@ -699,6 +779,23 @@ mod tests {
     }
 
     #[test]
+    fn a_reason_keeps_its_cause_from_windows_or_the_database_under_a_stable_code() {
+        let denied = "Your current data is unchanged. Nod could not keep a copy of it first. Could not write the backup: Access is denied. (os error 5)";
+        let (code, values) = explain(denied);
+        assert_eq!(code, Some("backup_files"));
+        assert_eq!(values["unchanged"], "yes");
+        assert_eq!(values["uncopied"], "yes");
+        assert_eq!(values["cause"], "Access is denied. (os error 5)");
+        let (code, values) = explain("db error: FATAL: the database is starting up");
+        assert_eq!(code, None);
+        assert_eq!(
+            values["cause"],
+            "db error: FATAL: the database is starting up"
+        );
+        assert_eq!(explain(BUSY).0, Some("backup_busy"));
+    }
+
+    #[test]
     fn only_the_newest_seven_stay_and_a_failure_or_damaged_backup_loses_nothing() {
         let rig = Rig::new();
         let store = rig.store();
@@ -771,6 +868,10 @@ mod tests {
             refused.contains("Your current data is unchanged. Restoring needs"),
             "{refused}"
         );
+        let (code, values) = explain(&refused);
+        assert_eq!(code, Some("backup_space"), "{values:?}");
+        assert_eq!(values["unchanged"], "yes");
+        assert!(values["need"].as_str().unwrap().parse::<u64>().unwrap() > 0);
         assert_eq!(rig.store().all("messages").len(), 1);
     }
 

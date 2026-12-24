@@ -10,8 +10,9 @@ use std::sync::LazyLock;
 
 const QUICK_MOST: f64 = 3.5;
 const OPTIONS_SHOWN: usize = 40;
-const WRONG_POSTING: &str = "That posting isn't one of this person's company's postings.";
-const CLOSED_POSTING: &str =
+pub(super) const WRONG_POSTING: &str =
+    "That posting isn't one of this person's company's postings.";
+pub(super) const CLOSED_POSTING: &str =
     "That job is closed: it's no longer in the company's hiring system. Choose another one.";
 
 pub(super) type Failure = (u16, String);

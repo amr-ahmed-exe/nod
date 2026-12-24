@@ -17,9 +17,17 @@ fn view(installed: Option<&backup::Installed>) -> Value {
         "enabled": backup::enabled(&folder),
         "running": backup::running(),
         "backups": backup::list(&folder),
-        "failure": state["failure"],
-        "restore": state["restore"],
+        "failure": explained(state["failure"].clone()),
+        "restore": explained(state["restore"].clone()),
     })
+}
+
+fn explained(mut note: Value) -> Value {
+    if let Some((code, values)) = note["message"].as_str().map(backup::explain) {
+        note["code"] = json!(code);
+        note["values"] = json!(values);
+    }
+    note
 }
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
@@ -64,6 +72,10 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     };
     Some(match done {
         Ok(()) => Reply::ok(view(Some(installed))),
-        Err(message) => Reply::error(500, message),
+        Err(message) => {
+            let mut body = explained(json!({ "message": message }));
+            body["error"] = json!(message);
+            Reply::json(500, body)
+        }
     })
 }

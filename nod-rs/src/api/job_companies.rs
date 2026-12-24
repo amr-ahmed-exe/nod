@@ -18,7 +18,7 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
 }
 
-type Change = fn(&Store, &str, Value, &str) -> Result<(), (u16, String)>;
+type Change = fn(&Store, &str, Value, &str) -> Result<(), Box<Reply>>;
 
 fn change(ctx: &Ctx, id: &str, field: &str, run: Change) -> Reply {
     let value = ctx
@@ -33,17 +33,21 @@ fn change(ctx: &Ctx, id: &str, field: &str, run: Change) -> Reply {
     let _people = super::job_helper::write_lock();
     let _postings = import_guard();
     let Some(company) = jobs::owned_get(ctx.store, "job_companies", ctx.owner, id) else {
-        return Reply::error(404, "Company not found.");
+        return gone_company();
     };
-    if let Err((status, error)) = run(ctx.store, ctx.owner, company, value) {
-        return Reply::error(status, error);
+    if let Err(reply) = run(ctx.store, ctx.owner, company, value) {
+        return *reply;
     }
     ctx.live.notify("jobs");
     ctx.refresh();
     match jobs::company_detail(ctx.store, ctx.owner, id) {
         Some(detail) => Reply::ok(detail),
-        None => Reply::error(404, "Company not found."),
+        None => gone_company(),
     }
+}
+
+fn gone_company() -> Reply {
+    jobs::refused((404, "Company not found.".to_string()))
 }
 
 fn list(company: &Value, key: &str) -> Vec<Value> {
@@ -177,23 +181,29 @@ pub(super) fn join(store: &Store, owner: &str, name: &str, page: Option<&str>) -
     Some(id)
 }
 
-fn merge(store: &Store, owner: &str, mut keep: Value, from: &str) -> Result<(), (u16, String)> {
-    let failed = |error: String| (500, error);
+fn merge(store: &Store, owner: &str, mut keep: Value, from: &str) -> Result<(), Box<Reply>> {
+    let failed = |error: String| Box::new(Reply::error(500, error));
     let id = text(&keep, "id");
     if id == from {
-        return Err((400, "Choose another company to merge with.".to_string()));
+        return Err(Box::new(Reply::coded(
+            400,
+            "job_merge_same",
+            "Choose another company to merge with.",
+        )));
     }
     let Some(gone) = jobs::owned_get(store, "job_companies", owner, from) else {
-        return Err((404, "Company not found.".to_string()));
+        return Err(gone_company().into());
     };
     if jobs::apply_chat_busy(store, owner, &gone) {
-        return Err((
+        let name = text(&gone, "name");
+        return Err(Box::new(Reply::json(
             409,
-            format!(
-                "{} has an open apply chat, so keep that one: open it and merge the other into it.",
-                text(&gone, "name")
-            ),
-        ));
+            json!({
+                "error": format!("{name} has an open apply chat, so keep that one: open it and merge the other into it."),
+                "code": "job_merge_apply_chat",
+                "values": { "name": name }
+            }),
+        )));
     }
     for collection in ["job_people", "job_postings", "job_events"] {
         for mut doc in jobs::owned_docs(store, collection, owner) {
@@ -271,15 +281,16 @@ fn keep_apart(
     _owner: &str,
     mut company: Value,
     name: &str,
-) -> Result<(), (u16, String)> {
+) -> Result<(), Box<Reply>> {
     let (other, kept): (Vec<Value>, Vec<Value>) = list(&company, "aliases")
         .into_iter()
         .partition(|alias| text(alias, "name") == name);
     if other.is_empty() {
-        return Err((
+        return Err(Box::new(Reply::coded(
             404,
-            "This company has no such other name. Reload the page.".to_string(),
-        ));
+            "job_no_such_name",
+            "This company has no such other name. Reload the page.",
+        )));
     }
     let mut apart = list(&company, "apart");
     for alias in &other {
@@ -296,5 +307,5 @@ fn keep_apart(
     let id = text(&company, "id");
     store
         .put("job_companies", &id, &company)
-        .map_err(|error| (500, error))
+        .map_err(|error| Box::new(Reply::error(500, error)))
 }

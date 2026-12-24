@@ -11,6 +11,7 @@ export class ApiError extends Error {
     readonly step?: string,
     readonly workspaces?: ModelWorkspace[],
     readonly code?: string,
+    readonly values?: Record<string, string>,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -175,18 +176,14 @@ export async function responseError(response: Response, signal?: AbortSignal) {
     step?: unknown;
     workspaces?: unknown;
     code?: unknown;
+    values?: Record<string, string>;
   } | null;
   signal?.throwIfAborted();
   const workspaces =
     Array.isArray(body?.workspaces) &&
     body.workspaces.every(
-      (workspace: unknown): workspace is ModelWorkspace =>
-        typeof workspace === 'object' &&
-        workspace !== null &&
-        'id' in workspace &&
-        typeof workspace.id === 'string' &&
-        'name' in workspace &&
-        typeof workspace.name === 'string',
+      (workspace: Partial<ModelWorkspace> | null): workspace is ModelWorkspace =>
+        typeof workspace?.id === 'string' && typeof workspace.name === 'string',
     )
       ? body.workspaces.map(({ id, name }) => ({ id, name }))
       : undefined;
@@ -199,6 +196,7 @@ export async function responseError(response: Response, signal?: AbortSignal) {
     typeof body?.step === 'string' ? body.step : undefined,
     workspaces,
     typeof body?.code === 'string' ? body.code : undefined,
+    body?.values,
   );
 }
 
