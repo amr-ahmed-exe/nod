@@ -18,7 +18,7 @@ This page sets out who Nod trusts with what, which rules the server enforces, an
 | Workspace  | Run commands and hold files                                     | The thread's workspace files; no host files and no provider keys |
 | Website    | Receive what is submitted to its origin                         | The values Nod typed on it                                       |
 
-Nod's Rust server does not call a separate safety classifier. A browser mutation waits for your explicit approval of its exact arguments. Workspace shell commands run only when your latest message asks for that exact command. A connected app tool runs without a card only when its name reads as a read, and never when the server marks it as changing or destructive.
+Fixed rules decide what needs a card. The [optional approval check](/trust/approvals/#fewer-approval-cards), off by default, can skip the card of some connected-app actions you asked for in your own words. A browser mutation waits for your explicit approval of its exact arguments. Workspace shell commands run only when your latest message asks for that exact command. A connected app tool runs without a card only when its name reads as a read, and never when the server marks it as changing or destructive, unless that optional check is on.
 
 ## Trust boundaries
 
