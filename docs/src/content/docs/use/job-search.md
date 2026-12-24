@@ -18,7 +18,19 @@ Ask Nod to look for roles, or add sources on the **Sources** tab. Nod reads only
 
 Every address goes through the same guard as the browser and web tools: private, local and internal addresses are refused, and the reply keeps its size and time limits. A posting seen twice, by link or by company, title and place, is merged and keeps each source. Nod tracks the company of each posting; placeholder names such as "Confidential" are not tracked.
 
+The scan settings Nod writes for `career-ops` keep a title with one of your target roles or a looser form of it, such as `DevOps` for a DevOps engineer. When your profile has regions, they keep a place that names one of them, a main city of its country such as Cairo, a wider area such as EMEA, or remote work open to everyone.
+
 Postings start as **new**. Nod can score them from 0 to 5, summarize them and mark them shortlisted or skipped. Marking one **applied** takes the owner's own work or the company's apply chat.
+
+## The job each person is asked about
+
+When a person is logged as invited, Nod saves the job or programme you will ask them about. It is your choice for that company when you made one. Otherwise it is Nod's guess: the programme your profile names at that company, otherwise the company's best open posting that scores 3 or more, otherwise your only programme or your only target role. When none of these fits, nothing is saved.
+
+On the Jobs page, **Ask them about** on a person and **Invite people here for** on a company change it, and so does telling Nod in chat. A choice for a company also moves the people there who are invited or accepted and whom you didn't choose for yourself. The person's card says when Nod picked it, when the posting was skipped or deleted, when Nod only had a quick look at it or it scored below 3, and when the message doesn't name it.
+
+The referral message asks about that job. Choosing another one on the person's card makes the message again and replaces your edits. A choice for the whole company, a choice made in chat or by a helper, and a changed template leave a message you edited. When Nod adjusts a message, it can't drop the name of the company or of the job or programme. When it can't make a message again, because a value is missing, the old one stays and says what it needs.
+
+A profile programme can name the company that runs it, as in `Graduate Programme @ Example Corp: Data, Cloud`. Messages to people there ask about the programme, and messages to people anywhere else about the job Nod found at their company. People saved by an older version get their job when Nod next starts if it can tell which one it was, and otherwise when their message is made.
 
 ## Apply to a company
 
@@ -65,7 +77,7 @@ Nod saves a tailored CV PDF for a posting in work you started, or in that compan
 
 ## Browser helper
 
-A browser helper is a companion extension you install separately; it isn't part of Nod. Once paired it can log the invites you send, show who accepted with the prepared message, fetch your main CV as a PDF, pair a profile with its member id and mark people asked. Its records are untrusted data: a helper can add or update people and statuses on the Jobs page, but it can't send a message, apply anywhere or approve anything for you.
+A browser helper is a companion extension you install separately; it isn't part of Nod. Once paired it can log the invites you send, show who accepted with the prepared message, fetch your main CV as a PDF, pair a profile with its member id, mark people asked and choose which job or programme a person, or the new invites at a company, are asked about. Its records are untrusted data: a helper can add or update people and statuses on the Jobs page, but it can't send a message, apply anywhere or approve anything for you.
 
 - **Pairing.** On the **Helper** tab choose **Pair a helper** to get a one-time code that lasts 10 minutes and allows 5 wrong tries. Run the helper's pairing script. It proves it knows the code without sending it, and Nod sends the helper's key back encrypted under the code. The code is held only in memory, never saved; a plain-text code left by an older version is deleted. The helper's key is saved only sealed (AES-256-GCM) under a secret in the file `job-helper.key` in Nod's data folder, which is never in the database, so a copy of the database alone cannot sign a helper request. Records saved by an older version are sealed the next time the helper is used or listed; if the key file is lost, pair the helper again.
 - **Requests.** Every request is signed and encrypted with the helper's key, carries the time (a minute of clock difference is refused) and can be used once, so a copy of it is refused. Replies are signed and encrypted the same way. Requests must come from the paired extension, to `127.0.0.1` by that address, and skip the desktop key only for these routes.

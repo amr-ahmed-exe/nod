@@ -17,7 +17,7 @@ A chat that starts with "Convert the CV I just added for job search" has the CV 
    - `name`: the name the owner uses in messages;
    - `intro`: one short line, as they'd introduce themselves in a referral request, such as "a data analyst with three years in retail";
    - `location`, `links` (LinkedIn, GitHub, portfolio as written on the CV) and `languages`;
-   - `targetRoles`: two to five likely roles that follow from the CV;
+   - `targetRoles`: three to six job titles that follow from the CV, with the other names employers use for the same work, such as Site Reliability Engineer and Platform Engineer next to DevOps Engineer. A scan keeps only postings whose title matches one of them;
    - leave `regions`, `programmes`, `workAuthorization` and `languageRule` empty unless the CV or the owner states them.
 7. Run `jobs sync`, then `career-ops doctor`. Its warnings about files Nod doesn't use, such as the tracker or a Playwright MCP, are fine.
 8. Tell the owner in two or three lines: the CV is ready, what the profile says, and that they can edit both on the Jobs page.
@@ -47,4 +47,4 @@ When the owner asks to use another CV, call `jobs cv_main {label}` (or `{id}` fr
 
 ## Change the profile
 
-When the owner tells you something for the job profile (a region, a programme and its tracks, how many invites a day), call `jobs profile_update` with only those fields. `noLuck` holds how many days without an accepted invite (`noAcceptDays`) or a reply (`noReplyDays`) count as no luck at a company. A change to `inviteLimits` or `noLuck` runs only when the owner's words ask for it; otherwise Nod asks them to approve it. Never change these on your own initiative.
+When the owner tells you something for the job profile (a region, a programme and its tracks, how many invites a day), call `jobs profile_update` with only those fields. Each entry of `programmes` is `{name, company?, tracks}`: `company` is where the programme runs, so ask for it when the owner doesn't say. Messages to people at other companies name the job there instead. `noLuck` holds how many days without an accepted invite (`noAcceptDays`) or a reply (`noReplyDays`) count as no luck at a company. A change to `inviteLimits` or `noLuck` runs only when the owner's words ask for it; otherwise Nod asks them to approve it. Never change these on your own initiative.

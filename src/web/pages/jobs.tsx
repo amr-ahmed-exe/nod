@@ -520,9 +520,10 @@ function toForm(profile: JobProfile): ProfileForm {
       .map(([country, language]) => `${country} = ${language}`)
       .join('\n'),
     programmes: profile.programmes
-      .map((entry) =>
-        entry.tracks.length ? `${entry.name}: ${entry.tracks.join(', ')}` : entry.name,
-      )
+      .map(({ name, company, tracks }) => {
+        const programme = company ? `${name} @ ${company}` : name;
+        return tracks.length ? `${programme}: ${tracks.join(', ')}` : programme;
+      })
       .join('\n'),
     workAuthorization: profile.workAuthorization,
     links: profile.links.map((entry) => `${entry.label}: ${entry.url}`).join('\n'),
@@ -560,9 +561,11 @@ function fromForm(form: ProfileForm, applyLimits: JobProfile['applyLimits']): Jo
       ),
     },
     programmes: lines(form.programmes).map((line) => {
-      const [name, tracks] = split(line, /:\s*/);
+      const [programme, tracks] = split(line, /:\s*/);
+      const [name, company] = split(programme!, /\s+@\s*/);
       return {
         name: name!,
+        ...(company ? { company } : {}),
         tracks: tracks
           ? tracks
               .split(',')

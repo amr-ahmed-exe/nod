@@ -136,13 +136,13 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
         </h2>
         {posting.score !== null && (
           <span
-            className="jobs-badge jobs-badge-main"
+            className={`jobs-badge${posting.scoreKind === 'full' ? ' jobs-badge-main' : ''}`}
             title={
-              posting.scoreKind === 'full' ? uiText('jobs.full_score') : uiText('jobs.short_check')
+              posting.scoreKind === 'full' ? uiText('jobs.full_read') : uiText('jobs.quick_read')
             }
           >
             {posting.score.toFixed(1)}
-            {posting.scoreKind === 'full' ? uiText('jobs.full_mark') : ''}
+            {posting.scoreKind === 'full' ? '' : uiText('jobs.quick_mark')}
           </span>
         )}
         {posting.status !== 'new' && (

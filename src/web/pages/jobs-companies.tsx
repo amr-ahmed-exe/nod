@@ -8,6 +8,8 @@ import {
   type JobCompanyView,
   type JobNoLuckResult,
   type JobDraft,
+  type JobOpeningChoice,
+  type JobOpeningOption,
   type JobOutcomeLabel,
   type JobPerson,
   type JobPersonStatus,
@@ -24,6 +26,7 @@ import { copyContent } from '../lib/clipboard';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { languageName, textDirection } from './jobs-language';
+import { OpeningSelect, openingHint } from './jobs-opening';
 import { PostingCard } from './jobs-postings';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
@@ -486,10 +489,12 @@ function missingText(missing: string[]) {
 
 function PersonCard({
   person,
+  openings,
   languages,
   onChanged,
 }: {
   person: JobPerson;
+  openings: JobOpeningOption[];
   languages: string[];
   onChanged(): void;
 }) {
@@ -514,6 +519,12 @@ function PersonCard({
     send(`/api/jobs/people/${person.id}`, 'PATCH', { status, revision: person.revision });
   const follow = (state: 'done' | 'dismissed') =>
     send(`/api/jobs/people/${person.id}/follow-up`, 'PUT', { state });
+  const ask = (opening: JobOpeningChoice | null) => {
+    if (opening)
+      void send(`/api/jobs/people/${person.id}`, 'PATCH', { opening, revision: person.revision });
+  };
+  const unasked = person.status === 'invited' || person.status === 'accepted';
+  const hint = unasked ? openingHint(person) : '';
   return (
     <article className="saved-plan jobs-person">
       <div className="saved-plan-title">
@@ -529,8 +540,23 @@ function PersonCard({
         <p className="jobs-meta">
           {statusLabels[person.status]}{' '}
           <time dateTime={person.statusAt}>{formatDateTime(person.statusAt, format)}</time>
+          {!unasked &&
+            person.opening &&
+            uiText('jobs.about_opening', { name: person.opening.name })}
         </p>
       )}
+      {unasked && (
+        <div className="jobs-actions">
+          <OpeningSelect
+            label={uiText('jobs.ask_about')}
+            opening={person.opening}
+            openings={openings}
+            disabled={busy}
+            onChoose={ask}
+          />
+        </div>
+      )}
+      {hint && <p className="jobs-meta">{hint}</p>}
       <div className="jobs-actions jobs-person-actions">
         <Button
           size="sm"
@@ -709,6 +735,22 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
       refresh();
     }
   };
+  const choosePosition = async (opening: JobOpeningChoice | null) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await api<JobCompanyView>(`${path}/opening`, {
+        method: 'PUT',
+        body: JSON.stringify({ opening }),
+      });
+      data.update(() => result);
+    } catch (cause) {
+      setMessage({ kind: 'error', text: errorMessage(cause) });
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
   const back = (
     <div>
       <Button size="sm" variant="ghost" onClick={onBack}>
@@ -776,6 +818,16 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
         </p>
         {!company.noLuck.value && <p className="jobs-meta">{waveText(company.waves, format)}</p>}
         <p className="jobs-meta">{invitesText(company.waves)}</p>
+        <div className="jobs-actions">
+          <OpeningSelect
+            label={uiText('jobs.invite_for')}
+            opening={company.opening}
+            openings={company.openings}
+            automatic
+            disabled={busy}
+            onChoose={(opening) => void choosePosition(opening)}
+          />
+        </div>
         <label className="jobs-tick">
           <Checkbox
             checked={ticked}
@@ -826,6 +878,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
               <PersonCard
                 key={person.id}
                 person={person}
+                openings={company.openings}
                 languages={languages}
                 onChanged={refresh}
               />
