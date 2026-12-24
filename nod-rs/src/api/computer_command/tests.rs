@@ -274,7 +274,7 @@ fn a_card_runs_exactly_the_approved_text_once() {
         preview.contains(command) && preview.contains(&rig.work.display().to_string()),
         "{preview}"
     );
-    assert!(ran.outside && !ran.private);
+    assert!(ran.outside && ran.private);
     assert_eq!(ran.body["exitCode"], 0, "{}", ran.body);
     assert!(
         ran.body["output"]
