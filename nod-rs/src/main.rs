@@ -231,7 +231,7 @@ mod desktop_app {
         NotifyReply(String),
         TrayCheckUpdates,
         TrayRestartToUpdate,
-        QuitApp,
+        QuitApp { apply_update: bool },
     }
 
     static WINDOW_MAXIMIZED: AtomicBool = AtomicBool::new(false);
@@ -359,34 +359,69 @@ mod desktop_app {
 
     const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(180);
 
-    fn shut_down_and_exit(
-        runtime: &Arc<runtime::RuntimeManager>,
-        tray: &Arc<Option<tray::TrayController>>,
-    ) {
-        static STARTED: AtomicBool = AtomicBool::new(false);
-        if STARTED.swap(true, Ordering::SeqCst) {
-            return;
+    static QUITTING: AtomicBool = AtomicBool::new(false);
+    const SESSION_END_PATIENCE: Duration = Duration::from_secs(2);
+
+    #[derive(Clone)]
+    struct Exit {
+        runtime: Arc<runtime::RuntimeManager>,
+        tray: Arc<Option<tray::TrayController>>,
+        updater: Arc<updater::UpdateManager>,
+        store: Arc<db::Store>,
+    }
+
+    impl Exit {
+        fn can_update(&self) -> bool {
+            !self.runtime.updating_images() && !api::reply_running(&self.store)
         }
-        thread::spawn(|| {
-            thread::sleep(SHUTDOWN_DEADLINE);
-            crate::database::stop();
-            std::process::exit(0);
-        });
-        let runtime = Arc::clone(runtime);
-        let tray = Arc::clone(tray);
-        thread::spawn(move || {
-            if let Err(error) = runtime.stop() {
-                eprintln!(
-                    "Nod quit without stopping its private computer: {}",
-                    error.message
-                );
+
+        fn apply_update(&self, moment: updater::Moment) {
+            if let Ok(program) = std::env::current_exe() {
+                self.updater.apply_on_exit(&program, moment);
             }
-            crate::database::stop();
-            if let Some(t) = tray.as_ref() {
-                t.shutdown();
+        }
+
+        fn quit(&self, apply_update: bool) {
+            if QUITTING.swap(true, Ordering::SeqCst) {
+                return;
             }
-            std::process::exit(0);
-        });
+            thread::spawn(|| {
+                thread::sleep(SHUTDOWN_DEADLINE);
+                let _replaced = updater::REPLACING.lock();
+                crate::database::stop();
+                std::process::exit(0);
+            });
+            let exit = self.clone();
+            thread::spawn(move || {
+                let apply_update = apply_update && exit.can_update();
+                if let Err(error) = exit.runtime.stop() {
+                    eprintln!(
+                        "Nod quit without stopping its private computer: {}",
+                        error.message
+                    );
+                }
+                if apply_update {
+                    exit.apply_update(updater::Moment::Quit);
+                }
+                crate::database::stop();
+                if let Some(t) = exit.tray.as_ref() {
+                    t.shutdown();
+                }
+                std::process::exit(0);
+            });
+        }
+
+        fn session_ending(&self) {
+            if !QUITTING.swap(true, Ordering::SeqCst) {
+                let (answer, idle) = std::sync::mpsc::channel();
+                let exit = self.clone();
+                thread::spawn(move || answer.send(exit.can_update()));
+                if idle.recv_timeout(SESSION_END_PATIENCE) == Ok(true) {
+                    self.apply_update(updater::Moment::Shutdown);
+                }
+            }
+            drop(updater::REPLACING.lock());
+        }
     }
 
     fn origin_of(url: &str) -> Option<(String, String)> {
@@ -465,16 +500,24 @@ mod desktop_app {
                     &[("NOD_RESTART_EXE", &exe)],
                 ) {
                     Ok(()) => {
-                        let _ = proxy.send_event(BridgeEvent::QuitApp);
+                        let _ = proxy.send_event(BridgeEvent::QuitApp {
+                            apply_update: false,
+                        });
                     }
                     Err(error) => eprintln!("Nod could not restart to restore: {error}"),
                 }
             }),
         );
         let before_update = source.clone();
-        updater.set_before_apply(Box::new(move || {
-            if backup::enabled(&before_update.folder()) {
+        updater.set_before_apply(Box::new(move |moment| {
+            let folder = before_update.folder();
+            if !backup::enabled(&folder) {
+                return;
+            }
+            if moment != updater::Moment::Shutdown {
                 let _ = backup::run(&before_update, "update");
+            } else if let Err(error) = backup::defer_update_backup(&folder) {
+                eprintln!("Nod could not plan the backup for its next start: {error}");
             }
         }));
         let store = Arc::clone(store);
@@ -516,6 +559,7 @@ mod desktop_app {
             let url = crate::database::start().map_err(std::io::Error::other)?;
             if cfg!(windows) {
                 let source = backup::Source::new(url.clone());
+                backup::run_deferred(&source);
                 backup::apply_pending(&source);
                 backups = Some(source);
             }
@@ -556,7 +600,10 @@ mod desktop_app {
                 tray::TrayAction::ShowWindow => BridgeEvent::ShowWindow,
                 tray::TrayAction::CheckForUpdates => BridgeEvent::TrayCheckUpdates,
                 tray::TrayAction::RestartToUpdate => BridgeEvent::TrayRestartToUpdate,
-                tray::TrayAction::Quit => BridgeEvent::QuitApp,
+                tray::TrayAction::Quit => BridgeEvent::QuitApp { apply_update: true },
+                tray::TrayAction::Close => BridgeEvent::QuitApp {
+                    apply_update: false,
+                },
             };
             let _ = tray_proxy.send_event(ev);
         }));
@@ -845,6 +892,12 @@ mod desktop_app {
         let shutdown_runtime = Arc::clone(&server.runtime);
         let loop_tray = Arc::clone(&tray);
         let loop_updater = Arc::clone(&updater);
+        let exit = Exit {
+            runtime: Arc::clone(&server.runtime),
+            tray: Arc::clone(&tray),
+            updater: Arc::clone(&updater),
+            store: Arc::clone(&server.store),
+        };
         let loop_proxy = proxy.clone();
         let main_origin = server.origin.clone();
         let loop_setup_flag = Arc::clone(&in_setup_view);
@@ -857,11 +910,9 @@ mod desktop_app {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if loop_tray.is_some() {
-                    window.set_visible(false);
-                } else {
-                    window.set_visible(false);
-                    shut_down_and_exit(&shutdown_runtime, &loop_tray);
+                window.set_visible(false);
+                if loop_tray.is_none() {
+                    exit.quit(true);
                 }
             }
             Event::WindowEvent {
@@ -889,11 +940,9 @@ mod desktop_app {
                     let _ = webview.evaluate_script(&js);
                 }
                 WindowCommand::Close => {
-                    if loop_tray.is_some() {
-                        window.set_visible(false);
-                    } else {
-                        window.set_visible(false);
-                        shut_down_and_exit(&shutdown_runtime, &loop_tray);
+                    window.set_visible(false);
+                    if loop_tray.is_none() {
+                        exit.quit(true);
                     }
                 }
                 WindowCommand::Drag => {
@@ -926,17 +975,20 @@ mod desktop_app {
                 let proxy = loop_proxy.clone();
                 thread::spawn(move || {
                     let next = if updater.restart_and_apply().is_ok() {
-                        BridgeEvent::QuitApp
+                        BridgeEvent::QuitApp {
+                            apply_update: false,
+                        }
                     } else {
                         BridgeEvent::ShowWindow
                     };
                     let _ = proxy.send_event(next);
                 });
             }
-            Event::UserEvent(BridgeEvent::QuitApp) => {
+            Event::UserEvent(BridgeEvent::QuitApp { apply_update }) => {
                 window.set_visible(false);
-                shut_down_and_exit(&shutdown_runtime, &loop_tray);
+                exit.quit(apply_update);
             }
+            Event::LoopDestroyed => exit.session_ending(),
             Event::UserEvent(BridgeEvent::SetDarkChrome(is_dark)) => {
                 #[cfg(target_os = "windows")]
                 {
@@ -1157,7 +1209,9 @@ mod desktop_app {
                         ("NOD_RESET_EXE", &exe),
                     ],
                 )?;
-                let _ = proxy.send_event(BridgeEvent::QuitApp);
+                let _ = proxy.send_event(BridgeEvent::QuitApp {
+                    apply_update: false,
+                });
                 Ok(json!({ "ok": true }))
             }
             "desktop:get-chat-cursor" => {
@@ -1290,7 +1344,9 @@ mod desktop_app {
                 let id = args.first().and_then(Value::as_u64).unwrap_or(0);
                 if updater.is_restart_failure(id) {
                     updater.restart_and_apply()?;
-                    let _ = proxy.send_event(BridgeEvent::QuitApp);
+                    let _ = proxy.send_event(BridgeEvent::QuitApp {
+                        apply_update: false,
+                    });
                     Ok(updater.status_json())
                 } else {
                     Ok(updater.retry(id))
@@ -1302,7 +1358,9 @@ mod desktop_app {
             }
             "desktop:update-restart" => {
                 updater.restart_and_apply()?;
-                let _ = proxy.send_event(BridgeEvent::QuitApp);
+                let _ = proxy.send_event(BridgeEvent::QuitApp {
+                    apply_update: false,
+                });
                 Ok(json!({ "ok": true }))
             }
             "desktop:file" => {
