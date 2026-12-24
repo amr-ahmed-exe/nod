@@ -15,6 +15,7 @@ Chat can hand long read-only work to a task with the `task` tool. A task has its
 - A task ends with plain text, which becomes its result. A task that ends with nothing is asked once for its result; if it is still empty the turn is marked failed.
 - While a task has a turn queued or running, the chat message that started it, the messages forwarded to it and its first message stay out of the conversation context that schedules and other tasks load. They return when the task's turn ends.
 - A task result, a progress message and a failure notice also go to the chat app you wrote from last, like schedule results.
+- When the request that hands over the work has already read private or outside content, such as a mail or a web page, the task starts with the same marks, so it doesn't follow links it finds on pages. A reply you send to a task carries the marks the same way. What earlier requests read isn't carried.
 - Up to 12 tasks can be open and 3 run at once. A turn left queued or running when Nod closed is marked failed on the next start and never re-run on its own.
 - A reply you send to a task is added to its brief. When the brief passes 8,000 characters, the middle is left out with a note, and the start and the newest replies stay.
 

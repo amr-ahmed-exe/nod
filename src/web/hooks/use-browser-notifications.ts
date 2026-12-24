@@ -13,7 +13,11 @@ import { desktopSettingsAvailable, type DesktopWindow } from '../lib/desktop';
 import { sessionStore } from '../lib/session';
 import { usePageData } from './use-page-data';
 
+let desktopReplyAt = 0;
+
 function notifyDesktopReply() {
+  if (Date.now() - desktopReplyAt < 3_000) return;
+  desktopReplyAt = Date.now();
   void (window as DesktopWindow).nodDesktop
     ?.notifyReply?.(uiText('settings.nod_has'))
     .catch(() => {});

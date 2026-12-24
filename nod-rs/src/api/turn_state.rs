@@ -381,6 +381,31 @@ pub fn carry_reads(store: &Store, from: &str, to: &str) {
     }
 }
 
+pub fn hand_over_reads(
+    store: &Store,
+    thread: &str,
+    turn_id: &str,
+    task: &str,
+    turn: Option<&mut Value>,
+) {
+    let private = private_reads(store, thread, turn_id).this_request;
+    let outside = request_read_outside(store, thread, turn_id);
+    if private {
+        stamp_chat(store, task, "privateFirstAt", Some("privateLastAt"));
+    }
+    if outside {
+        stamp_chat(store, task, "outsideAt", None);
+    }
+    if let Some(turn) = turn {
+        if private {
+            turn["readPrivate"] = json!(true);
+        }
+        if outside {
+            turn["readOutside"] = json!(true);
+        }
+    }
+}
+
 pub struct PrivateReads {
     pub earlier_request: bool,
     pub this_request: bool,
