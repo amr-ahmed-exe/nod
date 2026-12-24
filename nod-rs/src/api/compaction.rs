@@ -8,12 +8,12 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 const SUMMARIES: &str = "chat_summaries";
-const LARGEST_HISTORY_TOKENS: u64 = 100_000;
+const LARGEST_HISTORY_TOKENS: u64 = 48_000;
 const SMALLEST_HISTORY_TOKENS: u64 = 4_000;
 const UNKNOWN_WINDOW: u64 = 64_000;
 const PROMPT_TOKENS: u64 = 40_000;
 const SUMMARY_MESSAGE_CHARS: usize = 12_000;
-const MOST_MESSAGES: usize = 160;
+const MOST_MESSAGES: usize = 100;
 const SUMMARY_INPUT_TOKENS: u64 = 60_000;
 const SUMMARY_CHARS: usize = 8_000;
 const OWNER_MESSAGE_CHARS: usize = 300;
@@ -195,6 +195,12 @@ fn earlier(store: &Store, record: &Value, rows: &[Row], start: usize) -> String 
         if summarized < start {
             header.push_str(" Some messages after it are not shown either.");
         }
+        let skipped = record["skipped"].as_u64().unwrap_or(0);
+        if skipped > 0 {
+            header.push_str(&format!(
+                " {skipped} older messages did not fit into a summary request, so the summary does not cover them; only the owner's messages and the action record below speak for them, in part."
+            ));
+        }
         header
     };
     [
@@ -269,6 +275,7 @@ fn clipped(body: &str, limit: u64) -> String {
 
 struct Job {
     previous: String,
+    skipped: usize,
     summarized: usize,
     from: usize,
     to: usize,
@@ -296,10 +303,10 @@ fn job(store: &Store, thread: &str, rows: &[Row], limit: u64) -> Option<Job> {
         }
         from -= 1;
     }
+    let record = record.unwrap_or_default();
     Some(Job {
-        previous: record
-            .map(|record| text(&record, "summary"))
-            .unwrap_or_default(),
+        previous: text(&record, "summary"),
+        skipped: record["skipped"].as_u64().unwrap_or(0) as usize + from - summarized,
         summarized,
         from,
         to,
@@ -344,6 +351,7 @@ fn summarize(
             "through": through,
             "summarized": through,
             "summary": summary,
+            "skipped": job.skipped,
             "at": iso_now()
         }),
     )?;
@@ -586,6 +594,29 @@ mod tests {
         let restart = json!({ "chatRestartedAt": "2026-01-01T23:00:00.000Z" });
         super::super::chat::set_thread_meta(&store, "t", restart);
         assert!(history_of(&store, "t").is_empty());
+    }
+
+    #[test]
+    fn messages_that_miss_the_summary_request_are_still_recorded_and_named() {
+        let store = Store::open_in_memory().unwrap();
+        say(&store, "t", 0, "user", "Keep it private");
+        say(&store, "t", 1, "assistant", "Sent.");
+        ran(
+            &store,
+            "t-turn-000",
+            "mcp__mail__SEND",
+            json!({ "to": "alex@example.com" }),
+            json!({ "ok": true }),
+        );
+        talk(&store, "t", 2, 200);
+        shorten(&store, "t");
+        let block = history_of(&store, "t")[0].1.clone();
+        assert!(block.contains("older messages did not fit"), "{block}");
+        assert!(block.contains("- Keep it private"), "{block}");
+        assert!(
+            block.contains("mcp__mail__SEND(to=alex@example.com) -> ok"),
+            "{block}"
+        );
     }
 
     #[test]
