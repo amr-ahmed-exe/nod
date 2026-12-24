@@ -5187,11 +5187,6 @@ where
                 stopped: &stopped,
             },
             step,
-            &|address| {
-                address_rules
-                    .unknown(read_private.get(), vec![address.to_string()])
-                    .is_none()
-            },
         );
         if decided.read_private && !read_private.replace(true) {
             super::turn_state::mark_read_private(store, thread, turn_id);
@@ -9078,14 +9073,14 @@ mod tests {
     }
 
     #[test]
-    fn opencode_fetches_without_a_card_only_what_its_own_results_showed() {
+    fn opencode_results_let_nods_browser_open_them_while_its_own_fetch_still_asks() {
         let _fake = crate::opencode::test_support::fake();
         let store = Arc::new(Store::open_in_memory().unwrap());
         crate::api::seed(&store);
         crate::opencode::test_support::connect(&store);
         crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "program-chat");
         let live = Arc::new(Live::default());
-        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        let (runtime, _) = scripted_browser(&live);
         let mut query = std::collections::HashMap::new();
         query.insert("botId".to_string(), bots::MAIN_BOT_ID.to_string());
         let run = |turn: &str, read_private: bool| {
@@ -9105,7 +9100,9 @@ mod tests {
                     let mut asked = Vec::new();
                     while !done.load(std::sync::atomic::Ordering::SeqCst) {
                         for card in store.all("approvals") {
-                            if text(&card, "status") != "pending" {
+                            if text(&card, "kind") != crate::api::opencode_step::KIND
+                                || text(&card, "status") != "pending"
+                            {
                                 continue;
                             }
                             let preview = text(&card, "preview");
@@ -9155,27 +9152,21 @@ mod tests {
                 (asked.join().unwrap(), said)
             })
         };
-        let fetched = |asked: &[String], name: &str| {
-            asked
-                .iter()
-                .any(|preview| preview.ends_with(&format!("https://pages.nod-fixture.dev/{name}")))
-        };
-
         let (asked, said) = run("open-turn", false);
+        assert_eq!(asked.len(), 4, "{asked:?}");
         assert!(
-            said.contains("once reject once once once once once"),
+            asked[3].ends_with("https://pages.nod-fixture.dev/result"),
+            "{asked:?}"
+        );
+        assert!(
+            said.ends_with(
+                "once reject once once result:open linked:open argued:card refused:card failed:card said:card"
+            ),
             "{said}"
         );
-        for name in ["result", "linked"] {
-            assert!(!fetched(&asked, name), "{name}: {asked:?}");
-        }
-        for name in ["argued", "refused", "failed", "said"] {
-            assert!(fetched(&asked, name), "{name}: {asked:?}");
-        }
 
-        let (asked, _) = run("private-turn", true);
-        assert!(!fetched(&asked, "result"), "{asked:?}");
-        assert!(fetched(&asked, "linked"), "{asked:?}");
+        let (_, said) = run("private-turn", true);
+        assert!(said.contains("result:open linked:card"), "{said}");
     }
 
     #[test]

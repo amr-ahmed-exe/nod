@@ -77,8 +77,8 @@ pub fn folders_note(store: &Store) -> String {
     )
 }
 
-pub fn decide(turn: &Turn<'_>, step: &Step<'_>, known: &dyn Fn(&str) -> bool) -> Decision {
-    let (ruling, read_private, read_outside) = judge(turn, step, known);
+pub fn decide(turn: &Turn<'_>, step: &Step<'_>) -> Decision {
+    let (ruling, read_private, read_outside) = judge(turn, step);
     let verdict = match ruling {
         Ruling::Refuse => Verdict::Refused,
         Ruling::Allow => Verdict::Allowed,
@@ -92,7 +92,7 @@ pub fn decide(turn: &Turn<'_>, step: &Step<'_>, known: &dyn Fn(&str) -> bool) ->
     }
 }
 
-fn judge(turn: &Turn<'_>, step: &Step<'_>, known: &dyn Fn(&str) -> bool) -> (Ruling, bool, bool) {
+fn judge(turn: &Turn<'_>, step: &Step<'_>) -> (Ruling, bool, bool) {
     let say = |key: &str, values: &[(&str, &str)]| {
         owner_language::of_thread(turn.store, turn.thread).say(key, values)
     };
@@ -209,9 +209,6 @@ fn judge(turn: &Turn<'_>, step: &Step<'_>, known: &dyn Fn(&str) -> bool) -> (Rul
                 .is_err()
             {
                 return (Ruling::Refuse, false, false);
-            }
-            if known(url) {
-                return (Ruling::Allow, false, true);
             }
             (
                 ask(
