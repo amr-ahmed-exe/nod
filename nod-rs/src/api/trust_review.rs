@@ -100,12 +100,7 @@ fn stopped(store: &Store, turn_id: &str) -> bool {
 }
 
 pub(super) fn check(store: &Store, live: &Live, proposed: &Proposed) -> Verdict {
-    if !proposed.owner_in_nod
-        || !enabled(store)
-        || always_asks(proposed)
-        || super::turn_state::chat_read_outside(store, proposed.thread)
-        || super::turn_state::chat_read_private(store, proposed.thread)
-    {
+    if !proposed.owner_in_nod || !enabled(store) || always_asks(proposed) {
         return Verdict::Card(None);
     }
     let Some(said) = recent_owner_words(store, proposed.thread, proposed.turn_id) else {

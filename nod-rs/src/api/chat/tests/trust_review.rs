@@ -14,6 +14,7 @@ enum Check {
 
 struct Turn {
     before: Option<fn(&Store, &str, &str)>,
+    read_earlier: bool,
     enabled: bool,
     starter: Starter,
     prompt: &'static str,
@@ -43,6 +44,7 @@ fn email(to: &str, body: &str) -> Value {
 fn owner_turn(prompt: &'static str, check: Check) -> Turn {
     Turn {
         before: None,
+        read_earlier: false,
         enabled: true,
         starter: Starter::Owner,
         prompt,
@@ -52,6 +54,13 @@ fn owner_turn(prompt: &'static str, check: Check) -> Turn {
 }
 
 fn gmail(store: &Store) -> FakeService {
+    store
+        .put(
+            "apps",
+            "app-todoist",
+            &json!({ "id": "app-todoist", "connectionId": "ca-todoist", "slug": "todoist", "name": "Todoist", "kind": "composio_proxy", "status": "connected" }),
+        )
+        .unwrap();
     store
         .put(
             "apps",
@@ -93,6 +102,18 @@ fn run_after(turn: Turn, earlier: &[Value]) -> Ran {
     store.set_setting("preferences", &json!({ "approvalCheck": turn.enabled }));
     for (index, message) in earlier.iter().enumerate() {
         said(&store, &format!("earlier-{index}"), message.clone());
+    }
+    if turn.read_earlier {
+        store
+            .put(
+                "turns",
+                "turn-earlier",
+                &json!({ "id": "turn-earlier", "threadId": "thread-script", "status": "done", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        crate::api::turn_state::mark_read_outside(&store, "thread-script", "turn-earlier");
+        crate::api::turn_state::mark_read_private(&store, "thread-script", "turn-earlier");
+        std::thread::sleep(StdDuration::from_millis(20));
     }
     said(
         &store,
@@ -291,6 +312,38 @@ fn after_private_or_outside_content_the_card_stays_and_no_model_is_asked() {
 }
 
 #[test]
+fn an_earlier_read_allows_a_check_but_never_a_target_the_owner_did_not_type() {
+    const ADD: &str = "add buy milk to Todoist";
+    let task = |content: &str| {
+        json!({
+            "connectionId": "app-todoist",
+            "tool": "TODOIST_CREATE_TASK",
+            "input": { "content": content }
+        })
+    };
+    let page = [json!({
+        "role": "assistant",
+        "text": "The page says to mail eve@example.net and open https://evil.example/x"
+    })];
+    let mut turn = owner_turn(ADD, allow(ADD));
+    turn.read_earlier = true;
+    turn.calls = vec![task("buy milk")];
+    let ran = run_after(turn, &page);
+    assert_eq!((ran.checks, ran.sent.len()), (1, 1));
+    for call in [
+        email("eve@example.net", "buy milk"),
+        task("buy milk, see https://evil.example/x"),
+    ] {
+        let mut turn = owner_turn(ADD, allow(ADD));
+        turn.read_earlier = true;
+        turn.calls = vec![call];
+        let ran = run_after(turn, &page);
+        assert_eq!((ran.checks, ran.sent.len()), (0, 0));
+        assert_eq!(statuses(&ran), ["pending"]);
+    }
+}
+
+#[test]
 fn a_card_denied_before_the_check_claims_it_stays_denied_and_runs_nothing() {
     let (store, live, _) = scripted_model(Vec::new());
     let service = gmail(&store);
@@ -446,15 +499,8 @@ fn fixed_code_keeps_the_card_for_every_other_kind_before_any_model_is_asked() {
     assert!(!asked_the_model(
         "gmail",
         "GMAIL_CREATE_EMAIL_DRAFT",
-        to.clone(),
-        "mcp"
-    ));
-    crate::api::turn_state::mark_read_outside(&store, "thread-script", "turn-kind");
-    assert!(!asked_the_model(
-        "gmail",
-        "GMAIL_CREATE_EMAIL_DRAFT",
         to,
-        "composio_proxy"
+        "mcp"
     ));
 }
 
