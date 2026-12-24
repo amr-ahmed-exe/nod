@@ -85,6 +85,7 @@ Your computer adds your owner key to each request itself, so the key never goes 
 Your computer refuses these requests from a phone:
 
 - Manage phones, browser helpers and messaging channels.
+- See, make or restore [backups](/deploy/desktop-app/#backups).
 - Add or remove model connections and connected apps, or import skills.
 - Open or change the [Vault](/trust/vault/), save a sign-in, or enter a password or payment details. The phone does show when Nod used a saved sign-in, on the **Usage** page.
 - Open the settings pages for [local files](/connect/local-files/) or computer use.

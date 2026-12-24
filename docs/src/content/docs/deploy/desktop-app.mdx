@@ -86,15 +86,44 @@ A self-hosted server uses its own `NOD_AUTH_TOKEN`. That token authorizes a Bear
 | Runtime download and verified manifest | `%APPDATA%\Nod\desktop-runtime\runtime-assets` |
 | Private computer, custom folder        | `<chosen folder>\ext4.vhdx`                    |
 
-Windows file permissions protect the profile. **Remove all data** stops Nod and its private computer, deletes the profile, the private computer disk, runtime downloads and the window's stored data (WebView2 on Windows, WebKitGTK on Linux), then restarts and opens setup. The app stays installed.
+Windows file permissions protect the profile. **Remove all data** stops Nod and its private computer, deletes the profile and its backups, the private computer disk, runtime downloads and the window's stored data (WebView2 on Windows, WebKitGTK on Linux), then restarts and opens setup. The app stays installed.
 
 The profile names the private computer and holds its settings. Keep the profile and the private computer together; copying only one doesn't restore the assistant.
 
-Your installation is the PostgreSQL database, private computer disk, workspace files, browser data, Nod sessions and encrypted settings. Copying only one part isn't a backup.
+The profile, the database and the private computer together make up your installation. Don't delete any of them to fix a problem. Retry first, then [report a bug](/deploy/troubleshooting/#report-a-bug-with-a-diagnostic-report).
 
-:::caution[No tested backup yet]
-There's no supported backup, restore or downgrade. Don't delete the profile, WSL distribution or runtime cache to fix a problem. Retry first, then [report a bug](/deploy/troubleshooting/#report-a-bug-with-a-diagnostic-report).
-:::
+## Backups
+
+The Windows app backs up its own data. **Settings → Privacy & data → Backups** shows the last backup and has **Back up now**, **Open folder** and **Restore**. The folder is `%APPDATA%\Nod\backups`.
+
+- Nod backs up once a night after 3:00, while no reply, task or scheduled run is working. If the PC was off or Nod was closed, it does so a few minutes after the next start. It also backs up right before **Restart to update** replaces the program. A newer `nod-Setup-x64.exe` run over the app doesn't.
+- If the PC goes off during a backup, the unfinished copy is never listed, and Nod makes a new one after the next start.
+- Nod keeps the newest 7. A failed backup never removes an earlier one. Nod checks the free disk space first and tells you once when a backup fails, with the reason.
+- The switch turns the nightly and before-update backups off. **Back up now** and the copy made before a restore still work.
+
+A backup holds the database (chats, memory, profiles, schedules, settings, traces, usage, attached files and Vault entries) and the app's settings and preference files. It doesn't hold:
+
+- files in the private computer, its installed tools and its browser sign-ins;
+- files in Nod's Trash for [local files](/connect/local-files/), which stay on this PC;
+- paired phones and the browser helper's key, which stay on this PC;
+- OpenCode's own copy of its chats, logs and the program itself.
+
+**Secrets.** Saved passwords, cards, model keys, app grants and channel tokens are stored in the backup the same way as in the database, encrypted with Windows DPAPI for your Windows account. No key is written into the folder. Everything else, including your chats, is not encrypted, so treat a copy of the folder as private. The folder is on the same disk as Nod, so copy it elsewhere to survive a disk failure.
+
+- **Same PC and Windows user:** a restore brings back the data, saved secrets included.
+- **Another PC or Windows user:** install Nod, copy a backup folder into `%APPDATA%\Nod\backups` and restore it. Chats, memory and settings come back. Enter passwords, cards and keys again, reconnect apps and channels, and pair phones again.
+
+### Restore a backup
+
+<Steps>
+
+1. In **Settings → Privacy & data → Backups**, choose a backup and select **Restore**.
+2. Confirm. Nod restarts.
+3. Nod first saves the current data as one more backup. It then loads the chosen one into a new database and switches to it only after it has loaded completely. If anything fails, your current data stays. If the PC goes off during a restore, Nod finishes it at the next start. After a second interruption it stops trying and says so.
+
+</Steps>
+
+To undo a restore, restore the backup Nod made just before it. So that nothing already done runs twice, a restore pauses every schedule and [proactive work](/how-it-works/proactivity/), expires waiting approvals and cards, and drops replies not yet sent to Telegram or WhatsApp. Turn schedules back on when you are ready. Other settings, including approval and command switches, return to what they were at the backup, so check them.
 
 ## Updates
 
@@ -170,7 +199,7 @@ Inside Nod's distribution, drive mounts and Windows process access are turned of
 - The private browser reads public pages and performs one approved step when you allow it. It has no saved sign-in session or file upload/download. See [Nod's browser](/use/browser/).
 - Local tasks run only while Nod is open and the computer is awake. While a chat reply, task, scheduled run or background check is in progress, Nod asks Windows to stay awake when it is left idle and plugged in; closing a lid or choosing Sleep still sleeps the computer. Server tasks run while the server runs.
 - Meta's WhatsApp Cloud API needs a public HTTPS callback. The app doesn't relay webhooks to your computer.
-- There's no tested backup, restore or downgrade for local data. To use the same assistant from several devices, run one server and open it in a browser on each device.
+- There's no downgrade for local data. To use the same assistant from several devices, run one server and open it in a browser on each device.
 - Separate local installations start with their own profiles and do not sync or migrate data from a source install.
 
 ## Build the app

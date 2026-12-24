@@ -7,6 +7,8 @@ pub mod approvals;
 pub mod apps;
 pub mod artifacts;
 mod avatar;
+#[cfg(any(feature = "desktop", test))]
+mod backups;
 mod bot_migration;
 mod bot_pass;
 mod bot_themes;
@@ -230,6 +232,12 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| chat::handle(ctx))
         .or_else(|| browser::handle(ctx))
         .or_else(|| computer_use::handle(ctx))
+        .or_else(|| {
+            #[cfg(any(feature = "desktop", test))]
+            return backups::handle(ctx);
+            #[cfg(not(any(feature = "desktop", test)))]
+            None
+        })
         .or_else(|| devices::handle(ctx))
         .or_else(|| chrome_browser::handle(ctx))
         .or_else(|| cli_delegate::handle(ctx))

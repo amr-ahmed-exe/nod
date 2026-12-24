@@ -4,11 +4,12 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 const HEAD_LIMIT: usize = 32 * 1024;
 const BODY_LIMIT: u64 = 64 * 1024 * 1024;
 const VAULT_HISTORY: &str = "/api/vault/activity";
-const COMPUTER_ONLY: [&str; 15] = [
+const COMPUTER_ONLY: [&str; 16] = [
     "/__nod_boot",
     "/api/access",
     "/api/apps/callback",
     "/api/apps/connect",
+    "/api/backups",
     "/api/channel-settings/whatsapp/pairing",
     "/api/computer-use",
     "/api/devices",

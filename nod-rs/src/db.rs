@@ -135,21 +135,29 @@ impl Store {
     pub fn open_at(directory: PathBuf) -> Result<Self, String> {
         #[cfg(test)]
         {
-            Self::build(directory, Some(isolated_schema()))
+            Self::build(&database_url()?, directory, Some(isolated_schema()))
         }
         #[cfg(not(test))]
         {
-            Self::build(directory, None)
+            Self::build(&database_url()?, directory, None)
         }
+    }
+
+    #[cfg(any(feature = "desktop", test))]
+    pub fn open_database(url: &str, directory: PathBuf) -> Result<Self, String> {
+        Self::build(url, directory, None)
     }
 
     #[cfg(test)]
     pub fn open_in_memory() -> Result<Self, String> {
-        Self::build(std::env::temp_dir(), Some(isolated_schema()))
+        Self::build(
+            &database_url()?,
+            std::env::temp_dir(),
+            Some(isolated_schema()),
+        )
     }
 
-    fn build(directory: PathBuf, schema: Option<String>) -> Result<Self, String> {
-        let url = database_url()?;
+    fn build(url: &str, directory: PathBuf, schema: Option<String>) -> Result<Self, String> {
         let mut config: postgres::Config = url.parse().map_err(|_| {
             "The database URL is not a valid PostgreSQL connection string.".to_string()
         })?;
@@ -169,7 +177,7 @@ impl Store {
             pool,
             directory,
             schema,
-            url: url.clone(),
+            url: url.to_string(),
             health: Default::default(),
         };
         store.init_schema()?;

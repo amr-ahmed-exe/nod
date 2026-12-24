@@ -317,8 +317,11 @@ mod tests {
         }
     }
 
-    const REFUSED_TO_PHONES: [(&str, &str); 26] = [
+    const REFUSED_TO_PHONES: [(&str, &str); 29] = [
         ("GET", "/api/devices"),
+        ("GET", "/api/backups"),
+        ("POST", "/api/backups"),
+        ("POST", "/api/backups/restore"),
         ("PATCH", "/api/devices"),
         ("POST", "/api/devices/pairing"),
         ("POST", "/api/helper-pairing/start"),

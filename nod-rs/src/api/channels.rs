@@ -29,6 +29,7 @@ const MAX_FUTURE_SECONDS: i64 = 15 * 60;
 const PAIRING_LIFETIME_MINUTES: i64 = 15;
 const MAX_PAIRING_ATTEMPTS_PER_BATCH: usize = 10;
 const MAX_SEND_ATTEMPTS: i64 = 3;
+const LONGEST_WAIT_DAYS: i64 = 3;
 const RETRY_DELAY_SECONDS: i64 = 30;
 const INLINE_GRACE_SECONDS: i64 = 120;
 const SWEEP_SECONDS: u64 = 30;
@@ -3640,6 +3641,16 @@ fn claim_outbox(store: &Store, id: &str, token: &str) -> Option<Value> {
                 return Ok(None);
             }
             let mut next = row.clone();
+            let oldest = iso(now() - Duration::days(LONGEST_WAIT_DAYS));
+            if pointer_text(row, "/createdAt") < oldest {
+                next["state"] = json!("failed");
+                next["attempts"] = json!(MAX_SEND_ATTEMPTS);
+                next["nextAttemptAt"] = Value::Null;
+                next["lastError"] =
+                    json!("It waited more than 3 days for the chat app, so it stayed in Nod.");
+                next["updatedAt"] = json!(iso_now());
+                return Ok(Some(next));
+            }
             next["state"] = json!("sending");
             next["attempts"] = json!(attempts + 1);
             next["claim"] = json!(token);
@@ -5186,6 +5197,40 @@ mod tests {
         assert!(row["nextAttemptAt"].is_null());
         assert!(deliver_outbox_with(&store, &capped, |_, _, _| panic!("past the cap")).is_none());
         assert!(!outbox_due(&row, "9999", "9999"));
+    }
+
+    #[test]
+    fn a_result_goes_to_the_other_app_when_one_lost_its_connection_and_never_days_late() {
+        let store = Store::open_in_memory().unwrap();
+        configure_telegram(&store, "42");
+        configure_whatsapp(&store);
+        let telegram = queued_target();
+        let phone = Inbound {
+            provider: "whatsapp".to_string(),
+            sender_id: "20100000000".to_string(),
+            source_id: "channel:whatsapp:1234567890:wamid.1".to_string(),
+            ..telegram.clone()
+        };
+        record_discarded(&store, crate::api::OWNER, &phone).unwrap();
+        record_discarded(&store, crate::api::OWNER, &telegram).unwrap();
+        patch_config(&store, "telegram", &json!({ "enabled": false }));
+        assert_eq!(last_channel_target(&store).unwrap().provider, "whatsapp");
+
+        let id = |text: &str, days: i64| {
+            queue_proactive(&store, text, text);
+            let at = iso(now() - Duration::days(days));
+            store
+                .patch(OUTBOX, text, &json!({ "createdAt": at }))
+                .unwrap();
+            text.to_string()
+        };
+        let late = id("late", 4);
+        let recent = id("recent", 2);
+        assert!(deliver_outbox_with(&store, &late, |_, _, _| panic!("days late")).is_none());
+        assert_eq!(store.get(OUTBOX, &late).unwrap()["state"], json!("failed"));
+        assert_eq!(delivery_of(&store, &late)["result"], json!("blocked"));
+        let sent = deliver_outbox_with(&store, &recent, |_, _, _| Ok("wamid.2".to_string()));
+        assert_eq!(sent.as_deref(), Some("sent"));
     }
 
     #[test]
