@@ -19,6 +19,7 @@ import {
   ghStatus,
   tagCommit,
 } from './release-gh.mjs';
+import { ANDROID_APP } from './release-platforms.mjs';
 
 function provenanceStatement(path) {
   const bundle = JSON.parse(readFileSync(path, 'utf8'));
@@ -176,7 +177,8 @@ function uploadMissing(root, repo, plan, release) {
   const remote = assetMap(release);
   const directory = join(root, 'dist', 'desktop');
   for (const [name] of remote) {
-    if (/^runtime-win32-x64-.+\.json$/.test(name) && !existsSync(join(directory, name))) {
+    const optional = name === ANDROID_APP || /^runtime-win32-x64-.+\.json$/.test(name);
+    if (optional && !existsSync(join(directory, name))) {
       gh(['release', 'delete-asset', plan.tag, name, '--repo', repo, '-y']);
       remote.delete(name);
     }

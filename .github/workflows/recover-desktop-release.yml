@@ -86,6 +86,7 @@ jobs:
     timeout-minutes: 30
     environment: release
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
@@ -122,6 +123,18 @@ jobs:
           gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n desktop-windows-x64 -D .local/artifacts/windows
           gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n desktop-linux-x64 -D .local/artifacts/linux
           gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n desktop-windows-runtime -D .local/artifacts/runtime
+
+      - name: Download the original Android app
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          saved=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name')
+          if grep -qx android-release-apk <<< "$saved"; then
+            gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n android-release-apk -D .local/artifacts/android
+            echo "NOD_ANDROID_DIR=.local/artifacts/android" >> "$GITHUB_ENV"
+          else
+            echo "::warning title=No Android app in this release::Run $RUN_ID saved no Android app."
+          fi
 
       - name: Download the original provenance
         env:

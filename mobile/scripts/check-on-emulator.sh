@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname "$0")/nod-computer.sh"
 
 app=io.github.amrahmedexe.nod.preview
 work=${WORK:?set WORK to a scratch folder}
@@ -19,7 +20,7 @@ wait_for() {
   shot "missing"
   echo "The screen never showed: $1"
   screen | grep -oE '(text|content-desc)="[^"]+"' || true
-  cat "$work/link/log.txt"
+  cat "$work/nod.log"
   adb logcat -d | grep -iE 'nod\.preview|tauri|RustStdout|chromium|camera' | tail -40 || true
   return 1
 }
@@ -99,6 +100,7 @@ adb shell pm grant "$app" android.permission.CAMERA
 
 tap 'text="Connect to your computer"'
 wait_for 'text="Scan the code"' 10
+new_code
 tap 'text="Scan the code"'
 wait_for 'text="Cancel"' 10
 no_crash
@@ -113,7 +115,7 @@ wait_for 'Attach files' 45
 sleep 5
 shot 3-chat-after-scan
 no_crash
-grep -q 'paired devices: 1' "$work/link/log.txt"
+test "$(paired_phones)" = 1
 
 adb shell am force-stop "$app"
 adb shell am start -W -n "$app/.MainActivity"
@@ -176,7 +178,8 @@ adb shell am start -W -n "$app/.MainActivity"
 wait_for 'Connect to your computer' 45
 tap 'text="Connect to your computer"'
 wait_for 'class="android.widget.EditText"' 10
-type_code "$(cat "$work/link/code.txt")"
+new_code
+type_code "$(cat "$work/code.txt")"
 sleep 2
 shot 5-keyboard
 adb shell input keyevent KEYCODE_BACK
@@ -184,5 +187,5 @@ sleep 2
 tap 'text="Connect"'
 wait_for 'Attach files' 45
 no_crash
-grep -q 'paired devices: 2' "$work/link/log.txt"
+test "$(paired_phones)" = 2
 echo "The app paired by camera and by text, opened Nod, and opened it again by itself."

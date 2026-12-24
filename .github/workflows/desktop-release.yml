@@ -61,6 +61,7 @@ jobs:
       metadata_sha256: ${{ steps.plan.outputs.metadata_sha256 }}
       runtime_refresh: ${{ steps.plan.outputs.runtime_refresh }}
       signing_mode: ${{ steps.plan.outputs.signing_mode }}
+      android: ${{ steps.android.outputs.build }}
     steps:
       - name: Check out the requested main revision
         uses: actions/checkout@v4
@@ -104,6 +105,26 @@ jobs:
           NOD_RELEASE_HIGHLIGHTS: ${{ inputs.highlights }}
           NOD_RELEASE_VIDEO: ${{ inputs.video }}
         run: node .github/scripts/desktop-release.mjs plan
+
+      - name: Check for the Android signing key
+        id: android
+        if: steps.plan.outputs.release_needed == 'true'
+        env:
+          NOD_ANDROID_KEYSTORE_BASE64: ${{ secrets.NOD_ANDROID_KEYSTORE_BASE64 }}
+          NOD_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.NOD_ANDROID_KEYSTORE_PASSWORD }}
+          NOD_ANDROID_CERT_SHA256: ${{ vars.NOD_ANDROID_CERT_SHA256 }}
+        run: |
+          missing=""
+          for name in NOD_ANDROID_KEYSTORE_BASE64 NOD_ANDROID_KEYSTORE_PASSWORD NOD_ANDROID_CERT_SHA256; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -z "$missing" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          message="This release has no Android app: the release environment has no$missing."
+          echo "::warning title=No Android app in this release::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save the release plan
         if: steps.plan.outputs.release_needed == 'true'
@@ -420,9 +441,91 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
+  android:
+    name: Build and check the Android app
+    needs: plan
+    if: needs.plan.outputs.release_needed == 'true' && needs.plan.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: release
+    env:
+      NOD_DESKTOP_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+          components: rustfmt
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('mobile/package-lock.json', 'mobile/src-tauri/Cargo.lock', 'mobile/scripts/prepare-android.mjs') }}
+          restore-keys: gradle-
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/src-tauri
+
+      - name: Build the app
+        timeout-minutes: 40
+        run: |
+          node mobile/scripts/release-identity.mjs
+          bash mobile/scripts/build-apk.sh aarch64
+
+      - name: Sign and check the app
+        env:
+          NOD_ANDROID_KEYSTORE_BASE64: ${{ secrets.NOD_ANDROID_KEYSTORE_BASE64 }}
+          NOD_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.NOD_ANDROID_KEYSTORE_PASSWORD }}
+          NOD_ANDROID_CERT_SHA256: ${{ vars.NOD_ANDROID_CERT_SHA256 }}
+        run: |
+          : "${NOD_ANDROID_CERT_SHA256:?The expected certificate fingerprint is not set.}"
+          trap 'rm -f "$RUNNER_TEMP/release.p12"' EXIT
+          (umask 077 && printf '%s' "$NOD_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.p12")
+          mkdir -p "$RUNNER_TEMP/apk"
+          apk="$RUNNER_TEMP/apk/nod-android-arm64.apk"
+          bash mobile/scripts/sign-apk.sh arm64 "$apk" "$RUNNER_TEMP/release.p12" nod
+          IFS=. read -r major minor patch <<< "$NOD_DESKTOP_VERSION"
+          expected="package: name='io.github.amrahmedexe.nod' versionCode='$((major * 1000000 + minor * 1000 + patch))' versionName='$NOD_DESKTOP_VERSION'"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          badging=$("$tools/aapt2" dump badging "$apk")
+          if ! grep -qF "$expected" <<< "$badging"; then
+            echo "The APK is not $expected. It says: $(grep '^package:' <<< "$badging")" >&2
+            exit 1
+          fi
+
+      - name: Save the Android app
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-apk
+          path: ${{ runner.temp }}/apk/nod-android-arm64.apk
+          retention-days: 3
+          if-no-files-found: error
+
   release:
     name: Verify the assets and prepare the release
-    needs: [plan, windows, linux, windows-runtime]
+    needs: [plan, windows, linux, windows-runtime, android]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release_needed == 'true' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.windows-runtime.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -474,8 +577,23 @@ jobs:
           name: desktop-windows-runtime
           path: .local/artifacts/runtime
 
+      - name: Download the Android app
+        if: needs.android.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: android-release-apk
+          path: .local/artifacts/android
+
+      - name: Say that the Android app is missing
+        if: needs.android.result != 'success' && needs.plan.outputs.android == 'true'
+        run: |
+          message="This release has no Android app: its build did not succeed. The next release can carry it."
+          echo "::warning title=No Android app in this release::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Stage the release files
         env:
+          NOD_ANDROID_DIR: ${{ needs.android.result == 'success' && '.local/artifacts/android' || '' }}
           NOD_UPDATE_SIGNING_KEY: ${{ secrets.NOD_UPDATE_SIGNING_KEY }}
           NOD_WINDOWS_DIR: .local/artifacts/windows
           NOD_LINUX_DIR: .local/artifacts/linux

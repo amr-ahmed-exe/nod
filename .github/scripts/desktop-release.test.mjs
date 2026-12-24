@@ -369,3 +369,83 @@ test('provenance subjects must match the staged bytes', async (t) => {
   writeFileSync(join(stage, name), 'replaced\n');
   assert.throws(() => verifyProvenance(directory, bundle), /does not match the staged file/);
 });
+
+test('the Android app is signed with the other files, and a missing one is never skipped', async (t) => {
+  const directory = repository(t);
+  writeManifest(directory, '0.2.0', 'v0.1.1');
+  writeAssets(directory);
+  assert.equal(runNode(directory, cli, ['plan']).status, 0);
+  const paths = {
+    NOD_WINDOWS_DIR: 'dist/windows',
+    NOD_LINUX_DIR: 'dist/linux',
+    NOD_RUNTIME_DIR: '.local/windows-runtime',
+  };
+  const staged = (name) => readFileSync(join(directory, 'dist', 'desktop', name), 'utf8');
+  assert.equal(runNode(directory, cli, ['stage-all'], paths).status, 0);
+  assert.doesNotMatch(staged('SHA256SUMS'), /android/);
+
+  const android = { ...paths, NOD_ANDROID_DIR: '.local/artifacts/android' };
+  mkdirSync(join(directory, '.local', 'artifacts', 'android'), { recursive: true });
+  const missing = runNode(directory, cli, ['stage-all'], android);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /Android app is missing: nod-android-arm64\.apk/);
+
+  writeFileSync(
+    join(directory, '.local', 'artifacts', 'android', 'nod-android-arm64.apk'),
+    'apk\n',
+  );
+  const stage = runNode(directory, cli, ['stage-all'], android);
+  assert.equal(stage.status, 0, stage.stderr);
+  const line = new RegExp('^' + sha256('apk\n') + '  nod-android-arm64\\.apk$', 'm');
+  assert.match(staged('SHA256SUMS'), line);
+  assert.match(readFileSync(join(directory, '.local', 'release-SHA256SUMS'), 'utf8'), line);
+  assert.ok(
+    verify(
+      null,
+      Buffer.from(staged('SHA256SUMS')),
+      updateKeys.publicKey,
+      Buffer.from(staged('SHA256SUMS.sig').trim(), 'base64'),
+    ),
+  );
+});
+
+test('a release APK signed by any other certificate is thrown away', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'nod-apk-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const bash =
+    process.platform === 'win32'
+      ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe')
+      : 'bash';
+  const put = (path, text) => {
+    mkdirSync(join(directory, path, '..'), { recursive: true });
+    writeFileSync(join(directory, path), text, { mode: 0o755 });
+  };
+  put(
+    'mobile/scripts/sign-apk.sh',
+    readFileSync(join(root, 'mobile', 'scripts', 'sign-apk.sh'), 'utf8'),
+  );
+  put('mobile/src-tauri/gen/android/app/build/outputs/apk/app-arm64-release-unsigned.apk', 'apk');
+  put('sdk/build-tools/36.0.0/zipalign', '#!/usr/bin/env bash\ncp "${@: -2:1}" "${@: -1}"\n');
+  const certificate = 'ab'.repeat(32);
+  put(
+    'sdk/build-tools/36.0.0/apksigner',
+    '#!/usr/bin/env bash\n' +
+      'if [ "$1" = verify ]; then echo "Signer #1 certificate SHA-256 digest: ' +
+      certificate +
+      '"; fi\n',
+  );
+  const sign = (expected) =>
+    spawnSync(bash, ['mobile/scripts/sign-apk.sh', 'arm64', 'signed.apk', 'key.p12', 'nod'], {
+      cwd: directory,
+      encoding: 'utf8',
+      env: { ...process.env, ANDROID_HOME: 'sdk', NOD_ANDROID_CERT_SHA256: expected },
+    });
+  const signed = join(directory, 'signed.apk');
+  const right = sign(certificate.toUpperCase().match(/../g).join(':'));
+  assert.equal(right.status, 0, right.stderr);
+  assert.ok(existsSync(signed));
+  const wrong = sign('cd'.repeat(32));
+  assert.notEqual(wrong.status, 0);
+  assert.match(wrong.stderr, /not the expected/);
+  assert.ok(!existsSync(signed));
+});

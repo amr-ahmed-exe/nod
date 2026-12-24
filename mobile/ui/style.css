@@ -90,9 +90,16 @@ p.problem {
 }
 #choose,
 form,
-#paired {
+#paired,
+#update {
   display: grid;
   gap: 12px;
+}
+#update {
+  margin-bottom: 24px;
+}
+#news {
+  margin: 0;
 }
 [hidden] {
   display: none !important;
