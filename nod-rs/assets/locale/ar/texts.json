@@ -557,6 +557,8 @@
   "fixed.entry_selector": "يحتاج الإدخال الخاص إلى مرجع خانة من لقطة حالية، مثل @e5. لم يكتب Nod شيئًا.",
   "browser.yes": "نعم",
   "browser.no": "لا",
+  "browser.takeover.paused": "تولّيت التحكم في متصفح Nod. توقّف Nod مؤقتًا، وسيتابع العمل بعد إعادة المهمة إليه.",
+  "browser.takeover.yours": "تولّيت التحكم في متصفح Nod.",
   "browser.sign_in.title": "تسجيل الدخول ببيانات محفوظة",
   "browser.sign_in.site": "الموقع",
   "browser.sign_in.login": "بيانات الدخول المحفوظة",

@@ -76,6 +76,7 @@ pub fn start_scheduler(store: Arc<Store>, live: Arc<Live>) {
     thread::spawn(move || {
         chat::sweep_stranded_turns(store.as_ref(), &live, &booted_at);
         recover_interrupted(store.as_ref(), &live);
+        super::browser_handoff::close_owner_handoffs(store.as_ref());
         if let Err(error) = store.settle_interrupted_approvals(&booted_at) {
             eprintln!("Could not settle the approvals a restart interrupted: {error}");
         }
