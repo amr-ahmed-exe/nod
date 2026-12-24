@@ -170,7 +170,7 @@ impl RuntimeManager {
 
     #[cfg(test)]
     pub(crate) fn force_ready_for_test(&self) {
-        self.live_health.record(ServiceHealth {
+        self.live_health.hold(ServiceHealth {
             docker_ready: true,
             workspace_ready: true,
             browser_ready: true,

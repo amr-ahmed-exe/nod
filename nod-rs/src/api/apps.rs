@@ -6908,11 +6908,7 @@ pub(super) mod tests {
 
     #[test]
     fn catalog_pagination_reports_remote_failures_instead_of_empty_results() {
-        let _env_guard = PROXY_TEST_ENV_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *composio_cache().lock().unwrap() = None;
+        let _service = service_guard();
         let missing_items = fetch_composio_pages(|_| Ok(json!({ "unexpected": true })));
         assert!(missing_items.is_err());
         assert!(missing_items.unwrap_err().contains("toolkit list"));
@@ -6933,7 +6929,7 @@ pub(super) mod tests {
     use crate::runtime::RuntimeManager;
     use crate::server::Live;
     use std::collections::HashMap;
-    use std::sync::Arc;
+    use std::sync::{Arc, PoisonError};
     use std::thread;
 
     fn call(
@@ -6960,17 +6956,9 @@ pub(super) mod tests {
         handle(&ctx).expect("handled")
     }
 
-    pub(in crate::api) static PROXY_TEST_ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-
     #[test]
     fn apps_bundled_catalog_ssrf_and_live_mcp_verification_work() {
-        let _env_guard = PROXY_TEST_ENV_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap();
-        if let Ok(mut g) = composio_cache().lock() {
-            *g = None;
-        }
+        let _service = service_guard();
         let store = Arc::new(Store::open_in_memory().expect("store"));
         let live = Arc::new(Live::default());
         let runtime = RuntimeManager::new(Arc::clone(&live));
@@ -7111,22 +7099,7 @@ pub(super) mod tests {
 
     #[test]
     fn composio_proxy_catalog_connect_and_tool_call_work() {
-        let _env_guard = PROXY_TEST_ENV_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap();
-        struct EnvReset(Option<String>);
-        impl Drop for EnvReset {
-            fn drop(&mut self) {
-                unsafe {
-                    match &self.0 {
-                        Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
-                        None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
-                    }
-                }
-            }
-        }
-        let _reset = EnvReset(std::env::var("NOD_COMPOSIO_PROXY_URL").ok());
+        let _service = service_guard();
 
         if let Ok(mut g) = composio_cache().lock() {
             *g = None;
@@ -7381,8 +7354,46 @@ pub(super) mod tests {
         hashes: Arc<Mutex<Vec<String>>>,
         stop: Arc<std::sync::atomic::AtomicBool>,
         worker: Option<thread::JoinHandle<()>>,
+        _service: ServiceGuard,
+    }
+
+    pub(in crate::api) struct ServiceGuard {
         previous: Option<String>,
         _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for ServiceGuard {
+        fn drop(&mut self) {
+            unsafe {
+                match &self.previous {
+                    Some(value) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", value),
+                    None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
+                }
+            }
+            forget_service_state();
+        }
+    }
+
+    pub(in crate::api) fn service_guard() -> ServiceGuard {
+        static LOCK: Mutex<()> = Mutex::new(());
+        let lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        forget_service_state();
+        ServiceGuard {
+            previous: std::env::var("NOD_COMPOSIO_PROXY_URL").ok(),
+            _lock: lock,
+        }
+    }
+
+    fn forget_service_state() {
+        fn held<T>(state: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+            state.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+        *held(composio_cache()) = None;
+        *held(proxy_clock_offset()) = 0;
+        held(proxy_enrolled()).clear();
+        held(proxy_sessions()).clear();
+        held(proxy_attempts()).clear();
+        *held(&service_pause().0) = PauseState::default();
     }
 
     impl FakeService {
@@ -7403,12 +7414,6 @@ pub(super) mod tests {
             if let Some(worker) = self.worker.take() {
                 let _ = worker.join();
             }
-            unsafe {
-                match &self.previous {
-                    Some(value) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", value),
-                    None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
-                }
-            }
         }
     }
 
@@ -7416,23 +7421,12 @@ pub(super) mod tests {
         store: &Store,
         routes: impl Fn(&str, &Value) -> Option<A> + Send + 'static,
     ) -> FakeService {
-        let lock = PROXY_TEST_ENV_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Ok(mut cache) = composio_cache().lock() {
-            *cache = None;
-        }
-        proxy_enrolled().lock().unwrap().clear();
-        proxy_sessions().lock().unwrap().clear();
-        proxy_attempts().lock().unwrap().clear();
-        *service_pause().0.lock().unwrap() = PauseState::default();
+        let service = service_guard();
         let user_id = load_or_create_proxy_identity(store)
             .expect("identity")
             .user_id;
         let server = tiny_http::Server::http("127.0.0.1:0").expect("fake service");
         let port = server.server_addr().to_ip().unwrap().port();
-        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
         unsafe {
             std::env::set_var("NOD_COMPOSIO_PROXY_URL", format!("http://127.0.0.1:{port}"));
         }
@@ -7497,8 +7491,7 @@ pub(super) mod tests {
             hashes,
             stop,
             worker: Some(worker),
-            previous,
-            _lock: lock,
+            _service: service,
         }
     }
 
@@ -9038,11 +9031,7 @@ pub(super) mod tests {
 
     #[test]
     fn tool_search_keeps_the_toolkits_that_work_when_one_service_fails() {
-        let _env_guard = PROXY_TEST_ENV_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap();
-        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
+        let _service = service_guard();
         let store = Store::open_in_memory().expect("store");
         let identity = load_or_create_proxy_identity(&store).expect("identity");
         let user_id = identity.user_id;
@@ -9115,12 +9104,6 @@ pub(super) mod tests {
             }
         });
         let all = search_connected_tools(&store, "owner", "emails", None, false);
-        unsafe {
-            match previous {
-                Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
-                None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
-            }
-        }
         assert!(all.get("error").is_none(), "{all}");
         let tools = all["tools"].as_array().unwrap();
         assert!(tools.iter().any(|t| t["connectionId"] == "app-gmail"));
@@ -9807,7 +9790,7 @@ pub(super) mod tests {
         assert!(connected_mcp_tools(&store).is_empty());
 
         signed_in.store(true, std::sync::atomic::Ordering::SeqCst);
-        recent_checks().lock().unwrap().clear();
+        recent_checks().lock().unwrap().remove(id);
         let back = route(&store, &live, &runtime, "owner", "POST", &path, json!({}));
         assert_eq!(back.body["status"], json!("active"), "{:?}", back.body);
         let record = store.get("apps", id).unwrap();
@@ -10079,11 +10062,7 @@ pub(super) mod tests {
 
     #[test]
     fn inactive_accounts_ask_for_reconnect_and_recover_once_the_service_reports_active() {
-        let _env_guard = PROXY_TEST_ENV_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap();
-        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
+        let _service = service_guard();
         let store = Store::open_in_memory().expect("store");
         let identity = load_or_create_proxy_identity(&store).expect("identity");
         let user_id = identity.user_id;
@@ -10172,12 +10151,6 @@ pub(super) mod tests {
 
         active.store(true, std::sync::atomic::Ordering::SeqCst);
         let recovered = search_connected_tools(&store, "owner", "emails", Some("app-gmail"), false);
-        unsafe {
-            match previous {
-                Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
-                None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
-            }
-        }
         assert!(recovered.get("error").is_none(), "{recovered}");
         assert_eq!(recovered["tools"][0]["connectionId"], json!("app-gmail"));
         assert_eq!(
@@ -10188,11 +10161,7 @@ pub(super) mod tests {
 
     #[test]
     fn reconnect_start_names_the_saved_remote_account_and_keeps_the_local_id() {
-        let _env_guard = PROXY_TEST_ENV_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap();
-        let previous = std::env::var("NOD_COMPOSIO_PROXY_URL").ok();
+        let _service = service_guard();
         unsafe {
             std::env::set_var("NOD_COMPOSIO_PROXY_URL", "http://127.0.0.1:9");
         }
@@ -10295,12 +10264,6 @@ pub(super) mod tests {
             owner: "owner",
         };
         let reply = handle(&ctx).expect("callback");
-        unsafe {
-            match previous {
-                Some(v) => std::env::set_var("NOD_COMPOSIO_PROXY_URL", v),
-                None => std::env::remove_var("NOD_COMPOSIO_PROXY_URL"),
-            }
-        }
         assert_eq!(reply.status, 302);
         let remaining = store.all("apps");
         assert_eq!(remaining.len(), 1);
@@ -10345,10 +10308,7 @@ pub(super) mod tests {
 
     #[test]
     fn scheduled_tool_search_skips_proxy_apps_while_the_service_is_paused() {
-        let _env_guard = PROXY_TEST_ENV_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap();
+        let _service = service_guard();
         let store = Store::open_in_memory().expect("store");
         store
             .put(
@@ -10383,7 +10343,6 @@ pub(super) mod tests {
         service_pause().observe_refusal(now, now, None);
         let scheduled = search_connected_tools(&store, "owner", "emails", None, true);
         let filtered = search_connected_tools(&store, "owner", "emails", Some("proxy"), true);
-        *service_pause().0.lock().unwrap() = PauseState::default();
         let accounts = scheduled["accounts"].as_array().unwrap();
         assert_eq!(accounts.len(), 1);
         assert_eq!(accounts[0]["connectionId"], json!("mcp"));
