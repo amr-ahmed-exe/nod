@@ -2,7 +2,8 @@ import { accessReady } from './bootstrap';
 import { interfaceReady } from './lib/chat-language';
 import { configureAnalytics } from './lib/analytics';
 import { sessionStore } from './lib/session';
-import { seedChatList } from './lib/navigation';
+import { phoneLayoutQuery, seedChatList } from './lib/navigation';
+import { prepareIos } from './lib/ios';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App, loadWorkspace } from './app';
@@ -20,8 +21,12 @@ import './components/connect-row.css';
 import './components/search-picker.css';
 import './components/action-menu.css';
 import './components/tooltip.css';
+import './ios.css';
 
 seedChatList();
+prepareIos();
+if (window.matchMedia?.(phoneLayoutQuery).matches)
+  document.documentElement.dataset.focusInput ??= 'pointer';
 
 let client: typeof import('./lib/analytics-client') | undefined;
 let surveysReady = false;
