@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 const COLLECTION: &str = "opencode_sessions";
 const EARLIER_CHARS: usize = 12_000;
+const OWNER_MESSAGES: usize = 200;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Saved {
@@ -11,6 +12,7 @@ pub struct Saved {
     pub sent: String,
     pub cost: f64,
     pub at: String,
+    pub owners: Vec<String>,
 }
 
 fn rows(store: &Store, thread: Option<&str>) -> Vec<Value> {
@@ -34,6 +36,12 @@ pub fn load(store: &Store, thread: &str) -> Option<Saved> {
         sent: text("sent")?,
         cost: row.get("cost").and_then(Value::as_f64).unwrap_or(0.0),
         at: text("at").unwrap_or_default(),
+        owners: row["owners"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|sent| sent.as_str().map(str::to_string))
+            .collect(),
     })
 }
 
@@ -45,6 +53,7 @@ fn row(thread: &str, saved: &Saved) -> Value {
         "sent": saved.sent,
         "cost": saved.cost,
         "at": saved.at,
+        "owners": saved.owners,
         "gone": false,
     })
 }
@@ -56,6 +65,7 @@ pub fn opened(store: &Store, thread: &str, session: &str) {
         sent: String::new(),
         cost: 0.0,
         at: String::new(),
+        owners: Vec::new(),
     };
     if let Err(error) = store.put(COLLECTION, session, &row(thread, &new)) {
         eprintln!("Could not remember the OpenCode session of this chat: {error}");
@@ -99,14 +109,39 @@ pub fn erase(store: &Store, session: &str) {
 }
 
 pub fn fingerprint(message: &str) -> String {
-    sha256_hex(message.as_bytes())
+    format!("{}:{}", message.len(), sha256_hex(message.as_bytes()))
+}
+
+fn kept_as<'a>(body: &'a str, sent: &str) -> Option<&'a str> {
+    let length: usize = sent.split_once(':')?.0.parse().ok()?;
+    let head = body.get(..length)?;
+    let rest = &body[length..];
+    ((rest.is_empty() || rest.starts_with('\n')) && fingerprint(head) == sent).then_some(head)
+}
+
+pub fn answered(
+    store: &Store,
+    thread: &str,
+    turn: &str,
+    prompt: &str,
+    before: Option<&Saved>,
+) -> (String, Vec<String>) {
+    let (text, owners_words) = crate::api::chat::turn_message(store, thread, turn)
+        .unwrap_or_else(|| (prompt.to_string(), false));
+    let sent = fingerprint(&text);
+    let mut owners = before.map_or_else(Vec::new, |saved| saved.owners.clone());
+    if owners_words && !owners.contains(&sent) {
+        owners.push(sent.clone());
+        owners.drain(..owners.len().saturating_sub(OWNER_MESSAGES));
+    }
+    (sent, owners)
 }
 
 pub fn continues(history: &[(String, String)], saved: &Saved) -> Option<usize> {
     let current = history.len().checked_sub(1)?;
     (0..current).rev().find(|&index| {
         history[index].0 == "user"
-            && fingerprint(&history[index].1) == saved.sent
+            && kept_as(&history[index].1, &saved.sent).is_some()
             && index + 1 < current
             && history[index + 1].0 == "assistant"
     })
@@ -140,6 +175,7 @@ pub fn prompt(
     history: &[(String, String)],
     resumed_from: Option<usize>,
     share_earlier: bool,
+    told: &[String],
     context: &str,
 ) -> Vec<Value> {
     let Some((current, before)) = history.split_last() else {
@@ -160,7 +196,22 @@ pub fn prompt(
             "Earlier messages of this chat, for context only:\n{}",
             transcript(before)
         ))),
-        None => {}
+        None => {
+            let own: Vec<(String, String)> = before
+                .iter()
+                .filter(|(role, _)| role == "user")
+                .filter_map(|(role, body)| {
+                    let words = told.iter().find_map(|sent| kept_as(body, sent))?;
+                    Some((role.clone(), words.to_string()))
+                })
+                .collect();
+            if !own.is_empty() {
+                blocks.push(block(format!(
+                    "The owner's earlier messages of this chat, for context only:\n{}",
+                    transcript(&own)
+                )));
+            }
+        }
     }
     if !context.is_empty() {
         blocks.push(block(context));
@@ -189,6 +240,7 @@ mod tests {
             sent: fingerprint(sent),
             cost: 0.0,
             at: String::new(),
+            owners: Vec::new(),
         }
     }
 
@@ -202,6 +254,16 @@ mod tests {
         assert_eq!(continues(&edited, &saved("original")), None);
         let unanswered = history(&[("user", "first"), ("user", "second")]);
         assert_eq!(continues(&unanswered, &saved("first")), None);
+        let pictured = history(&[
+            (
+                "user",
+                "look\n[The picture \"a.png\" was attached here earlier.]",
+            ),
+            ("assistant", "one"),
+            ("user", "second"),
+        ]);
+        assert_eq!(continues(&pictured, &saved("look")), Some(0));
+        assert_eq!(continues(&pictured, &saved("loo")), None);
     }
 
     #[test]
@@ -211,9 +273,9 @@ mod tests {
             ("assistant", "the code is 991"),
             ("user", "open example.com"),
         ]);
-        let shared = serde_json::to_string(&prompt(&rows, None, true, "")).unwrap();
+        let shared = serde_json::to_string(&prompt(&rows, None, true, &[], "")).unwrap();
         assert!(shared.contains("991") && shared.contains("open example.com"));
-        let held = serde_json::to_string(&prompt(&rows, None, false, "")).unwrap();
+        let held = serde_json::to_string(&prompt(&rows, None, false, &[], "")).unwrap();
         assert!(
             !held.contains("991") && !held.contains("read my mail"),
             "{held}"
