@@ -106,6 +106,7 @@ type DesktopWindow = Window & {
   nodDesktop?: {
     fileAction?(id: string, action: 'save' | 'open' | 'show'): Promise<DesktopFileResult>;
     onFileSaved?(listener: (saved: DesktopFileSaved) => void): () => void;
+    notifyReply?(body: string): Promise<unknown>;
     protocolVersion?: number;
     mode?: 'local' | 'remote';
     localRuntime?: LocalRuntime;
@@ -225,6 +226,10 @@ export function desktopSetup() {
 
 export function completeDesktopPreferences() {
   return localRuntime().completePreferences();
+}
+
+export function notifyDesktopReply(body: string) {
+  void (window as DesktopWindow).nodDesktop?.notifyReply?.(body).catch(() => {});
 }
 
 export function desktopSettingsAvailable() {
