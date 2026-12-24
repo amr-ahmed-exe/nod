@@ -72,6 +72,7 @@ pub struct Live {
     runtime: OnceLock<Weak<RuntimeManager>>,
     browsers: Mutex<Vec<Value>>,
     revision: Mutex<Option<String>>,
+    job_texts: OnceLock<Arc<dyn api::job_text::JobTexts>>,
     #[cfg(feature = "desktop")]
     phone: OnceLock<Arc<crate::phone::Phone>>,
 }
@@ -92,6 +93,7 @@ impl Live {
             runtime: OnceLock::new(),
             browsers: Mutex::new(Vec::new()),
             revision: Mutex::new(None),
+            job_texts: OnceLock::new(),
             #[cfg(feature = "desktop")]
             phone: OnceLock::new(),
         }
@@ -105,6 +107,14 @@ impl Live {
     #[cfg(feature = "desktop")]
     pub fn phone(&self) -> Option<&Arc<crate::phone::Phone>> {
         self.phone.get()
+    }
+
+    pub fn set_job_texts(&self, texts: Arc<dyn api::job_text::JobTexts>) {
+        let _ = self.job_texts.set(texts);
+    }
+
+    pub fn job_texts(&self) -> Option<&dyn api::job_text::JobTexts> {
+        self.job_texts.get().map(|texts| &**texts)
     }
 
     pub fn set_runtime(&self, runtime: Weak<RuntimeManager>) {
@@ -292,6 +302,7 @@ impl LocalServer {
 
         api::vault_key::install(&store)?;
         api::seed(store.as_ref());
+        api::job_postings::setup(&store, api::OWNER);
         api::job_openings::adopt(&store, api::OWNER);
         let live = Arc::new(Live::new());
         live.set_origin(origin.clone());
@@ -369,6 +380,9 @@ impl LocalServer {
     }
 
     pub fn start_scheduler(&self) {
+        self.live
+            .set_job_texts(Arc::new(api::job_text::create_job_texts(None)));
+        api::job_postings::watch(Arc::clone(&self.store), Arc::clone(&self.live));
         crate::api::schedules::start_scheduler(Arc::clone(&self.store), Arc::clone(&self.live));
         crate::api::account::start_catalog_refresh(Arc::clone(&self.store), Arc::clone(&self.live));
     }

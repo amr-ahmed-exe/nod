@@ -36,7 +36,7 @@ For boards without an API, such as Naukri, StepStone, Seek, Wuzzuf or Bayt, use 
 
 ## A link on a site to avoid
 
-When a posting's link is on a site the owner's rules say to avoid, don't open it. Look for the same role on the company's own careers page or ATS instead: find the careers page with `web_search`, or try `job-boards.greenhouse.io/<company>`, `jobs.lever.co/<company>` and `jobs.ashbyhq.com/<company>`. When you find it, score from that page and import it with `source: "web"`, so the posting gains that link. Otherwise score from what the alert gives and say so in the summary.
+When a posting's link is on a site the owner's rules say to avoid, don't open it. Look for the same role on the company's own careers page or ATS instead, with at most two tries for one posting: find the careers page with `web_search`, or try `job-boards.greenhouse.io/<company>`, `jobs.lever.co/<company>` and `jobs.ashbyhq.com/<company>`. When you find it, score from that page and import it with `source: "web"`, so the posting gains that link. Otherwise score from what the alert gives and say so in the summary.
 
 ## Postings
 

@@ -1,8 +1,10 @@
 use super::super::job_openings;
 use super::super::job_scan_filters::{scan_places, scan_titles};
 use super::*;
+use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 const LIMIT_FIELDS: [&str; 4] = ["inviteLimits", "noLuck", "waves", "applyLimits"];
 const DEFAULT_BOARDS: [(&str, &str); 6] = [
@@ -214,7 +216,27 @@ fn profile_notes(profile: &Value) -> String {
     )
 }
 
-fn brief(profile: &Value) -> String {
+fn experience(cv: &str) -> Vec<String> {
+    static DATED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?-u:\b)(?:(?:19|20)[0-9]{2}|present|expected|graduat\w*|student|intern(?:ship)?|years?)(?-u:\b)")
+            .expect("experience pattern")
+    });
+    cv.lines()
+        .map(|line| {
+            line.replace(['#', '*', '_', '`', '>', '|'], " ")
+                .split_whitespace()
+                .collect::<Vec<&str>>()
+                .join(" ")
+                .chars()
+                .take(160)
+                .collect::<String>()
+        })
+        .filter(|line| DATED.is_match(line))
+        .take(12)
+        .collect()
+}
+
+fn brief(profile: &Value, cv: &str) -> String {
     let identity = [text(profile, "name"), text(profile, "intro")]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -223,7 +245,7 @@ fn brief(profile: &Value) -> String {
     let place = text(profile, "location");
     let authorization = text(profile, "workAuthorization");
     format!(
-        "# Triage brief\n\nNod writes this file from the owner's job profile for short checks. Full scoring also reads cv.md and modes/_profile.md.\n\n## Identity\n{}\nLocation: {}. Work authorization: {}.\n\n## Target roles\n{}\n\n## Regions\n{}\n\n## Quick check\n- A role that matches a target role in a listed region can pass.\n- A role that needs work authorization the profile doesn't show, or a seniority far from the CV, fails.\n- Anything else is marginal: say why in one line.\n",
+        "# Triage brief\n\nNod writes this file from the owner's job profile for short checks. Full scoring also reads cv.md and modes/_profile.md.\n\n## Identity\n{}\nLocation: {}. Work authorization: {}.\n\n## Target roles\n{}\n\n## Regions\n{}\n\n## Experience, from the CV\n{}\n\n## Quick check\n- A role that matches a target role in a listed region can pass.\n- A role that needs work authorization the profile doesn't show, or clearly more years of experience than the CV shows, fails, however well its title fits. So does one for graduates only while the CV shows a student.\n- Anything else is marginal: say why in one line.\n",
         or_not_set(identity),
         if place.is_empty() { "not set" } else { &place },
         if authorization.is_empty() {
@@ -232,7 +254,8 @@ fn brief(profile: &Value) -> String {
             &authorization
         },
         bullets(&strings(profile, "targetRoles"), "Not set."),
-        bullets(&strings(profile, "regions"), "Any.")
+        bullets(&strings(profile, "regions"), "Any."),
+        bullets(&experience(cv), "Not set.")
     )
 }
 
@@ -285,7 +308,8 @@ pub(in crate::api) fn career_ops_files(
         pretty(&career_ops_profile(profile)),
     );
     files.insert("modes/_profile.md".to_string(), profile_notes(profile));
-    files.insert("modes/_brief.md".to_string(), brief(profile));
+    let markdown = main.map(|cv| text(cv, "markdown")).unwrap_or_default();
+    files.insert("modes/_brief.md".to_string(), brief(profile, &markdown));
     match main {
         Some(cv) if !text(cv, "markdown").is_empty() => {
             files.insert("cv.md".to_string(), format!("{}\n", text(cv, "markdown")));
