@@ -2227,7 +2227,7 @@
   "jobs.career_sites": "Company career sites and job boards",
   "jobs.career_sites_hint": "career-ops reads the companies you follow and the boards below through their public APIs.",
   "jobs.weekly_sweep": "Weekly sweep of Greenhouse, Lever and Ashby",
-  "jobs.weekly_sweep_hint": "Reads every company those services list publicly, once a week. It takes a while.",
+  "jobs.weekly_sweep_hint": "Once a week, reads 500 companies picked at random from each of those services’ public lists. It takes a few minutes.",
   "jobs.job_alerts": "Job-alert emails",
   "jobs.job_alerts_hint": "Nod reads recent job alerts in your Gmail when it is connected. It never opens their links to import them.",
   "jobs.found_on": " · Found ",

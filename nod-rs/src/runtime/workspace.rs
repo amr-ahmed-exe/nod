@@ -1745,7 +1745,9 @@ mod tests {
 
     #[test]
     fn the_job_scanner_wrapper_runs_only_scans_and_nothing_that_opens_a_browser_or_a_model() {
-        let shell = std::process::Command::new("sh").args(["-c", "true"]).output();
+        let shell = std::process::Command::new("sh")
+            .args(["-c", "true"])
+            .output();
         if !shell.is_ok_and(|output| output.status.success()) {
             return;
         }
@@ -1766,7 +1768,10 @@ mod tests {
             (&["scan", "--company", "--verify"][..], "needs a value"),
             (&["scan:full", "--liveness"][..], "opens posting pages"),
             (&["scan:full", "--ats", "workday"][..], "not workday"),
-            (&["scan", "--json"][..], "only inside a Nod workspace folder"),
+            (
+                &["scan", "--json"][..],
+                "only inside a Nod workspace folder",
+            ),
         ] {
             let said = refusal(arguments);
             assert!(said.contains(reason), "{arguments:?}: {said}");

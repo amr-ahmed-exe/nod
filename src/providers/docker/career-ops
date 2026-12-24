@@ -124,6 +124,7 @@ for variable in $(env | sed -n 's/^\(CAREER_OPS_[A-Za-z0-9_]*\)=.*/\1/p'); do
   unset "$variable"
 done
 export CAREER_OPS_DATA_DIR="/workspace/$thread/shared/career-ops"
+export CAREER_OPS_HTTP_CACHE=0
 for file in .env config/plugins.yml; do
   [ ! -e "$CAREER_OPS_DATA_DIR/$file" ] || refuse "career-ops won't run while shared/career-ops/$file exists: it can change which files career-ops reads and which sites it contacts. Nod never writes it; remove it first."
 done

@@ -25,11 +25,11 @@ The scan settings Nod writes for `career-ops` keep a title with one of your targ
 Nod can also scan for postings with [career-ops](https://github.com/career-ops-hq/career-ops) 1.39.0 (MIT), which is part of the workspace image:
 
 - **Scan** reads the public feeds of six remote job boards (Remotive, Himalayas, Jobicy, Remote OK, We Work Remotely and Working Nomads) and the public job lists of the companies you follow.
-- **Weekly sweep** reads the companies that have a public board on Greenhouse, Lever or Ashby. The list of those boards comes from a public third-party repository on GitHub. It takes far longer than a scan.
+- **Weekly sweep** reads 500 companies picked at random from each of Greenhouse, Lever and Ashby, out of about 16,000 with a public board. The list of those boards comes from a public third-party repository on GitHub. It takes a few minutes and needs the desktop app, because it runs as a background command.
 
 A scan is a command in the private computer that uses the internet, so it runs only in work you start, after you allow it on a card. A schedule can't run it: the Job radar uses your other sources. The scanners send no CV, name or contact details, and call no model. A few boards you might add yourself, for jobs in Belgium, Brazil, Canada, the Czech Republic, Singapore or Sweden, are searched with your target role names.
 
-For a person in Egypt or the Gulf, the six boards give remote jobs that are open to their region. None of them, and no board in career-ops, is a local job site such as Wuzzuf or Bayt: for those Nod uses its browser, and for a local employer, follow the company.
+For a person in Egypt or the Gulf, expect little: the six boards and the sweep list mostly remote and foreign jobs, and a posting marked remote for another country, such as `Brazil; Remote`, can pass the location filter. No board in career-ops is a local job site such as Wuzzuf or Bayt: for those Nod uses its browser, and for a local employer, follow the company.
 
 The scanners come with the workspace image. When the private computer is older, Nod says so and uses the other sources until you [update the private browser](/deploy/desktop-app/#updating-the-private-browser).
 
