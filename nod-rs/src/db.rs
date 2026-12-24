@@ -47,6 +47,10 @@ impl ApprovalReceipt {
     pub fn action(&self) -> &Value {
         &self.action
     }
+
+    pub fn note(&mut self, fields: &Value) {
+        merge(&mut self.record, fields);
+    }
 }
 
 impl Drop for ApprovalReceipt {
@@ -998,6 +1002,14 @@ impl Store {
             .map_err(read_failure)
     }
 
+    pub fn has_documents(&self) -> Result<bool, String> {
+        let mut client = self.connect()?;
+        client
+            .query_one("SELECT EXISTS(SELECT 1 FROM docs)", &[])
+            .map(|row| row.get::<_, bool>(0))
+            .map_err(read_failure)
+    }
+
     pub fn count(&self, collection: &str) -> Result<usize, String> {
         let mut client = self.connect()?;
         client
@@ -1808,6 +1820,14 @@ impl Store {
             "UPDATE docs SET body = body || jsonb_build_object('status', 'uncertain'), updated_at = $2 WHERE collection IN ('approvals', 'trust_approvals') AND body->>'status' = 'executing' AND body->>'decidedAt' < $1",
             &[&before, &iso_now()],
         )
+    }
+
+    pub fn expire_approval(&self, id: &str, owner: &str) -> Result<bool, String> {
+        self.execute(
+            "UPDATE docs SET body = body || jsonb_build_object('status', 'expired', 'decidedAt', $3::text), updated_at = $3 WHERE collection = 'approvals' AND id = $1 AND body->>'owner' = $2 AND body->>'status' = 'pending'",
+            &[&id, &owner, &iso_now()],
+        )
+        .map(|updated| updated == 1)
     }
 
     pub fn expire_pending_approvals_tx(&self, owner: &str, now: &str) -> Result<u64, String> {

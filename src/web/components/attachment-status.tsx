@@ -3,14 +3,16 @@ import { ownedArtifactUrl } from '../lib/attachment-url';
 import type { ImagePreview } from './attachment-images';
 import { FileGlyph } from './attachment-glyph';
 import { Button, Skeleton } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function PreviewUnavailable({
   item,
-  message = 'Preview unavailable',
+  message = uiText('common.preview_3'),
 }: {
   item: ImagePreview;
   message?: string;
 }) {
+  useInterfaceLanguage();
   return (
     <div className="artifact-empty" role="status">
       <FileGlyph name={item.name} mimeType={item.mimeType ?? ''} size={32} />
@@ -22,7 +24,7 @@ export function PreviewUnavailable({
           render={<a href={item.downloadUrl} download={item.name} />}
         >
           <Download size={16} aria-hidden="true" />
-          Download
+          {uiText('common.download')}
         </Button>
       )}
     </div>
@@ -30,8 +32,9 @@ export function PreviewUnavailable({
 }
 
 export function PreviewLoading() {
+  useInterfaceLanguage();
   return (
-    <div className="artifact-loading" role="status" aria-label="Loading preview">
+    <div className="artifact-loading" role="status" aria-label={uiText('common.loading_4')}>
       {[72, 88, 64, 80, 46].map((width) => (
         <Skeleton key={width} style={{ width: `${width}%` }} />
       ))}

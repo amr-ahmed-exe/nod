@@ -855,11 +855,7 @@ fn model_ready_for(ctx: &Ctx, id: &str) -> Result<(), (u16, Value)> {
     let record = load(ctx.store, ctx.owner, id)?;
     let thread = text_of(&record, "threadId");
     let bots = super::bot_view::thread_bot_map(ctx.store);
-    let ready = super::configuration_for_bot(
-        ctx.store,
-        ctx.runtime.is_ready(),
-        bots.get(&thread).map(String::as_str),
-    );
+    let ready = super::configuration_for_bot(ctx.store, bots.get(&thread).map(String::as_str));
     if ready.get("llmReady").and_then(Value::as_bool) == Some(true) {
         Ok(())
     } else {

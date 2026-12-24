@@ -4,9 +4,10 @@ import { parsePasswordCsv, type ImportedLogin } from '../../shared/password-impo
 import { api, errorMessage } from '../lib/api';
 import { formatNumber } from '../lib/date-format';
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Notice } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function logins(count: number) {
-  return count === 1 ? '1 login' : `${formatNumber(count)} logins`;
+  return uiText('vault.logins', { count });
 }
 
 export function VaultImportDialog({
@@ -18,6 +19,7 @@ export function VaultImportDialog({
   onOpenChange(open: boolean): void;
   onImported(): void;
 }) {
+  useInterfaceLanguage();
   const [file, setFile] = useState<{
     name: string;
     logins: ImportedLogin[];
@@ -80,23 +82,25 @@ export function VaultImportDialog({
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="vault-dialog">
-        <DialogTitle>Import passwords</DialogTitle>
+        <DialogTitle>{uiText('common.import_2')}</DialogTitle>
         {result ? (
           <>
             <DialogDescription>
               {[
-                `Imported ${logins(result.imported)}`,
-                result.existing ? `${formatNumber(result.existing)} already saved` : '',
+                uiText('vault.imported', { logins: logins(result.imported) }),
+                result.existing
+                  ? uiText('vault.already', { count: formatNumber(result.existing) })
+                  : '',
                 result.skipped + unreadable
-                  ? `${formatNumber(result.skipped + unreadable)} skipped`
+                  ? uiText('vault.skipped', { count: formatNumber(result.skipped + unreadable) })
                   : '',
                 result.authenticatorKeys
-                  ? `${formatNumber(result.authenticatorKeys)} with authenticator codes`
+                  ? uiText('vault.with', { count: formatNumber(result.authenticatorKeys) })
                   : '',
               ]
                 .filter(Boolean)
                 .join(' · ')}
-              . Now delete the exported file. It isn’t encrypted.
+              {uiText('vault.now')}
             </DialogDescription>
             <form
               onSubmit={(event) => {
@@ -105,15 +109,13 @@ export function VaultImportDialog({
               }}
             >
               <Button type="submit" autoFocus>
-                Done
+                {uiText('common.done')}
               </Button>
             </form>
           </>
         ) : (
           <>
-            <DialogDescription>
-              Export a CSV from Chrome, 1Password or another password manager and choose it here.
-            </DialogDescription>
+            <DialogDescription>{uiText('vault.export')}</DialogDescription>
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -121,7 +123,7 @@ export function VaultImportDialog({
               }}
             >
               <Button variant="outline" render={<label className="vault-import-file" />}>
-                {file ? file.name : 'Choose file'}
+                {file ? file.name : uiText('common.choose_8')}
                 <input
                   type="file"
                   accept=".csv,text/csv"
@@ -131,11 +133,11 @@ export function VaultImportDialog({
               {file && (
                 <p>
                   {[
-                    file.logins.length ? logins(file.logins.length) : 'No logins in this file',
-                    file.unreadable ? `${formatNumber(file.unreadable)} can’t be read` : '',
-                    file.unusableKeys
-                      ? `${formatNumber(file.unusableKeys)} authenticator ${file.unusableKeys === 1 ? 'key' : 'keys'} Nod can’t use`
+                    file.logins.length ? logins(file.logins.length) : uiText('vault.no_5'),
+                    file.unreadable
+                      ? uiText('vault.unreadable', { count: formatNumber(file.unreadable) })
                       : '',
+                    file.unusableKeys ? uiText('vault.unusable', { count: file.unusableKeys }) : '',
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -143,7 +145,7 @@ export function VaultImportDialog({
               )}
               {error && <Notice>{error}</Notice>}
               <Button type="submit" disabled={!file?.logins.length || busy}>
-                Import
+                {uiText('common.import')}
               </Button>
             </form>
           </>

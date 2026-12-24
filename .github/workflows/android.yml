@@ -1,0 +1,220 @@
+name: Android
+
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - link/**
+      - mobile/**
+      - src/web/**
+      - .github/workflows/android.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  link:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: link
+      - name: Check the connection between phone and computer
+        working-directory: link
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D clippy::all -D warnings
+          cargo test --locked
+          cargo build --locked --example host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: link-host
+          path: link/target/debug/examples/host
+          retention-days: 3
+
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.x
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+          components: rustfmt
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('mobile/package-lock.json', 'mobile/src-tauri/Cargo.lock', 'mobile/scripts/prepare-android.mjs') }}
+          restore-keys: gradle-
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/src-tauri
+      - name: Create the Android project
+        working-directory: mobile
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          (cd src-tauri && cargo fmt --check)
+          npm ci
+          npm run tauri -- android init --ci
+          node scripts/prepare-android.mjs
+      - name: Build the app
+        working-directory: mobile
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npm run tauri -- android build --ci --apk --split-per-abi --target aarch64 x86_64
+      - name: Sign the app with a key for this build only
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          password=$(openssl rand -hex 24)
+          keytool -genkeypair -keystore "$RUNNER_TEMP/preview.jks" -storepass "$password" \
+            -alias preview -keyalg RSA -keysize 3072 -validity 365 -dname 'CN=Nod preview'
+          mkdir -p "$RUNNER_TEMP/apk"
+          for abi in arm64 x86_64; do
+            built=$(find mobile/src-tauri/gen/android/app/build/outputs/apk -name "*$abi*release*unsigned.apk")
+            test "$(echo "$built" | wc -l)" = 1
+            "$tools/zipalign" -P 16 -f 4 "$built" "$RUNNER_TEMP/apk/nod-android-$abi.apk"
+            NOD_PREVIEW_PASSWORD=$password "$tools/apksigner" sign --ks "$RUNNER_TEMP/preview.jks" \
+              --ks-pass env:NOD_PREVIEW_PASSWORD "$RUNNER_TEMP/apk/nod-android-$abi.apk"
+            "$tools/apksigner" verify --verbose "$RUNNER_TEMP/apk/nod-android-$abi.apk"
+          done
+          rm "$RUNNER_TEMP/preview.jks"
+          (cd "$RUNNER_TEMP/apk" && sha256sum ./*.apk | tee SHA256SUMS && ls -la)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-x86_64
+          path: ${{ runner.temp }}/apk/nod-android-x86_64.apk
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nod-android-preview
+          path: |
+            ${{ runner.temp }}/apk/nod-android-arm64.apk
+            ${{ runner.temp }}/apk/SHA256SUMS
+          retention-days: 14
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.x
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:web
+      - run: pnpm run assemble:rust-web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: nod-rs/web
+          retention-days: 3
+
+  emulator:
+    needs: [link, apk, web]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: link-host
+          path: ${{ runner.temp }}/work
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk-x86_64
+          path: ${{ runner.temp }}/work
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: ${{ runner.temp }}/work/web
+      - name: Start Nod and the link
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORK: ${{ runner.temp }}/work
+        run: |
+          cd "$WORK"
+          mv nod-android-x86_64.apk nod.apk
+          chmod +x host
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern nod-linux-x86_64-headless --pattern SHA256SUMS
+          grep ' nod-linux-x86_64-headless$' SHA256SUMS | sha256sum --check
+          chmod +x nod-linux-x86_64-headless
+          mkdir -p data link
+          openssl rand -hex 32 > token
+          NOD_WEB_ROOT="$WORK/web" NOD_SERVER=1 NOD_HOST=127.0.0.1 PORT=4310 NOD_DATA_DIR="$WORK/data" \
+            NOD_AUTH_TOKEN="$(cat token)" NOD_VAULT_KEY="$(openssl rand -base64 32)" \
+            DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres \
+            nohup ./nod-linux-x86_64-headless > nod.log 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -fsS -H "Authorization: Bearer $(cat "$WORK/token")" http://127.0.0.1:4310/api/session > /dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS -H "Authorization: Bearer $(cat "$WORK/token")" http://127.0.0.1:4310/api/session > /dev/null || { cat "$WORK/nod.log"; exit 1; }
+          nohup "$WORK/host" 4310 "$WORK/token" "$WORK/link" > "$WORK/link/log.txt" 2>&1 &
+          for _ in $(seq 1 60); do test -s "$WORK/link/code.txt" && break; sleep 1; done
+          test -s "$WORK/link/code.txt" || { cat "$WORK/link/log.txt"; exit 1; }
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the QR code maker
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qrencode
+      - name: Pair and open Nod on a phone
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          WORK: ${{ runner.temp }}/work
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back virtualscene
+          pre-emulator-launch-script: bash mobile/scripts/hang-code-on-emulator-wall.sh
+          script: bash mobile/scripts/check-on-emulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-screens
+          path: |
+            ${{ runner.temp }}/work/screens
+            ${{ runner.temp }}/work/link/log.txt
+            ${{ runner.temp }}/work/nod.log
+          retention-days: 7
+          if-no-files-found: ignore

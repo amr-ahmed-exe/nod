@@ -17,6 +17,8 @@ WORKDIR /app
 COPY src/apps ./src/apps
 COPY src/shared ./src/shared
 COPY desktop/release.json ./desktop/release.json
+COPY link/Cargo.toml ./link/Cargo.toml
+COPY link/src ./link/src
 COPY nod-rs ./nod-rs
 COPY --from=ui-build /app/nod-rs/web ./nod-rs/web
 RUN cargo build --manifest-path nod-rs/Cargo.toml --release --no-default-features --locked

@@ -177,7 +177,7 @@ fn grouped(tool: &str, about: &str, read: Option<bool>) -> Option<&'static str> 
         | "local_files_move"
         | "local_files_trash" => "local",
         "workspace_bash" => "command",
-        "browser" | "sign_in" => "browser",
+        "browser" | "browser_run" | "sign_in" => "browser",
         "bots" | "task" => "setting",
         "skills" if about.starts_with("save") || about.starts_with("patch") => "setting",
         "jobs" | "agent_send" => "helper",
@@ -387,6 +387,35 @@ pub fn of(store: &Store, turn_id: &str) -> Option<Value> {
     from_calls(lang, turn["toolCalls"].as_array()?)
 }
 
+pub fn settle(store: &Store, thread: &str, message: &mut Value) {
+    let turn_id = text(message, "turnId");
+    if message["receipt"]["waiting"].as_u64().unwrap_or_default() == 0
+        || super::approvals::waiting_in_turn(store, thread, &turn_id)
+    {
+        return;
+    }
+    let Some(mut calls) = store
+        .get("turns", &turn_id)
+        .and_then(|turn| turn["toolCalls"].as_array().cloned())
+    else {
+        return;
+    };
+    calls.retain(|call| {
+        call["outcome"] != WAITING
+            || call["ledger"]["approval"]
+                .as_str()
+                .is_some_and(|id| super::approvals::is_open(store, id))
+    });
+    match from_calls(owner_language::of_thread(store, thread), &calls) {
+        Some(receipt) => message["receipt"] = receipt,
+        None => {
+            if let Some(object) = message.as_object_mut() {
+                object.remove("receipt");
+            }
+        }
+    }
+}
+
 fn unfinished(turn: &Value) -> bool {
     matches!(text(turn, "status").as_str(), "failed" | "cancelled")
         && !(text(turn, "status") == "failed"
@@ -566,6 +595,50 @@ mod tests {
         assert!(notes.contains("Could not change something in LinkedIn, and it may have run"));
         assert_eq!(notes.matches("LinkedIn").count(), 1, "{notes}");
         assert!(!resume(&store, "t1", &turn).unwrap().contains("LinkedIn"));
+    }
+
+    #[test]
+    fn a_turn_stops_saying_it_waits_once_its_cards_are_answered() {
+        let store = Store::open_in_memory().unwrap();
+        let turn = json!({ "id": "t", "toolCalls": [
+            call("web_fetch", "https://shop.test/oat", ""),
+            app_call("CONNECTED_MCP_CALL", WAITING, "LinkedIn", false),
+        ] });
+        store.put("turns", "t", &turn).unwrap();
+        let card = |status: &str| json!({ "id": "a1", "threadId": "t1", "status": status, "expiresAt": "2999-01-01T00:00:00.000Z" });
+        store.put("approvals", "a1", &card("pending")).unwrap();
+        store
+            .put(
+                "messages",
+                "m1",
+                &json!({ "id": "m1", "threadId": "t1", "turnId": "t", "approvalId": "a1", "createdAt": "2026-01-01T00:00:00.000Z" }),
+            )
+            .unwrap();
+        let mut reply = json!({ "turnId": "t" });
+        reply["receipt"] =
+            from_calls(Lang::English, turn["toolCalls"].as_array().unwrap()).unwrap();
+
+        let mut shown = reply.clone();
+        settle(&store, "t1", &mut shown);
+        assert_eq!(shown["receipt"]["waiting"], json!(1));
+
+        let mut asked = app_call("CONNECTED_MCP_CALL", WAITING, "LinkedIn", false);
+        asked["ledger"] = json!({ "approval": "a1" });
+        store
+            .put(
+                "turns",
+                "again",
+                &json!({ "id": "again", "toolCalls": [asked] }),
+            )
+            .unwrap();
+        let mut repeated = json!({ "turnId": "again", "receipt": reply["receipt"].clone() });
+        settle(&store, "t1", &mut repeated);
+        assert_eq!(repeated["receipt"]["waiting"], json!(1));
+
+        store.put("approvals", "a1", &card("denied")).unwrap();
+        settle(&store, "t1", &mut reply);
+        assert_eq!(reply["receipt"]["line"], json!("Read a web page."));
+        assert_eq!(reply["receipt"]["waiting"], json!(0));
     }
 
     #[test]

@@ -11,13 +11,13 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Menu } from '@base-ui/react/menu';
 import { Popover } from '@base-ui/react/popover';
 import { parseClayAvatar } from '../../shared/clay-avatar';
 import { TaskMark } from './task-mark';
 import { ChatBot, ChatBots, botIdOf, botPath, focusMessage } from '../lib/bots';
 import type { Bot } from '../../shared/bots';
 import { navigate } from '../lib/navigation';
+import { openWork } from '../lib/open-work';
 import { createPortal } from 'react-dom';
 import { CalendarClock, Copy, Check, CornerUpLeft, Ellipsis, SmilePlus } from './common-icons';
 import Markdown, { type Components } from 'react-markdown';
@@ -29,14 +29,14 @@ import { choiceAnswerText, splitQuestion } from '../../shared/answer-text';
 import type { Activity, Message, Schedule } from '../../shared/contracts';
 import { usePageData } from '../hooks/use-page-data';
 import { schedulesPath } from '../lib/schedule-reconciliation';
-import { describeModelFailure, modelFailureAlternative } from '../../shared/model-quota';
-import { ModelFailureCard, type ModelRecovery } from './model-failure';
+import { describeModelFailure, modelFailureAlternative } from '../lib/model-quota';
+import type { ModelRecovery } from './model-failure';
 import { LiveLine } from './live-line';
 import { ModelNoteLine, ReceiptLine } from './message-extras';
 import { reactionEmoji } from '../../shared/emoji';
 import { usePresentations } from '../hooks/use-presentations';
 import { Button, Loading, Notice, PopoverPositioner, PopoverRoot } from './ui';
-import { ActionMenuItem, ActionMenuPopup, focusMenuItem, useActionMenu } from './action-menu';
+import { deferred } from '../lib/deferred';
 import { errorMessage, post } from '../lib/api';
 import {
   analyticsForCurrentSession,
@@ -76,7 +76,6 @@ const BrowserHandoff = lazy(() =>
 import { AudioPlayer } from './media-players';
 import { ChoiceAnswer } from './choice';
 import type { AnswerChoicesProps } from './answer-choices';
-import { ApprovalCard, ApprovalChoiceCard, ApprovalFields, CodeRequestCard } from './action-card';
 import {
   MessageExternalLink,
   MessageLinkTooltip,
@@ -88,14 +87,18 @@ import { CardPickContext, type CardPick } from './card-pick-context';
 import { formatFullDateTime, formatTime, useDateFormat } from '../lib/date-format';
 import { copyContent, selectedText } from '../lib/clipboard';
 import { MessageAgent } from './chat-room';
+import { uiText, useInterfaceLanguage, useChatLanguage } from '../lib/chat-language';
 
 const Choices = lazy(() =>
   import('./answer-choices').then(
     (m) => ({ default: m.AnswerChoices }),
     (cause: unknown) => ({
-      default: () => (
-        <Notice kind="error">Could not load the choices. {errorMessage(cause)}</Notice>
-      ),
+      default: () => {
+        useInterfaceLanguage();
+        return (
+          <Notice kind="error">{uiText('message.could', { cause: errorMessage(cause) })}</Notice>
+        );
+      },
     }),
   ),
 );
@@ -112,16 +115,19 @@ const AttachmentList = lazy(() =>
   Promise.all([import('./attachment-card'), loadAttachmentStyles()]).then(
     ([module]) => ({ default: module.MessageAttachments }),
     (cause) => ({
-      default: ({ attachments }: Pick<Message, 'attachments'>) => (
-        <div className="message-attachments">
-          <Notice kind="error">Nod could not load the file controls. {errorMessage(cause)}</Notice>
-          {messageFiles(attachments).map((item) => (
-            <a key={item.id} href={item.url} download={item.name}>
-              {item.name}
-            </a>
-          ))}
-        </div>
-      ),
+      default: ({ attachments }: Pick<Message, 'attachments'>) => {
+        useInterfaceLanguage();
+        return (
+          <div className="message-attachments">
+            <Notice kind="error">{uiText('message.nod_2', { cause: errorMessage(cause) })}</Notice>
+            {messageFiles(attachments).map((item) => (
+              <a key={item.id} href={item.url} download={item.name}>
+                {item.name}
+              </a>
+            ))}
+          </div>
+        );
+      },
     }),
   ),
 );
@@ -144,6 +150,7 @@ const ScheduleRunTrack = lazy(() =>
 );
 
 function CopyBlock({ children, table = false }: { children: React.ReactNode; table?: boolean }) {
+  useInterfaceLanguage();
   const content = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState('');
   useEffect(() => {
@@ -154,17 +161,31 @@ function CopyBlock({ children, table = false }: { children: React.ReactNode; tab
   return (
     <div className="message-copy-block" ref={content}>
       {children}
-      <Tooltip content={status === 'Copied' ? 'Copied' : table ? 'Copy table' : 'Copy code'}>
+      <Tooltip
+        content={
+          status === 'Copied'
+            ? uiText('common.copied')
+            : table
+              ? uiText('common.copy_7')
+              : uiText('common.copy_8')
+        }
+      >
         <button
           type="button"
           className="copy-block"
           onClick={() => {
             const element = content.current?.querySelector<HTMLElement>(table ? 'table' : 'pre');
             void copyContent(element?.textContent ?? '', table ? element : undefined)
-              .then(() => setStatus('Copied'))
-              .catch(() => setStatus('Could not copy. Select the text and copy it.'));
+              .then(() => setStatus(uiText('common.copied')))
+              .catch(() => setStatus(uiText('message.could_2')));
           }}
-          aria-label={status === 'Copied' ? 'Copied' : table ? 'Copy table' : 'Copy code'}
+          aria-label={
+            status === 'Copied'
+              ? uiText('common.copied')
+              : table
+                ? uiText('common.copy_7')
+                : uiText('common.copy_8')
+          }
         >
           {status === 'Copied' ? (
             <Check size={14} aria-hidden="true" />
@@ -183,6 +204,11 @@ function CopyBlock({ children, table = false }: { children: React.ReactNode; tab
 }
 
 const ReactionPicker = lazy(() => import('./emoji-picker'));
+const messageMenu = deferred(() => import('./message-menu'));
+const actionCards = deferred(() => import('./action-card'));
+const failureCards = deferred(() => import('./model-failure'));
+export const preloadMessageParts = () =>
+  Promise.all([messageMenu.preload(), actionCards.preload(), failureCards.preload()]);
 const analyticsReactions: Record<string, ReactionAnalytics['reaction']> = {
   '👍': 'thumbs_up',
   '❤️': 'heart',
@@ -239,7 +265,10 @@ const quoteAllowedElements = [
   'br',
   'img',
 ];
-const QuoteImage = ({ alt }: { alt?: string }) => <span>{alt || 'Image'}</span>;
+const QuoteImage = ({ alt }: { alt?: string }) => {
+  useInterfaceLanguage();
+  return <span>{alt || uiText('common.image')}</span>;
+};
 const quoteComponents = {
   p: QuoteBlock,
   div: QuoteBlock,
@@ -264,10 +293,11 @@ export const MessageQuote = memo(function MessageQuote({
   message: NonNullable<Message['replyTo']> & { from?: string };
   composing?: boolean;
 }) {
+  useInterfaceLanguage();
   const botId = useContext(ChatBot);
   const raw = useHtmlPlugin(message.text.includes('<'));
   return (
-    <Tooltip content="Go to original message">
+    <Tooltip content={uiText('message.go_to')}>
       <button
         type="button"
         className="message-reply-quote"
@@ -275,8 +305,12 @@ export const MessageQuote = memo(function MessageQuote({
       >
         {!composing && <CornerUpLeft className="message-reply-icon" size={14} />}
         <strong>
-          {composing ? 'Replying to ' : ''}
-          {message.role === 'assistant' ? (message.from ?? 'Nod') : composing ? 'yourself' : 'You'}
+          {composing ? uiText('common.replying') : ''}
+          {message.role === 'assistant'
+            ? (message.from ?? 'Nod')
+            : composing
+              ? 'yourself'
+              : uiText('common.you_2')}
         </strong>
         <span
           className="message-excerpt"
@@ -292,7 +326,7 @@ export const MessageQuote = memo(function MessageQuote({
               unwrapDisallowed
               components={quoteComponents}
             >
-              {message.text || 'Attachment'}
+              {message.text || uiText('common.attachment')}
             </Markdown>
           )}
         </span>
@@ -306,28 +340,11 @@ function mentionsSchedules(text: string, origin: string) {
 }
 
 function openSchedule(schedule?: Schedule) {
-  const open = () =>
-    !window.dispatchEvent(
-      new CustomEvent('nod:open-schedule', {
-        cancelable: true,
-        detail: { scheduleId: schedule?.id },
-      }),
-    );
-  const home = schedule?.botId ? botPath(schedule.botId) : '/';
-  if (!schedule || botIdOf(window.location.pathname) === (schedule.botId ?? undefined)) {
-    open();
-    return;
-  }
-  navigate(home);
-  let frames = 60;
-  const retry = () => {
-    if (window.location.pathname === home && open()) return;
-    if (--frames > 0) requestAnimationFrame(retry);
-  };
-  requestAnimationFrame(retry);
+  openWork('schedule', schedule?.id, schedule?.botId);
 }
 
 function ScheduleActions({ scheduleId }: { scheduleId?: string }) {
+  useInterfaceLanguage();
   const schedules = usePageData<Schedule[]>(schedulesPath);
   const schedule = scheduleId ? schedules.data?.find((item) => item.id === scheduleId) : undefined;
   return (
@@ -338,7 +355,7 @@ function ScheduleActions({ scheduleId }: { scheduleId?: string }) {
         onClick={() => openSchedule(schedule)}
       >
         <CalendarClock size={16} aria-hidden="true" />
-        {schedule ? 'See schedule' : 'See schedules'}
+        {schedule ? uiText('common.see') : uiText('common.see_2')}
       </button>
     </div>
   );
@@ -419,7 +436,7 @@ export const MessageText = memo(function MessageText({
   if (!plain) formatted.current = true;
   if (plain)
     return (
-      <div className="message-text">
+      <div className="message-text" dir={textDirection(text)}>
         <p dir={textDirection(text)}>{text.trimEnd()}</p>
         {controls}
       </div>
@@ -437,26 +454,28 @@ export const MessageText = memo(function MessageText({
 });
 
 const messageRemarkPlugins = [remarkGfm, remarkLinkDestinations];
-const messageRehypePlugins: NonNullable<Parameters<typeof Markdown>[0]['rehypePlugins']> = [
+const messageRehypePlugins = (around?: 'rtl' | 'ltr'): MarkdownPlugins => [
   rehypeMessageBreaks,
   rehypeLocalLinks,
   [rehypeSanitize, messageSchema],
-  rehypeTextDirection,
+  [rehypeTextDirection, around],
   rehypeDropBlankMessage,
 ];
 
 const MarkdownBlock = memo(function MarkdownBlock({
   text,
   raw,
+  around,
   components,
 }: {
   text: string;
+  around?: 'rtl' | 'ltr';
   raw?: HtmlPlugin;
   components: Components;
 }) {
   const rehype = useMemo<MarkdownPlugins>(
-    () => (raw ? [raw, ...messageRehypePlugins] : messageRehypePlugins),
-    [raw],
+    () => (raw ? [raw, ...messageRehypePlugins(around)] : messageRehypePlugins(around)),
+    [raw, around],
   );
   return (
     <Markdown remarkPlugins={messageRemarkPlugins} rehypePlugins={rehype} components={components}>
@@ -478,6 +497,8 @@ function FormattedMessage({
   scheduleId?: string;
   children: ReactNode;
 }) {
+  useInterfaceLanguage();
+  useChatLanguage();
   const preview = useMessageLinkPreview();
   const telegramUrl = useTelegramChatUrl(text);
   const raw = useHtmlPlugin(text.includes('<'));
@@ -499,10 +520,15 @@ function FormattedMessage({
         </CopyBlock>
       ),
       a: ({ href, children, node }) => {
-        if (href?.startsWith('#mention-')) return <span className="bot-mention">{children}</span>;
+        if (href?.startsWith('#mention-'))
+          return (
+            <span className="bot-mention" dir="auto">
+              {children}
+            </span>
+          );
         if (href && botIdOf(href))
           return (
-            <a className="bot-mention" href={href}>
+            <a className="bot-mention" href={href} dir="auto">
               {children}
             </a>
           );
@@ -544,7 +570,11 @@ function FormattedMessage({
         );
       },
       img: ({ src, alt }) =>
-        src ? <img src={src} alt={alt ?? ''} loading="lazy" /> : <span>{alt || 'Image'}</span>,
+        src ? (
+          <img src={src} alt={alt ?? ''} loading="lazy" />
+        ) : (
+          <span>{alt || uiText('common.image')}</span>
+        ),
       input: ({ checked }) => (
         <input
           type="checkbox"
@@ -557,14 +587,16 @@ function FormattedMessage({
     }),
     [preview.handle, preview.id, telegramUrl, scheduleId, origin, actionHrefs, connectedAppIds],
   );
+  const around = textDirection(text);
   return (
     <>
-      <div className="message-text">
+      <div className="message-text" dir={around}>
         {markdownBlocks(text).map((block, index) => (
           <MarkdownBlock
             key={index}
             text={block}
             raw={block.includes('<') ? raw : undefined}
+            around={around}
             components={components}
           />
         ))}
@@ -614,6 +646,7 @@ export interface MessageWork {
 }
 
 function WorkLabel({ work }: { work: MessageWork }) {
+  useInterfaceLanguage();
   const content = (
     <>
       {work.status !== 'idle' ? (
@@ -630,7 +663,7 @@ function WorkLabel({ work }: { work: MessageWork }) {
     </>
   );
   return work.onOpen ? (
-    <Tooltip content="Go to task">
+    <Tooltip content={uiText('chat.go_to_2')}>
       <button
         type="button"
         className="message-work"
@@ -698,6 +731,7 @@ export const MessageBubble = memo(function MessageBubble({
   handoff?: boolean;
   handoffPaused?: boolean;
 }) {
+  useInterfaceLanguage();
   const dateFormat = useDateFormat();
   const chatBots = useContext(ChatBots);
   const presentations = usePresentations(Boolean(message.presentation));
@@ -716,6 +750,9 @@ export const MessageBubble = memo(function MessageBubble({
     !streaming &&
     message.answerChoices &&
     (message.presentation?.type === 'items' || message.presentation?.type === 'compare'),
+  );
+  const Cards = actionCards.useDeferred(Boolean(message.approval || codeRequest), (cause) =>
+    setError(errorMessage(cause)),
   );
   const card =
     message.role !== 'assistant' || streaming
@@ -903,9 +940,9 @@ export const MessageBubble = memo(function MessageBubble({
                   if (!chosen.length) setPicked([]);
                 } else if (result === 'unavailable') {
                   setGone(true);
-                  setError('This choice is no longer available.');
+                  setError(uiText('message.this'));
                 } else if (result === false) {
-                  setError('Your choice could not be sent. Try again.');
+                  setError(uiText('message.your'));
                 }
               },
               (cause) => {
@@ -932,7 +969,7 @@ export const MessageBubble = memo(function MessageBubble({
                   setWritten('');
                   setPicked([]);
                 } else {
-                  setError('Could not dismiss this prompt. Try again.');
+                  setError(uiText('message.could_3'));
                 }
               },
               (cause) => {
@@ -1026,6 +1063,11 @@ export const MessageBubble = memo(function MessageBubble({
     window.addEventListener('blur', cancelHold);
   }, [cancelHold]);
   const [menuMounted, setMenuMounted] = useState(false);
+  const Menu = messageMenu.useDeferred(menuMounted, (cause) => {
+    setMenuMounted(false);
+    setPanel(null);
+    setError(errorMessage(cause));
+  });
   function openMenu(point?: { x: number; y: number }) {
     cancelHold();
     const body = messageBody.current;
@@ -1039,9 +1081,8 @@ export const MessageBubble = memo(function MessageBubble({
         getComputedStyle(body!).getPropertyValue('--compact-message-actions').trim() === '1',
     });
   }
-  function openReactions(fromMenu: boolean, keyboard: boolean) {
+  function openReactions(fromMenu: boolean, keyboard: boolean, menuBox?: DOMRect) {
     const body = messageBody.current;
-    const menuBox = menu.popup.ref.current?.getBoundingClientRect();
     switchingPanel.current = fromMenu;
     reactionFocus.current = fromMenu ? menuTrigger.current : pickerTrigger.current;
     setPanel({
@@ -1055,16 +1096,6 @@ export const MessageBubble = memo(function MessageBubble({
           : undefined,
     });
   }
-  const menu = useActionMenu({
-    open: panel?.kind === 'menu',
-    onOpenChange(next) {
-      if (!next) setPanel((current) => (current?.kind === 'menu' ? null : current));
-    },
-    control: () => menuTrigger.current,
-    restoreFocus: () => !switchingPanel.current,
-    onOpened: (popup) =>
-      focusMenuItem(popup.querySelector<HTMLElement>('[role^="menuitem"]:not([data-disabled])')),
-  });
   const agentReaction =
     message.role === 'user'
       ? reactionEmoji(message.reactions?.find((item) => item.actor === 'assistant')?.reaction ?? '')
@@ -1153,7 +1184,7 @@ export const MessageBubble = memo(function MessageBubble({
       clearTimeout(copyTimeout.current);
       copyTimeout.current = setTimeout(() => setCopied(false), 2000);
     } catch {
-      setError('The message could not be copied.');
+      setError(uiText('message.the'));
     }
   }
   function reply(method: 'button' | 'context_menu') {
@@ -1166,6 +1197,9 @@ export const MessageBubble = memo(function MessageBubble({
     !run && message.role === 'assistant' && message.streamId?.startsWith('model-failure:')
       ? describeModelFailure(message.text)
       : undefined;
+  const Failure = failureCards.useDeferred(Boolean(modelFailure), (cause) =>
+    setError(errorMessage(cause)),
+  );
   const unexpectedError =
     !run &&
     message.role === 'assistant' &&
@@ -1188,7 +1222,7 @@ export const MessageBubble = memo(function MessageBubble({
                   {shownText}
                 </div>
               )}
-              <Notice kind="error">Nod could not load the visual. Reload Nod to try again.</Notice>
+              <Notice kind="error">{uiText('message.nod_3')}</Notice>
             </>
           ) : (
             <Loading />
@@ -1202,9 +1236,9 @@ export const MessageBubble = memo(function MessageBubble({
       className={`message message-${message.role}${grouped ? ' message-grouped' : ''}${panel ? ' message-panel-open' : ''}`}
       aria-label={
         streaming
-          ? `${speakerName} is responding`
+          ? uiText('message.is', { speakerName })
           : message.role === 'user'
-            ? 'You'
+            ? uiText('common.you_2')
             : (message.speakerName ?? speakerName)
       }
       data-message-id={streaming ? undefined : message.id}
@@ -1233,8 +1267,8 @@ export const MessageBubble = memo(function MessageBubble({
             <ScheduleRunTrack run={run} />
           </Suspense>
         )}
-        {modelFailure && (
-          <ModelFailureCard
+        {modelFailure && Failure && (
+          <Failure.ModelFailureCard
             failure={modelFailure}
             alternative={
               modelRecovery?.alternative ? undefined : modelFailureAlternative(message.text)
@@ -1337,15 +1371,19 @@ export const MessageBubble = memo(function MessageBubble({
                 <MessageAttachments attachments={message.attachments} />
               )}
               {card === 'approval' ? (
-                <ApprovalChoiceCard
-                  approval={message.approval!}
-                  disabled={answersDisabled}
-                  onAnswer={onApprove}
-                  onStopTask={onStopTask}
-                  taskStopped={taskStopped}
-                >
-                  {cardTitle}
-                </ApprovalChoiceCard>
+                Cards ? (
+                  <Cards.ApprovalChoiceCard
+                    approval={message.approval!}
+                    disabled={answersDisabled}
+                    onAnswer={onApprove}
+                    onStopTask={onStopTask}
+                    taskStopped={taskStopped}
+                  >
+                    {cardTitle}
+                  </Cards.ApprovalChoiceCard>
+                ) : (
+                  cardTitle
+                )
               ) : card === 'choices' ? (
                 <AnswerChoices
                   key={message.id}
@@ -1418,12 +1456,12 @@ export const MessageBubble = memo(function MessageBubble({
             {!streaming && (
               <TooltipGroup>
                 {canOpenMenu && (
-                  <TooltipTrigger content="More message actions">
+                  <TooltipTrigger content={uiText('message.more')}>
                     <button
                       ref={menuTrigger}
                       type="button"
                       className="message-trigger message-menu-trigger"
-                      aria-label="More message actions"
+                      aria-label={uiText('message.more')}
                       aria-haspopup="menu"
                       aria-expanded={
                         panel?.kind === 'menu' ||
@@ -1450,13 +1488,17 @@ export const MessageBubble = memo(function MessageBubble({
                     {message.via ? ` · ${message.via}` : ''}
                   </time>
                 </TooltipTrigger>
-                <div className="message-actions" role="group" aria-label="Message actions">
+                <div
+                  className="message-actions"
+                  role="group"
+                  aria-label={uiText('common.message_5')}
+                >
                   {onReply && (
-                    <TooltipTrigger content="Reply">
+                    <TooltipTrigger content={uiText('common.reply')}>
                       <button
                         type="button"
                         className="message-trigger message-reply-trigger"
-                        aria-label="Reply to message"
+                        aria-label={uiText('message.reply')}
                         onClick={() => reply('button')}
                       >
                         <CornerUpLeft size={17} aria-hidden="true" />
@@ -1479,14 +1521,14 @@ export const MessageBubble = memo(function MessageBubble({
                         }
                       }}
                     >
-                      <TooltipTrigger content="React">
+                      <TooltipTrigger content={uiText('common.react')}>
                         <Popover.Trigger
                           render={
                             <button
                               type="button"
                               className="message-trigger message-react-trigger"
                               ref={pickerTrigger}
-                              aria-label="React to message"
+                              aria-label={uiText('message.react')}
                               disabled={reacting}
                             />
                           }
@@ -1504,10 +1546,10 @@ export const MessageBubble = memo(function MessageBubble({
                         >
                           <Popover.Popup
                             className={`chat-emoji-popover${panel?.kind === 'reactions' && panel.expanded ? '' : ' is-compact'}`}
-                            aria-label="Choose a reaction"
+                            aria-label={uiText('message.choose')}
                             finalFocus={() => reactionFocus.current ?? false}
                           >
-                            <Suspense fallback={<Loading label="Loading emoji…" />}>
+                            <Suspense fallback={<Loading label={uiText('common.loading_9')} />}>
                               <ReactionPicker
                                 expanded={panel?.kind === 'reactions' && panel.expanded}
                                 keyboard={panel?.kind === 'reactions' && panel.keyboard}
@@ -1536,11 +1578,13 @@ export const MessageBubble = memo(function MessageBubble({
                     </PopoverRoot>
                   )}
                   {canCopy && (
-                    <TooltipTrigger content={copied ? 'Copied' : 'Copy message'}>
+                    <TooltipTrigger
+                      content={copied ? uiText('common.copied') : uiText('common.copy_4')}
+                    >
                       <button
                         type="button"
                         className="message-trigger message-copy-trigger"
-                        aria-label={copied ? 'Message copied' : 'Copy message'}
+                        aria-label={copied ? uiText('common.message_7') : uiText('common.copy_4')}
                         onClick={() => void copy('button')}
                       >
                         {copied ? (
@@ -1554,7 +1598,9 @@ export const MessageBubble = memo(function MessageBubble({
                 </div>
                 {reaction && message.role === 'assistant' ? (
                   <TooltipTrigger
-                    content={`Your reaction: ${selectedName || reactionName(reaction)}. Click to remove`}
+                    content={uiText('message.your_2', {
+                      reaction: selectedName || reactionName(reaction),
+                    })}
                     key={reaction}
                   >
                     <button
@@ -1562,7 +1608,9 @@ export const MessageBubble = memo(function MessageBubble({
                       className={reactionClass}
                       disabled={reacting}
                       onClick={() => void leave(reaction, 'pin')}
-                      aria-label={`Remove your ${selectedName || reactionName(reaction)} reaction`}
+                      aria-label={uiText('message.remove', {
+                        reaction: selectedName || reactionName(reaction),
+                      })}
                     >
                       <span aria-hidden="true">{reactionEmoji(reaction)}</span>
                     </button>
@@ -1570,13 +1618,17 @@ export const MessageBubble = memo(function MessageBubble({
                 ) : (
                   agentReaction && (
                     <TooltipTrigger
-                      content={`Nod reacted: ${reactionName(agentReaction)}`}
+                      content={uiText('message.nod', {
+                        agentReaction: reactionName(agentReaction),
+                      })}
                       key={agentReaction}
                     >
                       <span
                         className={reactionClass}
                         role="img"
-                        aria-label={`Nod reacted: ${reactionName(agentReaction)}`}
+                        aria-label={uiText('message.nod', {
+                          agentReaction: reactionName(agentReaction),
+                        })}
                       >
                         {agentReaction}
                       </span>
@@ -1596,7 +1648,7 @@ export const MessageBubble = memo(function MessageBubble({
               disabled={answersDisabled}
               onClick={onRetry}
             >
-              Retry
+              {uiText('common.retry')}
             </Button>
           </div>
         )}
@@ -1623,16 +1675,22 @@ export const MessageBubble = memo(function MessageBubble({
               />
             </CardPickContext.Provider>
           )}
-        {message.role === 'assistant' && !streaming && message.approval?.fields && (
-          <ApprovalCard approval={message.approval} disabled={answersDisabled} onAnswer={onApprove}>
-            <ApprovalFields
+        {message.role === 'assistant' && !streaming && message.approval?.fields && Cards && (
+          <Cards.ApprovalCard
+            approval={message.approval}
+            disabled={answersDisabled}
+            onAnswer={onApprove}
+          >
+            <Cards.ApprovalFields
               fields={message.approval.fields}
               body={message.approval.body}
               bodyCut={message.approval.bodyCut}
             />
-          </ApprovalCard>
+          </Cards.ApprovalCard>
         )}
-        {message.role === 'assistant' && !streaming && codeRequest && <CodeRequestCard />}
+        {message.role === 'assistant' && !streaming && codeRequest && Cards && (
+          <Cards.CodeRequestCard />
+        )}
         {quote &&
           onReply &&
           createPortal(
@@ -1647,62 +1705,35 @@ export const MessageBubble = memo(function MessageBubble({
               onClick={() => reply('button')}
             >
               <CornerUpLeft size={14} aria-hidden="true" />
-              Reply to selection
+              {uiText('message.reply_2')}
             </Button>,
             document.body,
           )}
         {error && <Notice>{error}</Notice>}
         {copied && (
           <span className="sr-only" role="status">
-            Copied
+            {uiText('common.copied')}
           </span>
         )}
       </div>
-      {canOpenMenu && menuMounted && (
-        <Menu.Root {...menu.root}>
-          <ActionMenuPopup
-            menu={menu}
-            label="Message actions"
-            className="chat-message-menu"
-            anchor={(panel?.kind === 'menu' && panel.anchor) || menuTrigger}
-            align="start"
-            sideOffset={0}
-          >
-            {onReply && (
-              <ActionMenuItem onClick={() => reply('context_menu')}>
-                <CornerUpLeft size={16} aria-hidden="true" />
-                Reply
-              </ActionMenuItem>
-            )}
-            {message.role === 'assistant' && (
-              <ActionMenuItem
-                disabled={reacting}
-                onClick={(event) => openReactions(true, event.detail === 0)}
-              >
-                <SmilePlus size={16} aria-hidden="true" />
-                React
-              </ActionMenuItem>
-            )}
-            {canCopy && (
-              <>
-                <ActionMenuItem onClick={() => void copy('context_menu')}>
-                  {copied ? (
-                    <Check size={16} aria-hidden="true" />
-                  ) : (
-                    <Copy size={16} aria-hidden="true" />
-                  )}
-                  Copy
-                </ActionMenuItem>
-                {!(panel?.kind === 'menu' && panel.compact) && (
-                  <ActionMenuItem onClick={() => void copy('context_menu', true)}>
-                    <Copy size={16} aria-hidden="true" />
-                    Copy Markdown
-                  </ActionMenuItem>
-                )}
-              </>
-            )}
-          </ActionMenuPopup>
-        </Menu.Root>
+      {canOpenMenu && menuMounted && Menu && (
+        <Menu.MessageMenu
+          open={panel?.kind === 'menu'}
+          compact={panel?.kind === 'menu' && Boolean(panel.compact)}
+          anchor={(panel?.kind === 'menu' && panel.anchor) || menuTrigger}
+          control={() => menuTrigger.current}
+          restoreFocus={() => !switchingPanel.current}
+          onClose={() => setPanel((current) => (current?.kind === 'menu' ? null : current))}
+          onReply={onReply && (() => reply('context_menu'))}
+          onReact={
+            message.role === 'assistant'
+              ? (keyboard, box) => openReactions(true, keyboard, box)
+              : undefined
+          }
+          onCopy={canCopy ? (markdown) => void copy('context_menu', markdown) : undefined}
+          reacting={reacting}
+          copied={Boolean(copied)}
+        />
       )}
     </article>
   );

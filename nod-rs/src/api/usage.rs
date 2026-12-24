@@ -149,6 +149,14 @@ fn light_model(store: &Store) -> Option<Value> {
         .then(|| light.clone())
 }
 
+pub(crate) fn has_separate_light_model(store: &Store) -> bool {
+    let Some(light) = light_model(store) else {
+        return false;
+    };
+    let state = super::models_state(store);
+    text(&light, "connectionId") != text(&state["selection"], "connectionId")
+}
+
 pub fn recorded_call(
     store: &Store,
     live: &Live,
@@ -3918,6 +3926,35 @@ mod tests {
     }
 
     #[test]
+    fn a_light_model_counts_as_separate_only_on_another_connection() {
+        let store = Store::open_in_memory().unwrap();
+        let connection = |id: &str| {
+            json!({
+                "id": id, "provider": "compatible", "method": "api_key", "label": id,
+                "status": "connected", "url": "http://127.0.0.1:9/v1",
+                "models": [{ "id": id, "name": id }], "key": "sk-test"
+            })
+        };
+        let models = |light: &str| {
+            json!({
+                "connections": [connection("chat"), connection("other")],
+                "selection": { "connectionId": "chat", "modelId": "chat", "effort": "high" },
+                "light": { "connectionId": light, "modelId": light, "effort": "high" },
+                "routes": {}
+            })
+        };
+        store.set_setting("models", &models("chat"));
+        assert!(!has_separate_light_model(&store));
+        store.set_setting("models", &models("other"));
+        assert!(has_separate_light_model(&store));
+        store.set_setting(
+            "models",
+            &json!({ "connections": [connection("chat")], "selection": { "connectionId": "chat", "modelId": "chat" }, "routes": {} }),
+        );
+        assert!(!has_separate_light_model(&store));
+    }
+
+    #[test]
     fn a_side_call_uses_the_light_model_when_the_owner_set_one_and_the_chat_model_otherwise() {
         let answering = |text: &'static str| {
             let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
@@ -4033,5 +4070,36 @@ mod tests {
             "the provider key is in the error: {error}"
         );
         assert!(error.contains("Invalid API key"), "{error}");
+    }
+
+    #[test]
+    fn background_work_with_opencode_chosen_and_no_backup_calls_no_other_saved_model() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [
+                    {
+                        "id": "program", "provider": crate::opencode::PROVIDER, "method": "program",
+                        "label": "OpenCode", "status": "connected",
+                        "models": [{ "id": "opencode/one", "name": "One" }]
+                    },
+                    {
+                        "id": "saved", "provider": "compatible", "method": "api_key", "label": "Saved",
+                        "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+                        "models": [{ "id": "m", "name": "M" }], "key": "sk-saved"
+                    }
+                ],
+                "selection": { "connectionId": "program", "modelId": "opencode/one", "effort": "off" },
+                "backups": [],
+                "routes": {}
+            }),
+        );
+        let call = ModelCall::new("memory", "Learn from your messages");
+        let error = background_call(&store, &Live::default(), &call, "s", "i").unwrap_err();
+        assert_eq!(error, crate::opencode::NOT_HERE);
+        assert!(server.try_recv().unwrap().is_none());
     }
 }

@@ -48,43 +48,99 @@ const directed = new Set([
   'th',
 ]);
 
+const codeSpans = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
 const technicalWord = /[/\\@_]|[a-z\d-]\.[a-z\d]/i;
 const rightToLeft =
   /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
 
-export function textDirection(value: string | Root | Element) {
-  let score = 0;
-  let words = 0;
+type Direction = 'rtl' | 'ltr';
+
+export function textDirection(
+  value: string | Root | Element,
+  around: Direction | undefined = currentChatLanguage() === 'ar' ? 'rtl' : undefined,
+): Direction | undefined {
+  let rtl = 0;
+  let ltr = 0;
+  let technical = false;
+  let opensRtl: boolean | undefined;
+  const tag = typeof value !== 'string' && value.type === 'element' ? value.tagName : '';
+  const list = tag === 'ul' || tag === 'ol';
+  const skipped = new Set(list || tag === 'li' ? ['code', 'pre', 'ul', 'ol'] : ['code', 'pre']);
   function count(text: string | Root | Element) {
     if (typeof text === 'string') {
       for (const word of text.split(/\s+/)) {
-        const letter = technicalWord.test(word) ? undefined : /\p{L}/u.exec(word)?.[0];
-        if (letter) {
-          words++;
-          score += rightToLeft.test(letter) ? 1 : -1;
+        if (technicalWord.test(word)) {
+          technical = true;
+          continue;
         }
+        const letter = /\p{L}/u.exec(word)?.[0];
+        if (!letter) continue;
+        const isRtl = rightToLeft.test(letter);
+        opensRtl ??= isRtl;
+        if (isRtl) rtl++;
+        else ltr++;
       }
       return;
     }
     for (const child of text.children) {
       if (child.type === 'text') count(child.value);
-      else if (child.type === 'element' && child.tagName !== 'code' && child.tagName !== 'pre')
-        count(child);
+      else if (child.type === 'element' && !skipped.has(child.tagName)) count(child);
     }
   }
-  count(value);
-  return score + (words && currentChatLanguage() === 'ar' ? 1 : 0) > 0 ? 'rtl' : undefined;
+  count(typeof value === 'string' ? value.replace(codeSpans, ' ') : value);
+  if (!rtl) return ltr || technical ? 'ltr' : undefined;
+  if (rtl >= ltr || (list && around === 'rtl')) return 'rtl';
+  const leans = [ltr - rtl === 1, opensRtl, around === 'rtl'].filter(Boolean).length;
+  return leans >= 2 ? 'rtl' : 'ltr';
 }
 
-export function rehypeTextDirection() {
-  return (tree: Root) => {
-    visit(tree, 'element', (node) => {
-      if (node.tagName === 'pre' || node.tagName === 'code') return SKIP;
-      if (!directed.has(node.tagName)) return;
-      const dir = textDirection(node);
+const blocksInItem = new Set([...directed, 'div', 'input', 'pre']);
+
+function isolate(node: Element, dir: Direction) {
+  const children: Element['children'] = [];
+  let run: Element | undefined;
+  for (const child of node.children) {
+    if (child.type === 'comment' || (child.type === 'element' && blocksInItem.has(child.tagName))) {
+      run = undefined;
+      children.push(child);
+      continue;
+    }
+    if (!run && child.type === 'text' && !child.value.trim()) {
+      children.push(child);
+      continue;
+    }
+    if (!run) {
+      run = { type: 'element', tagName: 'bdi', properties: { dir }, children: [] };
+      children.push(run);
+    }
+    run.children.push(child);
+  }
+  node.children = children;
+}
+
+export function rehypeTextDirection(message?: Direction) {
+  function walk(parent: Root | Element, around?: Direction, side?: Direction) {
+    for (const node of parent.children) {
+      if (node.type !== 'element' || node.tagName === 'pre' || node.tagName === 'code') continue;
+      if (!directed.has(node.tagName)) {
+        walk(node, around, side);
+        continue;
+      }
+      const own = textDirection(node, around);
+      const item =
+        node.tagName === 'li' ||
+        (node.tagName === 'p' && parent.type === 'element' && parent.tagName === 'li');
+      let dir = own;
+      if (item && side && own && own !== side) {
+        isolate(node, own);
+        dir = side;
+      }
       if (dir) node.properties = { ...node.properties, dir };
-    });
-  };
+      const list = ['ul', 'ol', 'li'].includes(node.tagName);
+      walk(node, dir ?? around, list ? (dir ?? side) : undefined);
+    }
+  }
+  return (tree: Root) => walk(tree, message);
 }
 
 export function rehypeDropBlankMessage() {

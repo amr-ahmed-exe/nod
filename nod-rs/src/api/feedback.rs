@@ -2500,7 +2500,7 @@ fn model_connections(store: &Store, aliases: &mut Aliases) -> Vec<Value> {
                             json!({
                                 "id": model_identifier(model.get("id").and_then(Value::as_str)),
                                 "contextWindow": amount(model.get("contextWindow").and_then(Value::as_f64)),
-                                "images": model.get("vision").and_then(Value::as_bool).unwrap_or(false),
+                                "images": model.get("vision").and_then(Value::as_bool),
                                 "efforts": model
                                     .get("efforts")
                                     .and_then(Value::as_array)
@@ -3771,6 +3771,26 @@ mod tests {
                 }),
             )
             .unwrap();
+        let call = crate::api::turn_state::called(
+            &crate::llm::ToolCallRequest {
+                id: "c1".to_string(),
+                name: "CONNECTED_MCP_CALL".to_string(),
+                arguments: json!({ "tool": "SEND", "input": { "to": "ada@example.com", "title": secret } }),
+            },
+            &crate::llm::ToolExecResult {
+                content: json!({ "ok": true, "result": format!("{secret} for INV-7731") })
+                    .to_string(),
+                is_error: false,
+            },
+        );
+        assert!(!call.to_string().contains(secret), "{call}");
+        test.store
+            .put(
+                "turns",
+                "turn-1",
+                &json!({ "id": "turn-1", "threadId": "t1", "status": "succeeded", "createdAt": iso_now(), "toolCalls": [call] }),
+            )
+            .unwrap();
 
         let reply = test.call(
             &StubDelivery::new(false, Vec::new()),
@@ -3794,6 +3814,7 @@ mod tests {
         let id = text_of(&reply.body, "id");
         let content = text_of(&reply.body, "content");
         for private in [
+            "INV-7731",
             secret,
             owner,
             "C:\\Users\\private\\notes.txt",

@@ -102,13 +102,13 @@
 @keyframes ob-brain-page-in {
   from {
     opacity: 0;
-    transform: translateX(12px);
+    transform: translateX(calc(12px * var(--inline-sign)));
   }
 }
 @keyframes ob-brain-page-back {
   from {
     opacity: 0;
-    transform: translateX(-12px);
+    transform: translateX(calc(-12px * var(--inline-sign)));
   }
 }
 .ob-brain-catalog {
@@ -132,8 +132,8 @@
   content: '';
   position: absolute;
   top: 0;
-  right: 12px;
-  left: 12px;
+  inset-inline-end: 12px;
+  inset-inline-start: 12px;
   border-top: 1px solid var(--color-border-secondary);
 }
 .ob-brain-providers > li:has(:hover:not(:disabled), :focus-visible)::before,
@@ -153,7 +153,7 @@
   color: var(--color-text);
   font: inherit;
   font-weight: 500;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: none;
 }
@@ -220,7 +220,8 @@
   align-items: center;
   gap: 8px;
   min-height: 52px;
-  padding: 8px 16px 8px 8px;
+  padding-block: 8px;
+  padding-inline: 8px 16px;
   border-bottom: 1px solid var(--color-border-secondary);
 }
 .ob-brain-header > h3 {
@@ -335,7 +336,7 @@
 @media (max-width: 640px) {
   .ob-brain-more-logos {
     flex-basis: 100%;
-    padding-left: 36px;
+    padding-inline-start: 36px;
   }
   .ob-brain-body {
     padding: 16px;

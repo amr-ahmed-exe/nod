@@ -2,6 +2,7 @@ import type { ModelWorkspace } from '../../shared/models';
 import { feedbackActivity } from './feedback-activity';
 import { feedbackClient } from './feedback-client';
 import { recordFeedbackError, setFeedbackErrorOwner } from './feedback-errors';
+import { uiText } from './language-store';
 
 export class ApiError extends Error {
   constructor(
@@ -17,7 +18,7 @@ export class ApiError extends Error {
 }
 
 const routeWords = new Set(
-  'accounts activity archive around audio authorize azure catalog commands complete connect connections context details disconnect discovery done endpoints entries export forget icon import instance introduction keep-out keys limit mcp model model-setup navigate notes oauth opened pairing pass prepare preview profile reaction reconnect refresh renew report reset restore retry routes schedule-draft screen search selection sessions setup-cancel setup-return setup-status skills status steps stop stream suggestions survey-seen telegram updates-email voices welcome whatsapp work'.split(
+  'accounts activity archive around audio authorize azure catalog commands complete connect connections context details devices disconnect discovery done endpoints entries export forget icon import instance introduction keep-out keys limit mcp model model-setup navigate notes oauth opened pairing pass prepare preview profile reaction reconnect refresh renew report reset restore retry routes schedule-draft screen search selection sessions setup-cancel setup-return setup-status skills status steps stop stream suggestions survey-seen telegram updates-email voices welcome whatsapp work'.split(
     ' ',
   ),
 );
@@ -123,7 +124,7 @@ async function request<T>(
       options.signal?.aborted ||
       (expectedAccount && generation !== accountGeneration)
     )
-      throw new DOMException('The account changed.', 'AbortError');
+      throw new DOMException(uiText('api.account_changed'), 'AbortError');
     status = response.status;
     const date = Date.parse(response.headers.get('Date') ?? '');
     if (Number.isFinite(date)) feedbackClient.clockOffsetMs = date - Date.now();
@@ -155,7 +156,7 @@ async function request<T>(
       options.signal?.aborted ||
       (expectedAccount && generation !== accountGeneration)
     )
-      throw new DOMException('The account changed.', 'AbortError');
+      throw new DOMException(uiText('api.account_changed'), 'AbortError');
     return result;
   } catch (error) {
     const timedOut = signal?.aborted && signal.reason?.name === 'TimeoutError';
@@ -193,7 +194,7 @@ export async function responseError(response: Response, signal?: AbortSignal) {
     (value): value is string => typeof value === 'string' && !!value.trim(),
   );
   return new ApiError(
-    reason ?? `The request could not be completed (HTTP ${response.status}).`,
+    reason ?? uiText('api.http_failed', { status: response.status }),
     response.status,
     typeof body?.step === 'string' ? body.step : undefined,
     workspaces,
@@ -232,7 +233,7 @@ export function apiStream(
 ) {
   return request(path, options, async (response, signal) => {
     await requireOk(response, signal);
-    if (!response.body) throw new Error('The browser view could not connect.');
+    if (!response.body) throw new Error(uiText('api.view_failed'));
     await consume(response.body, signal);
   });
 }
@@ -248,7 +249,7 @@ export async function apiBytes(path: string, limit: number, options: RequestInit
         const { done, value } = await reader.read();
         if (done) break;
         length += value.byteLength;
-        if (length > limit) throw new Error('The file is too large to preview.');
+        if (length > limit) throw new Error(uiText('api.too_large'));
         chunks.push(value);
       }
     } finally {
@@ -270,5 +271,5 @@ export function post<T>(path: string, body: unknown = {}) {
 }
 
 export function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Something went wrong. Try again.';
+  return error instanceof Error ? error.message : uiText('api.failed');
 }

@@ -18,6 +18,12 @@ export function lucideIcon(Component: LucideIcon): IconComponent {
   };
 }
 
+export function mirrored(Icon: IconComponent): IconComponent {
+  return function Mirrored({ className, ...props }) {
+    return <Icon {...props} className={cn('icon-mirror', className)} />;
+  };
+}
+
 export function n8nIcon(drawing: IconDrawing): IconComponent {
   return function Icon({ size = 16, solid = false, strokeWidth, className, ...props }) {
     void strokeWidth;

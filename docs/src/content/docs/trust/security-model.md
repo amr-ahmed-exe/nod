@@ -18,7 +18,7 @@ This page sets out who Nod trusts with what, which rules the server enforces, an
 | Workspace  | Run commands and hold files                                     | The thread's workspace files; no host files and no provider keys |
 | Website    | Receive what is submitted to its origin                         | The values Nod typed on it                                       |
 
-Nod's Rust server does not call a separate safety classifier. A browser mutation waits for your explicit approval of its exact arguments. Workspace shell commands run only when your latest message asks for that exact command. A connected app tool runs without a card only when its name reads as a read, and never when the server marks it as changing or destructive.
+Fixed rules decide what needs a card. The [optional approval check](/trust/approvals/#fewer-approval-cards), off by default, can skip the card of some connected-app actions you asked for in your own words. A browser mutation waits for your explicit approval of its exact arguments. Workspace shell commands run only when your latest message asks for that exact command. A connected app tool runs without a card only when its name reads as a read, and never when the server marks it as changing or destructive, unless that optional check is on.
 
 ## Trust boundaries
 
@@ -41,6 +41,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 
 - Only your messages and saved settings carry authority. Pages, emails, files, app results and tool output can't create permission.
 - A browser mutation needs your approval for its exact page, control, text, key or script. The action is bound to the page or tab shown, is claimed once, and is not retried if the page changed or the bridge answer is missing. See [Approvals](/trust/approvals/) and [One use, one result](/trust/outcomes/).
+- In work you start, `hover` and `click` on a plain link to another address run without a card until private data is read. See [Sandbox and browser](/how-it-works/sandbox-and-browser/#browser-mutations).
 - A scheduled or background run may read a public page, wait and take a screenshot. It can't approve or perform a browser mutation.
 - A local file write, edit or trash needs an approval card, and a move or save needs your words or a card. A card shows the complete new text or every replacement. Local files work only in the desktop app and only in work you started with a message.
 - A schedule change needs your words. Deleting a schedule asks for approval when your latest message doesn't cover it.
@@ -53,6 +54,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - A saved card is never entered in the browser in this build.
 - On Windows, Vault values are encrypted with Windows DPAPI for the current Windows user. On a Linux server with `NOD_VAULT_KEY`, they are sealed with AES-256-GCM, with a new random nonce for each value. Without that key, the database relies on its file ownership and permissions; see [Vault](/trust/vault/#how-vault-stores-secrets).
 - Provider keys never enter the workspace, the browser or a prompt.
+- A ChatGPT sign-in is stored and encrypted the same way. Its page opens in your own browser, so Nod never sees your password, and its tokens never go to the model, the workspace, Nod’s browser, another program, a log or an error. While you sign in, the server listens on `127.0.0.1` only, checks the answer’s state and proof key, and closes when the sign-in finishes, is cancelled or times out. See [Models](/connect/models/).
 
 ### Browser
 
@@ -60,8 +62,9 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - Reading runs directly: `snapshot`, `scroll`, `back`, `forward`, `reload`, `tab_list`, `tab_switch`, `wait` and `screenshot`.
 - A screenshot shows the page as it was at that moment. An arbitrary secret the model didn't already know can still appear in page text or a screenshot.
 - The browser arrives with no cookie jar of yours and with no Vault value. A site that needs a session is signed in with a saved login or by you, through a [handoff](/use/browser/#hand-the-browser-to-you).
-- A handoff gives you the private browser for one step. What you do there goes only to the page. The model gets a snapshot afterwards, and the note that resumes it is Nod's own, never your words. It works only in work you started in the app, and it ends when you return the browser, cancel, press Stop, send a message, start a new chat or after 30 minutes. Nod never solves or bypasses a CAPTCHA.
-- Each mutation asks for one attempt: `click`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `drag`, `evaluate`, `accept_dialog` or `dismiss_dialog`. If the page or control changed, or the bridge answer is unclear, Nod refuses and does not retry.
+- A handoff gives you the private browser for one step, when Nod asks or when you [take over](/use/browser/#take-over-the-browser). What you do there goes only to the page. The model gets a snapshot afterwards, and the note that resumes it is Nod's own, never your words. It works only in work you started in the app, and it ends when you return the browser, cancel, press Stop, send a message, start a new chat or after 30 minutes. Nod never solves or bypasses a CAPTCHA.
+- Each mutation asks for one attempt: `click`, `click_at`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `drag`, `evaluate`, `accept_dialog` or `dismiss_dialog`. If the page or control changed, or the bridge answer is unclear, Nod refuses and does not retry.
+- `click_at` clicks a position on the last screenshot. Its card is allowed only in a Nod client and comes with that screenshot, marked. It is refused without such a screenshot, on a sign-in or handoff page, on a page where a card was filled, and when the address, window size or scroll position changed.
 - The container has its own profile volume. Each bot has its own profile; this build has no saved-session action.
 - A file saved from a download goes to the chat workspace under `attachments/` as outside content and private data, at most 32 MiB, with a safe name and no execute permission. A download control and an upload each wait on a card; an upload card pins the file by its SHA-256 hash and sends nothing if the file changed. A scheduled or background run can download from an address but can't click a download control or upload.
 
@@ -70,6 +73,34 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - The Chrome tool is off until you turn on **Use my own Chrome**. It is offered only in work you start in the desktop app, and only while the extension is connected. A schedule, a task or another bot never gets it. See [Your Chrome browser](/connect/personal-chrome/).
 - Every open, navigate, click, typing and key press waits on a card that says it happens in your signed-in Chrome and names the exact page address and control. Sharing a tab you already had open needs a card that names its address. If the page, the control, its name or the link or form it leads to changed, or the page was read again, Nod does nothing and does not retry. A tab is tied to one chat and the site you approved; a read or step on a tab that moved to another site, or from another chat, is refused.
 - Nod uses only tabs it opened or tabs you shared. Reading a tab counts as reading private data and outside content, so later addresses must be ones you wrote or a search showed. Private and local addresses and your Keep Out list are refused.
+
+### Your ego lite browser
+
+- Using [your ego lite browser](/connect/ego-lite/) is off until you turn it on, and is offered only in work you start in chat in the Windows desktop app.
+- The model never writes code for it. Nod runs one fixed script and passes each step as checked data.
+- The first visit to each site and every change wait on a card. Page text is outside and private content, and passwords, codes and cards are removed.
+
+### OpenCode's own tools
+
+- They act only in a [chat with OpenCode](/connect/models/#chat-with-opencode) that you started in the desktop app.
+- Its shell is off. [Commands](/connect/models/#commands-on-your-computer) go through Nod: a fixed read-only set runs at once, and every other line waits on a card bound to that line, folder and time limit. Nod checks only the text of a line, so an allowed command has your Windows account's access to files and the network.
+- Reading and searching in your local files folders runs at once. A file change, a web fetch or search, and reading anywhere else wait on a card bound to that one request. Private file names, kept-out folders and Nod's data folder are refused to its file tools.
+- Nod never gives the program a lasting permission. It answers each request once.
+- What these tools and commands read and what a carded command prints count as private content. What the web returns and what a carded command prints also count as outside content.
+
+### OpenCode chat copy
+
+- With [OpenCode as the chat model](/connect/models/#chat-with-opencode), the program keeps its own copy of the messages it was sent and answered, in `opencode-chat` inside Nod's data folder.
+- `/clear` and a new chat delete that chat's copy through the program. Its database can keep the freed bytes until it reuses them. If the program can't delete it, Nod tries again before the next OpenCode reply.
+- Removing the OpenCode connection deletes the program's whole data folder there. **Remove all data** and uninstalling delete it with the rest of Nod's data.
+
+### Tools on your computer
+
+- [Delegating a job](/connect/delegate-tools/) is off until you turn it on. It is offered only in work you start in chat in the Windows desktop app, never to a schedule, a task, a chat app message or another bot.
+- Every run waits on a card bound to the exact tool, model, folder, time limit and job.
+- The tool starts from a cleared environment with no Nod key, provider key or Vault value, gets the job as one argument or on its input and never through a shell, and is stopped with everything it started by **Stop**, the time limit or quitting Nod.
+- The tool is another program with its own permissions. Nod does not sandbox it, and what you send it goes to its own service.
+- Its answer is outside content.
 
 ### One use
 
@@ -88,17 +119,20 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - [Local files](/connect/local-files/) run in the server process, only in the desktop app, while **Local file access** is on. It is on by default, and the owner can turn it off in **Settings → Privacy & data**. While it is off, a file request can ask the owner to enable it in chat. The server checks the setting before it prepares or runs a file action. Only work whose chain of turns starts with an owner message can use local files. Work Nod starts itself, including a scheduled run, reaches no file. Paths are checked after links are followed and must stay in Desktop, Documents or Downloads under the home folder, never in hidden files, Nod's own data, files named like secrets or a folder on the owner's keep-out list. Nod can add to that list only from the owner's words; only the owner removes an entry in Settings. Listing is a read; reading or copying a file needs the owner to name it, moving or saving it needs a card or the owner's words in the latest message, and trashing it always needs a card. Network and device paths, and paths with `..`, are refused before the filesystem is touched. A save writes a new copy from a file already attached to the chat and names its destination; the source stays in the chat. A save never changes the source. A move, trash or save never overwrites another file. A move or trash stays on one drive. A save only writes into Desktop, Documents or Downloads. A write or edit shows the complete new text or every exact replacement on a single-use card, writes UTF-8 text of up to 4,000 characters, creates no folder, and moves the previous file to Trash first. A folder create makes one folder inside an existing folder under those roots and never replaces an existing name. Trash holds the file until the owner restores it or deletes it forever in Settings.
 - [Computer use](/connect/computer-use/) is not available in this build. The server refuses to switch it on, and every action returns **unavailable** without reading a window or sending input. No native-app window content reaches the model.
 - Every query and route is scoped to one owner.
-- [File previews](/use/workspace/) never run a file in Nod's own page. HTML runs in a sandboxed frame inside a second sandboxed frame, under a content policy that blocks external resources and network access, with DNS prefetch turned off. Interactive HTML can run local scripts, but forms, pop-ups and navigation are blocked. In **Artifacts → Pages**, Nod itself opens a link you click when it is a public `https://` address written in the page's file. When file scripts are disabled, links you select can open a new window outside the preview. Other formats are read as data. Files that can run code get no local preview before they upload. **Export as PDF** prints an HTML file inside the same kind of double frame, so the file can't send the page to another address. A reply shows only images that Nod stores, and Nod's own pages load no image, audio or video from another address, apart from app logos from Composio.
+- [File previews](/use/workspace/) never run a file in Nod's own page. HTML runs in a sandboxed frame inside a second sandboxed frame, under a content policy that blocks external resources and network access, with DNS prefetch turned off. Interactive HTML can run local scripts, but forms, pop-ups and navigation are blocked. Nod itself opens a link you click when it is a public `https://` address written in the page's file. When file scripts are disabled, links you select can open a new window outside the preview. Other formats are read as data. Files that can run code get no local preview before they upload. **Export as PDF** prints an HTML file inside the same kind of double frame, so the file can't send the page to another address. A reply shows only images that Nod stores, and Nod's own pages load no image, audio or video from another address, apart from app logos from Composio.
 
 ### Client access
 
 - API text in JSON bodies, voice message details, query values and route values cannot contain a null character (U+0000). Nod refuses the text with HTTP 400 before storage and leaves the submitted text unchanged.
 - The Windows window runs in WebView2 with a private bootstrap token created at each launch. The token is exchanged for a `HttpOnly; SameSite=Strict` cookie, and the bootstrap URL is single use. A website in your normal browser can't use the token.
 - The server listens on loopback in desktop mode. A self-hosted server needs `NOD_AUTH_TOKEN` and `NOD_PUBLIC_URL`. It checks `Host` and `Origin`; a host that doesn't match is refused even when the token is right.
+- Work you start from a paired phone counts as started by you in the desktop app, with the same checks and cards. This covers local files, your Chrome and ego lite browsers and delegated jobs.
+- [Phone access](/connect/phone/) in the desktop app is off by default. While it's on, only a phone that redeemed a single-use code can connect, and you can remove it at any time. Its requests go to Nod's own loopback port and nowhere else. The computer drops the credentials, `Host` and `Origin` the phone sends, adds the owner key itself, and refuses the requests that are [kept for the computer](/connect/phone/#what-a-phone-cant-do). The computer's connection key is saved like other secrets.
 - On a self-hosted server, a browser page visit without the owner key gets only the sign-in page. The privacy page and the connection result page stay open. The web app's scripts and styles contain no owner data; every `/api` request still needs the key.
 - On an HTTPS domain, `GET /oauth/client-metadata.json` returns public [MCP client registration data](/connect/mcp-api-cli/#register-a-client-for-browser-sign-in) without an owner key. Nod builds the client ID and callback URL from `NOD_PUBLIC_URL`. The document contains no account data or credentials.
 - The browser helper's routes under `/api/helper` and `/api/helper-pairing` skip the owner key because the helper can't hold it. They accept only POST requests to `127.0.0.1` by that address from a loopback peer, refuse a browser page's origin, and need a paired helper's signed, encrypted, single-use request. The helper's key is saved only sealed under the `job-helper.key` file in the data folder, so a copy of the database cannot sign one (see [Job search](/use/job-search/#browser-helper)).
-- A self-hosted server keeps its data in named volumes and reaches the workspace and browser only through the restricted Docker proxy. Neither container gets a Docker socket or provider key.
+- [Chat with OpenCode](/connect/models/#chat-with-opencode) opens one more listener on `127.0.0.1`, on a random port, so the OpenCode program can call Nod's browser and command tools. It takes no owner key. It accepts only a request that carries the random secret made for the running reply, sent to that exact address with no browser origin, and offers only `browser`, `browser_run` and `computer_command`. The secret stops working when the reply ends. Each call passes the same checks as any model's tool call. The program's own local server is protected by a random password, because its interface could otherwise run commands whatever its permission settings say.
+- A self-hosted server keeps its data in named volumes and reaches the workspace, browser and script containers only through the restricted Docker proxy. None of them gets a Docker socket or provider key. The script container has no network or volume.
 - Network access requires an explicit server token and HTTPS. The server checks the request's host and browser origin against its configured public address.
 
 ## Limits
@@ -110,6 +144,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - A website receives what's submitted and can store, encode or show it again.
 - The model can type any value it knows into a page. Nod's browser refuses secret-looking selectors, but it can't prove what every field means. Do not approve a fill that contains a secret.
 - A saved login is typed into the page you allow it on, and the website receives it. A website that tricks you into saving or allowing a login for its own address gets that login. Passkeys can't be used.
+- With OpenCode as the chat model, the program runs on your computer outside the sandbox. Nod's settings turn its shell off, because it runs some commands without asking, and make it ask before any other tool of its own acts. Commands it asks Nod to run are [decided by Nod](/connect/models/#commands-on-your-computer). Nod [answers each request](/connect/models/#opencodes-own-tools-on-your-computer), and can't prove what the program does beyond those settings. A web fetch you allow can be redirected by the page to another address, which Nod doesn't check.
 - A page's own scripts are not covered by Nod's URL check. Treat a public page as code from a stranger.
 - Browser approval binds to the page and control Nod saw. A deceptive site can change what the control does through page scripts after the check, or show different text on the card than it shows you.
 - A command the owner asked for can do anything the workspace user can do. The check is membership in your latest message, not a judgement that the command is safe.

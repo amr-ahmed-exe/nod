@@ -8,9 +8,12 @@ import type {
   SignInModelProvider,
 } from '../../shared/models';
 import { usePageData } from './use-page-data';
+import { pageDataCache } from '../lib/page-data-cache';
 import { defaultEffort, defaultModel } from '../../shared/model-defaults';
 import { ApiError, api, errorMessage, post } from '../lib/api';
-import { desktopRuntimeAvailable } from '../lib/desktop';
+import { desktopLinksAvailable, desktopRuntimeAvailable, openConnection } from '../lib/desktop';
+import { connectionUrl } from '../lib/connection-url';
+import { uiText } from '../lib/chat-language';
 
 type Models = ReturnType<typeof useModels>;
 
@@ -71,6 +74,16 @@ export function keyConnection(provider: ModelProvider, key: string, settings: Ke
   };
 }
 
+let latestChange = 0;
+
+export async function saveModels(request: () => Promise<ModelsResponse>) {
+  const ticket = ++latestChange;
+  const result = await request();
+  if (ticket === latestChange) pageDataCache.update('/api/models', () => result);
+  else void pageDataCache.refresh('/api/models', true);
+  return result;
+}
+
 export function useModels() {
   const page = usePageData<ModelsResponse>('/api/models');
   const pending = useRef(false);
@@ -86,19 +99,17 @@ export function useModels() {
     setBusy(true);
     setError('');
     try {
-      const result = await api<ModelsResponse>(path, {
-        method,
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      });
-      page.update(() => result);
+      await saveModels(() =>
+        api<ModelsResponse>(path, {
+          method,
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        }),
+      );
       if (path === '/api/models/keys') setWorkspaces([]);
       return true;
     } catch (cause) {
       setFailure({
-        message:
-          cause instanceof ApiError
-            ? errorMessage(cause)
-            : 'The change couldn’t be saved. Check your connection and try again.',
+        message: cause instanceof ApiError ? errorMessage(cause) : uiText('models.the'),
         path,
       });
       if (path === '/api/models/keys' && cause instanceof ApiError && cause.workspaces)
@@ -122,9 +133,14 @@ export function useModels() {
   };
 }
 
+export function usableConnections(connections: readonly ModelConnection[]) {
+  return connections.filter((connection) => !connection.demo && connection.status !== 'reconnect');
+}
+
 export function modelReady(models: ModelsResponse | null | undefined) {
   return !!models?.connections.some(
     (connection) =>
+      !connection.demo &&
       connection.id === models.selection?.connectionId &&
       connection.status === 'connected' &&
       connection.models.some(
@@ -148,7 +164,7 @@ export function recommendedModel(source: ModelConnection) {
 }
 
 export function offersModelSignIn(provider: ModelProvider): provider is SignInModelProvider {
-  return provider === 'anthropic' && desktopRuntimeAvailable();
+  return provider === 'openai' || (provider === 'anthropic' && desktopRuntimeAvailable());
 }
 
 export function useModelSignIn(
@@ -157,6 +173,7 @@ export function useModelSignIn(
 ) {
   const [pending, setPending] = useState(false);
   const [signIn, setSignIn] = useState<{
+    url?: string;
     attempt: string;
     provider: SignInModelProvider;
   } | null>(null);
@@ -200,7 +217,7 @@ export function useModelSignIn(
           return;
         }
         if (result.status === 'failed') {
-          models.setError(result.error ?? 'Sign-in failed. Start a new connection.');
+          models.setError(result.error ?? uiText('models.sign_in_3'));
           void models.refresh();
           finish();
           return;
@@ -210,7 +227,7 @@ export function useModelSignIn(
         models.setError(errorMessage(cause));
       }
       if (Date.now() >= expires) {
-        models.setError('Sign-in expired. Start a new connection.');
+        models.setError(uiText('models.sign_in'));
         void api(`/api/models/oauth/${signIn!.attempt}`, { method: 'DELETE' }).catch(() => {});
         finish();
       } else timer = setTimeout(() => void check(), 2000);
@@ -238,10 +255,13 @@ export function useModelSignIn(
   }
   async function connect(provider: SignInModelProvider, connectionId?: string) {
     if (pending || signIn) return;
+    const desktop = desktopLinksAvailable();
+    const popup = desktop || provider === 'anthropic' ? null : window.open('about:blank', '_blank');
+    if (popup) popup.opener = null;
     setPending(true);
     models.setError('');
     try {
-      const response = await post<{ attempt: string }>('/api/models/oauth', {
+      const response = await post<{ url?: string; attempt: string }>('/api/models/oauth', {
         provider,
         connectionId,
       });
@@ -249,10 +269,17 @@ export function useModelSignIn(
       if (!mounted.current) {
         await api(`/api/models/oauth/${response.attempt}`, { method: 'DELETE' });
         activeAttempt.current = null;
+        popup?.close();
         return;
       }
-      setSignIn({ attempt: response.attempt, provider });
+      const url = response.url ? connectionUrl(response.url, window.location.origin) : undefined;
+      setSignIn({ ...(url ? { url } : {}), attempt: response.attempt, provider });
+      if (url) {
+        if (desktop) await openConnection(url);
+        else if (popup) popup.location.replace(url);
+      }
     } catch (cause) {
+      popup?.close();
       if (activeAttempt.current) {
         await api(`/api/models/oauth/${activeAttempt.current}`, { method: 'DELETE' }).catch(
           () => {},
@@ -267,5 +294,20 @@ export function useModelSignIn(
       if (mounted.current) setPending(false);
     }
   }
-  return { signIn, pending, connect, cancel };
+  function reopen() {
+    if (!signIn?.url) return;
+    if (desktopLinksAvailable())
+      void openConnection(signIn.url).catch((cause) => models.setError(errorMessage(cause)));
+    else window.open(signIn.url, '_blank', 'noopener,noreferrer');
+  }
+  async function complete(url: string) {
+    const provider = signIn?.provider;
+    const saved = await models.change('/api/models/oauth/complete', 'POST', { url });
+    if (saved) {
+      finish();
+      if (provider) onConnected.current?.(provider);
+    }
+    return saved;
+  }
+  return { signIn, pending, connect, cancel, reopen, complete };
 }

@@ -2,6 +2,7 @@
 pub struct ServerRuntime {
     pub workspace: String,
     pub browser: String,
+    pub scripts: String,
 }
 
 impl ServerRuntime {
@@ -69,6 +70,10 @@ fn runtime_for(
             .trim()
             .to_string(),
         browser: lookup("BROWSER_CONTAINER")
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+        scripts: lookup("SCRIPTS_CONTAINER")
             .unwrap_or_default()
             .trim()
             .to_string(),

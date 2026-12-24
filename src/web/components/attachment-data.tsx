@@ -89,9 +89,11 @@ const WorkflowCanvas = lazy(() => import('./n8n-canvas'));
 const numberLike = /^[-+(]?[$€£¥]?\s?\d[\d,.\s]*%?\)?(?:\s?[$€£¥]|\s?[A-Z]{3})?$/;
 
 import { PreviewLoading, PreviewUnavailable } from './attachment-status';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 export { PreviewLoading, PreviewUnavailable };
 
 function SpreadsheetLink({ href }: { href: string }) {
+  useInterfaceLanguage();
   const url = new URL(href);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   const target = url.href;
@@ -102,7 +104,7 @@ function SpreadsheetLink({ href }: { href: string }) {
         href={target}
         target="_blank"
         rel="noopener noreferrer"
-        aria-label={`Open ${url.hostname}`}
+        aria-label={uiText('common.open_4', { hostname: url.hostname })}
       >
         {url.hostname}
         <ExternalLink size={16} aria-hidden="true" />
@@ -176,7 +178,7 @@ function parseCsv(text: string, delimiter: string) {
       else cellTruncated = true;
     }
   }
-  if (quoted) throw new Error('Invalid CSV');
+  if (quoted) throw new Error(uiText('common.invalid'));
   if (row.length || cellStarted) {
     total += 1;
     rowColumns += 1;
@@ -222,6 +224,7 @@ function SheetView({
   ): Promise<void>;
   onOpenLatest?(): Promise<void>;
 }) {
+  useInterfaceLanguage();
   const tabsId = useId();
   const [selected, setSelected] = useState(0);
   const [edits, setEdits] = useState<Map<string, string>>(() => new Map());
@@ -293,7 +296,7 @@ function SheetView({
   useEffect(() => {
     if (!active) return;
     onDetail(
-      `${formatNumber(total)} ${total === 1 ? 'row' : 'rows'} · ${formatNumber(totalColumns)} ${totalColumns === 1 ? 'column' : 'columns'}`,
+      `${uiText('files.rows', { count: total })} · ${uiText('files.columns', { count: totalColumns })}`,
     );
   }, [active, onDetail, total, totalColumns]);
   const commitEdit = (rawRow: number, col: number, value: string) => {
@@ -372,7 +375,7 @@ function SheetView({
     try {
       await onOpenLatest();
     } catch (cause) {
-      setSaveError(`${errorMessage(cause)} Your changes are not saved.`);
+      setSaveError(uiText('files.your', { cause: errorMessage(cause) }));
       setStale(false);
     } finally {
       setOpening(false);
@@ -409,7 +412,10 @@ function SheetView({
       className: `artifact-sheet-input${isNumber ? ' is-number' : ''}${multiline ? ' is-multiline' : ''}`,
       value: current.value,
       autoFocus: true,
-      'aria-label': `Row ${current.row + 1}, Column ${columnName(current.col)}`,
+      'aria-label': uiText('files.row', {
+        count: columnName(current.col),
+        row: current.row + 1,
+      }),
       onBlur: () => finishEdit(current),
     };
     if (multiline) {
@@ -471,23 +477,23 @@ function SheetView({
           <div className="artifact-sheet-toolbar-group">
             <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={addRow}>
               <Plus size={14} />
-              Row
+              {uiText('common.row')}
             </Button>
             <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={addColumn}>
               <Plus size={14} />
-              Column
+              {uiText('common.column')}
             </Button>
             {dirtyCount > 0 && (
               <span className="artifact-sheet-dirty" role="status" dir="auto">
-                {dirtyCount} {dirtyCount === 1 ? 'change' : 'changes'}
-                {styled ? '. Colors, borders and other formatting may be lost when you save.' : ''}
+                {uiText('files.changes', { count: dirtyCount })}
+                {styled ? uiText('files.formatting') : ''}
               </span>
             )}
           </div>
           {dirtyCount > 0 && (
             <div className="artifact-sheet-toolbar-group">
               <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={discard}>
-                Discard
+                {uiText('common.discard')}
               </Button>
               <Button
                 type="button"
@@ -496,7 +502,7 @@ function SheetView({
                 disabled={saving}
                 onClick={() => void save()}
               >
-                {saving ? 'Saving…' : 'Save version'}
+                {saving ? uiText('common.saving') : uiText('common.save_3')}
               </Button>
             </div>
           )}
@@ -513,7 +519,7 @@ function SheetView({
               disabled={opening}
               onClick={() => void openLatest()}
             >
-              {opening ? 'Opening…' : 'Open latest version'}
+              {opening ? uiText('common.opening') : uiText('files.open')}
             </Button>
           )}
         </div>
@@ -531,7 +537,7 @@ function SheetView({
           <table>
             <thead>
               <tr>
-                <th aria-label="Row number" />
+                <th aria-label={uiText('common.row_2')} />
                 {colIndices.map((rawCol, index) => {
                   const heading = headings[index];
                   const canEdit = editable && sheet.header && !isCellReadOnly(0, rawCol);
@@ -613,7 +619,9 @@ function SheetView({
             </tbody>
           </table>
           {total > rowIndices.length && (
-            <p className="artifact-sheet-limit">Showing the first {baseRows.length} rows.</p>
+            <p className="artifact-sheet-limit">
+              {uiText('files.showing', { count: baseRows.length })}
+            </p>
           )}
         </div>
       ) : (
@@ -624,7 +632,7 @@ function SheetView({
           aria-labelledby={multiple ? `${tabsId}-${selected}` : undefined}
           tabIndex={multiple ? 0 : undefined}
         >
-          <span role="status">This sheet is empty.</span>
+          <span role="status">{uiText('files.this_2')}</span>
         </div>
       )}
       {multiple && (
@@ -633,7 +641,7 @@ function SheetView({
           panelId={`${tabsId}-content`}
           className="artifact-sheet-tabs"
           size="compact"
-          label="Sheets"
+          label={uiText('common.sheets')}
           value={String(selected)}
           items={sheets.map((item, index) => ({ value: String(index), label: item.name }))}
           onValueChange={(value) => {
@@ -664,7 +672,7 @@ async function readWorkbook(buffer: ArrayBuffer): Promise<Sheet[]> {
       range &&
       (!Number.isFinite(range.e.r) || !Number.isFinite(range.e.c) || range.e.r < 0 || range.e.c < 0)
     )
-      throw new Error('Invalid spreadsheet range');
+      throw new Error(uiText('files.invalid'));
     const readOnlyCells = new Set<string>();
     const editRows: (string | undefined)[][] = [];
     const maxRow = range ? Math.min(range.e.r, previewRows - 1) : -1;
@@ -774,7 +782,10 @@ function ArchiveView({ entries }: { entries: Entry[] }) {
           const parts = entry.parts;
           const name = parts[parts.length - 1];
           return (
-            <li key={entry.path} style={{ paddingLeft: `${12 + (parts.length - 1) * 20}px` }}>
+            <li
+              key={entry.path}
+              style={{ paddingInlineStart: `${12 + (parts.length - 1) * 20}px` }}
+            >
               {entry.folder ? (
                 <Folder size={16} aria-hidden="true" />
               ) : (
@@ -793,6 +804,7 @@ function ArchiveView({ entries }: { entries: Entry[] }) {
 }
 
 function MarkdownView({ text }: { text: string }) {
+  useInterfaceLanguage();
   return (
     <div className="artifact-prose" tabIndex={0} data-artifact-scroll="">
       <article>
@@ -810,7 +822,7 @@ function MarkdownView({ text }: { text: string }) {
                 <span>{children}</span>
               );
             },
-            img: ({ alt }) => <span>{alt || 'Image'}</span>,
+            img: ({ alt }) => <span>{alt || uiText('common.image')}</span>,
             pre: ({ children }) => {
               const code = children as ReactElement<{ className?: string; children?: ReactNode }>;
               const language = /language-([\w+-]+)/.exec(code?.props?.className ?? '')?.[1];
@@ -856,7 +868,7 @@ function DocumentView({
       .then(({ html, words }) => {
         if (!active) return;
         setHtml(html);
-        onDetail(`${formatNumber(words)} ${words === 1 ? 'word' : 'words'}`);
+        onDetail(uiText('files.words', { count: words }));
       })
       .catch(() => {
         if (active) onError();
@@ -890,6 +902,7 @@ export default function AttachmentData({
   onDetail(detail: string): void;
   onSaved?(artifact: Artifact): void;
 }) {
+  useInterfaceLanguage();
   const [buffer, setBuffer] = useState<ArrayBuffer | null>(null);
   const [content, setContent] = useState<
     | { kind: 'text'; text: string; utf8: boolean }
@@ -916,14 +929,14 @@ export default function AttachmentData({
           signal: controller.signal,
           credentials: 'same-origin',
         });
-        if (!response.ok) throw new Error('File unavailable');
+        if (!response.ok) throw new Error(uiText('common.file_3'));
         const data = await response.arrayBuffer();
-        if (data.byteLength > limits[kind]) throw new Error('File too large');
+        if (data.byteLength > limits[kind]) throw new Error(uiText('files.file_2'));
         if (
           ['spreadsheet', 'document', 'presentation'].includes(kind) &&
           (await expandedSize(data)) > expandedBytes
         )
-          throw new Error('File too large');
+          throw new Error(uiText('files.file_2'));
         const next =
           kind === 'spreadsheet'
             ? {
@@ -983,21 +996,21 @@ export default function AttachmentData({
   useEffect(() => {
     if (content?.kind === 'archive') {
       const files = content.entries.filter((entry) => !entry.folder);
-      onDetail(`${formatNumber(files.length)} ${files.length === 1 ? 'file' : 'files'}`);
+      onDetail(uiText('files.files', { count: files.length }));
     } else if (source !== null && (kind === 'text' || mode === 'code')) {
       const lines = source.replace(/\r?\n$/, '').split('\n').length;
-      onDetail(`${formatNumber(lines)} ${lines === 1 ? 'line' : 'lines'}`);
+      onDetail(uiText('files.lines', { count: lines }));
     } else if (source !== null && kind === 'markdown') {
       const words = source.split(/\s+/).filter(Boolean).length;
-      onDetail(`${formatNumber(words)} ${words === 1 ? 'word' : 'words'}`);
+      onDetail(uiText('files.words', { count: words }));
     } else if (kind === 'html') onDetail('');
   }, [content, source, kind, mode, onDetail]);
   const frame = useMemo(
     () =>
       kind === 'html' && text !== null
-        ? sandboxedDocument(text, item.page ? escapeForwarder + linkForwarder : escapeForwarder)
+        ? sandboxedDocument(text, escapeForwarder + linkForwarder)
         : null,
-    [kind, text, item.page],
+    [kind, text],
   );
   const openLink = useCallback(
     (href: string) => {
@@ -1040,7 +1053,7 @@ export default function AttachmentData({
           : buffer
             ? await applyWorkbookEdits(buffer, edits, addedRows, addedCols)
             : null;
-      if (!bytes) throw new Error('The file is not ready to save.');
+      if (!bytes) throw new Error(uiText('files.the_2'));
       const saved = await saveEditedArtifact(item.id, item.name, item.mimeType ?? '', bytes);
       onSaved?.(saved);
     },
@@ -1048,7 +1061,7 @@ export default function AttachmentData({
   );
   const handleOpenLatest = useCallback(async () => {
     const group = item.version?.id;
-    if (!group) throw new Error('The newest version could not be found.');
+    if (!group) throw new Error(uiText('files.the'));
     const { versions } = await api<{ versions: ArtifactVersion[] }>(
       `/api/artifacts/${group}/versions`,
     );
@@ -1056,8 +1069,7 @@ export default function AttachmentData({
       (best, candidate) => (!best || candidate.version > best.version ? candidate : best),
       null,
     );
-    if (!latest || latest.artifact.id === item.id)
-      throw new Error('No newer version was found. Try saving again.');
+    if (!latest || latest.artifact.id === item.id) throw new Error(uiText('files.no'));
     onSaved?.(latest.artifact);
   }, [item.id, item.version?.id, onSaved]);
   if (error || left || (kind === 'csv' && text !== null && !csv && mode === 'preview'))
@@ -1066,9 +1078,9 @@ export default function AttachmentData({
         item={item}
         message={
           left
-            ? 'This page tried to open a website'
+            ? uiText('files.this_3')
             : item.size > limits[kind]
-              ? 'This file is too large to preview'
+              ? uiText('files.this_4')
               : undefined
         }
       />
@@ -1102,14 +1114,14 @@ export default function AttachmentData({
     return content.entries.length ? (
       <ArchiveView entries={content.entries} />
     ) : (
-      <PreviewUnavailable item={item} message="This archive is empty" />
+      <PreviewUnavailable item={item} message={uiText('files.this')} />
     );
   if (source === null) return <PreviewLoading />;
   if (!source.trim())
     return (
       <div className="artifact-empty" role="status">
         <FileText size={32} aria-hidden="true" />
-        This file is empty.
+        {uiText('files.this_5')}
       </div>
     );
   if (kind === 'n8n-workflow' && mode === 'preview')
@@ -1154,7 +1166,7 @@ export default function AttachmentData({
         title={item.name}
         scripts={!thumbnail}
         onLeave={() => setLeft(true)}
-        onLink={item.page ? openLink : undefined}
+        onLink={openLink}
       />
     );
   return <PreviewUnavailable item={item} />;

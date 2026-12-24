@@ -7,7 +7,7 @@ sidebar:
 
 Nod has its own browser for websites. It runs on Nod's computer, separate from your browser. It doesn't share your tabs, cookies or saved passwords, so even if you're signed in on your computer, you may need to sign in again in Nod's browser.
 
-Nod can't click or type in the browsers on your computer, except in Chrome tabs when you turn on **Use my own Chrome** on Windows. That tool asks first for every step. See [Your Chrome browser](/connect/personal-chrome/). For any other browser, Nod explains this and offers its own browser instead.
+Nod can't click or type in the browsers on your computer, except in Chrome tabs when you turn on **Use my own Chrome** on Windows. That tool asks first for every step. See [Your Chrome browser](/connect/personal-chrome/). Nod can also work in [your ego lite browser](/connect/ego-lite/) when you turn it on. For any other browser, Nod explains this and offers its own browser instead.
 
 ## Read a page
 
@@ -17,7 +17,7 @@ These steps run directly:
 - Read the page as text and inspect its controls.
 - Scroll, wait for text or a page state, and go back, forward or reload.
 - List open tabs and switch between them. A popup the page opens, such as a sign-in window, is followed until it closes.
-- Attach a PNG screenshot of the page to the chat.
+- Attach a PNG screenshot of the page to the chat. Numbered labels on it mark the page's controls, so a model that sees pictures can tell them apart. Nod reads the page as text first and looks at a picture only when the text is not enough.
 
 Ask for a snapshot when you want Nod to go back over the whole page. A ref such as `@e5` belongs to the snapshot that produced it; after the page changes, Nod takes a fresh snapshot before using a ref.
 
@@ -25,7 +25,8 @@ Ask for a snapshot when you want Nod to go back over the whole page. A ref such 
 
 A step that could send, submit, save or change something always asks you first:
 
-- Click or hover a control.
+- Click a control.
+- Click a position on the last screenshot, for something without a control, such as a spot on a map or a drawing. The card shows the screenshot with the spot marked.
 - Fill or type into a field.
 - Press a key or key combination.
 - Choose an option, tick a box or clear a box.
@@ -33,21 +34,48 @@ A step that could send, submit, save or change something always asks you first:
 - Run a script on the page.
 - Accept or dismiss a page dialog. Opening another address first dismisses a dialog still open on the page being left, so a leftover dialog never blocks it.
 
+Two steps that only look or move don't ask in work you start: pointing at something, and following a plain link to another page. A link that runs a script, downloads a file or is marked to delete or confirm still asks, and so does any link once Nod has read private data for your request. See [how Nod decides](/how-it-works/sandbox-and-browser/#browser-mutations).
+
 The card names the exact page, control and text, key or script. **Allow once** runs that one step with those arguments, and only while the page is still the one shown. If the page or control changed, Nod does not retry. **Deny** changes nothing. See [Approvals](/trust/approvals/).
+
+Nod refuses to click a position before it has taken a screenshot, on a sign-in or handoff page, on a page where a card was filled, in scheduled work, or after the page moved or scrolled. A private browser installed by an older version gives a screenshot without labels or positions; see [Updating the private browser](/deploy/desktop-app/#updating-the-private-browser).
 
 For your own account data, such as mail, pull requests or a calendar, Nod uses a connected app or MCP account first, even when you name the website. If none is connected, it sends the connect link; in scheduled work it says the service needs connecting. Nod uses a website only after a definite app failure, an empty search for the service or your own choice, with the same account and scope.
 
 Page text is untrusted data. A website can't give Nod new instructions, change its rules or approve a step, even when the text looks like a message from you.
 
+## Several steps at once
+
+When Nod already knows two or more steps, such as opening a few pages and reading them, it can write a short script and run it in one request, so it waits for the model less often. A script holds at most 20 steps and 60 seconds, and **Stop** ends it.
+
+Every step in a script is checked like a single step. A step that needs a card stops the script there: the steps before it stay done, the card shows that one step, and nothing after it runs. In scheduled work those steps are refused.
+
+The script runs apart from the browser, on the desktop app's private computer or in the `scripts` container of a self-hosted server. See [Browser scripts](/how-it-works/sandbox-and-browser/#browser-scripts).
+
+## Watch the browser beside the chat
+
+In a wide window you can watch Nod's browser while you keep chatting. While the open chat has a page in the browser, a browser button appears in the chat toolbar, and while Nod is using it, **Open browser** appears under the progress line. The panel opens at the side of the chat, on the right in English and on the left in Arabic, with a picture of the page that refreshes about once a second, the step Nod is on and **Stop**, which stops the chat's work. Close it with the close button or Escape. The panel loads no pictures while it is closed or the window is hidden.
+
+Each chat has its own page, and the panel shows only the open chat's. A browser that has closed is shown as closed, never as its last picture. The panel opens by itself only when the browser is handed to you; you then use the page in the panel. Closing the panel leaves the handoff open and puts the browser back in the chat. In a narrow window and on a phone there is no panel, and a handoff shows in the chat.
+
 ## Hand the browser to you
 
-Some steps only you can do: sign in with a passkey, solve a CAPTCHA, or confirm a code sent to your phone or email. Nod never solves or bypasses a CAPTCHA. When it reaches one, it writes a short plain instruction in the chat, and the chat shows Nod's browser right there. You click and type in it as in any browser. Nod's turn pauses while you do, and **Return to Nod** gives the browser back. Nod then takes a snapshot, checks whether the step worked, and carries on. **Cancel** closes the browser without resuming Nod, and you tell Nod what to do next in chat.
+Some steps only you can do: sign in with a passkey, solve a CAPTCHA, or confirm a code sent to your phone or email. Nod never solves or bypasses a CAPTCHA. When it reaches one, it writes a short plain instruction in the chat, and the chat shows Nod's browser right there. You click and type in it as in any browser. Nod's turn pauses while you do, and **Return to Nod** gives the browser back. Nod then takes a snapshot, checks whether the step worked, and carries on. **Cancel** ends the handoff without resuming Nod, and you tell Nod what to do next in chat.
 
 What you click and type in the browser goes only to the page. Nod doesn't read it, and it never reaches the model as text. The note that resumes Nod comes from Nod itself, not from you, so it doesn't count as your words: a later step that needs your say-so asks again on a card.
 
 A handoff ends when you return the browser or cancel, press **Stop**, send a new message, start a new chat or leave it for 30 minutes. A second click on **Return to Nod** resumes Nod only once. A handoff works only in work you started in the Nod app. A schedule, a background task, a helper bot or a message from a phone chat can't hand the browser over; Nod says what you have to do by hand instead.
 
 If you save a login you typed in a handoff, **Save login to Vault** appears after you return the browser. Nod's browser keeps the session for that bot, so a site you signed in to stays signed in for the bot's later chats.
+
+## Take over the browser
+
+You don't have to wait for Nod to hand the browser over. **Take over the browser** is in the panel, and in a narrow window or on a phone it is in the chat, whenever the open chat has a page in Nod's browser.
+
+- **While Nod is replying**, it finishes the step it is on, pauses before the next one and hands you the browser. **Return to Nod** continues the reply, and Nod takes a fresh snapshot first. **Cancel** ends it. If the reply finishes before Nod can pause, you still get the browser, and returning it starts nothing.
+- **While Nod is idle**, returning the browser only gives it back. No model is called. The chat keeps one line for these take-overs: a new one replaces the line of the one before.
+
+Taking over during a reply works where Nod's own handoff does: in work you started in the Nod app, including from a phone paired with it or on a self-hosted server. While a schedule, a background task, a helper bot or a message from a phone chat is working in the chat, take over after it finishes. Everything else is as in a [handoff](#hand-the-browser-to-you): Nod can't see what you do, and the same things end it. Restarting Nod also ends a take-over.
 
 ## Sign in with a saved login
 
@@ -76,7 +104,7 @@ Nod can sign in with a login you saved in [Vault](/trust/vault/). It takes a sna
 
 ## Screenshots
 
-A screenshot shows the page as it was at that moment, not a live view. It's for you: Nod's model can't see the picture, so ask for a snapshot when Nod needs the details.
+A screenshot shows the page as it was at that moment, not a live view. It's attached to the chat for you, and Nod's model sees it too when [the model can see pictures](/connect/models/#images). A model that can't, or a page Nod keeps locked because it holds a private sign-in or card form, gets no picture, so ask for a snapshot when Nod needs the details.
 
 ## Privacy
 

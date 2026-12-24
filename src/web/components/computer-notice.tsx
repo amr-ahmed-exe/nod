@@ -9,15 +9,27 @@ import {
   retryDesktopComputer,
   subscribeDesktopStatus,
   type DesktopStatus,
+  type DesktopWindow,
 } from '../lib/desktop';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
-const olderBrowser = 'older-browser';
+type Bridge = NonNullable<DesktopWindow['nodDesktop']>;
+
+function bridge<K extends 'dismissRuntimeNotice' | 'checkImageUpdate' | 'updateImages'>(
+  name: K,
+): ReturnType<NonNullable<Bridge[K]>> {
+  const call = (window as DesktopWindow).nodDesktop?.[name];
+  if (!call) return Promise.reject(new Error(uiText('desktop.setup_unavailable'))) as never;
+  return call() as never;
+}
 
 export function ComputerNotice() {
+  useInterfaceLanguage();
   const [status, setStatus] = useState<DesktopStatus>();
   const [dismissed, setDismissed] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string>();
+  const [offer, setOffer] = useState<{ inUse?: boolean; downloadBytes?: number }>();
 
   useEffect(() => {
     let received = false;
@@ -35,37 +47,6 @@ export function ComputerNotice() {
 
   const runtime = status?.runtime;
   const message = runtime?.message ?? '';
-  if (status?.phase === 'ready' && runtime?.phase === 'ready' && runtime.browserImage === 'older')
-    return dismissed === olderBrowser ? null : (
-      <aside className="desktop-update-toast" role="status" aria-label="Private computer">
-        <div className="desktop-update-toast-content">
-          <strong>Nod’s private browser is out of date</strong>
-          <p>
-            Run the new nod-Setup-x64.exe once so saved-login sign-in can work. Your data stays.
-          </p>
-          <div className="desktop-update-toast-actions">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setDismissed(olderBrowser)}
-            >
-              Not now
-            </Button>
-          </div>
-        </div>
-      </aside>
-    );
-  if (status?.phase !== 'ready' || runtime?.phase !== 'error' || dismissed === message) return null;
-
-  const [label, action] = runtime.needsWsl
-    ? ['Install WSL', installDesktopWsl]
-    : runtime.needsStorage
-      ? ['Choose folder', chooseDesktopComputerFolder]
-      : runtime.needsRuntimeArchive
-        ? ['Choose Runtime pack', importDesktopRuntime]
-        : ['Try again', retryDesktopComputer];
-
   const act = (action: () => Promise<unknown>) => {
     setBusy(true);
     setFailed(undefined);
@@ -73,17 +54,88 @@ export function ComputerNotice() {
       .catch((error: Error) => setFailed(error.message))
       .finally(() => setBusy(false));
   };
+  if (runtime?.updatingImages || runtime?.updateError || runtime?.olderBrowser) {
+    const running = runtime.updatingImages;
+    const update = async () => {
+      const result = await bridge('updateImages');
+      setOffer(result.inUse ? { inUse: true } : undefined);
+    };
+    const check = async () => {
+      const result = await bridge('checkImageUpdate');
+      if (result.inUse || result.downloadBytes) setOffer(result);
+      else await update();
+    };
+    return (
+      <aside className="desktop-update-toast" role="status" aria-label={uiText('common.private')}>
+        <div className="desktop-update-toast-content">
+          <strong>{uiText(running ? 'shell.updating' : 'shell.nods')}</strong>
+          {running ? (
+            <p>
+              {runtime.progress != null &&
+                new Intl.NumberFormat(undefined, { style: 'percent' }).format(runtime.progress)}
+            </p>
+          ) : (
+            <p>{uiText(runtime.updateError ? 'shell.update_failed' : 'shell.old_missing')}</p>
+          )}
+          {!running && runtime.updateError && <p>{runtime.updateError}</p>}
+          {!running && offer?.inUse && <p role="alert">{uiText('shell.update_busy')}</p>}
+          {!running && !!offer?.downloadBytes && (
+            <p>
+              {uiText('shell.update_size', {
+                size: new Intl.NumberFormat(undefined, {
+                  style: 'unit',
+                  unit: 'megabyte',
+                  maximumFractionDigits: 0,
+                }).format(offer.downloadBytes / 1_000_000),
+              })}
+            </p>
+          )}
+          {failed && <p role="alert">{failed}</p>}
+          {!running && (
+            <div className="desktop-update-toast-actions">
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy}
+                onClick={() => act(offer?.downloadBytes ? update : check)}
+              >
+                {uiText(offer?.downloadBytes ? 'shell.update_download' : 'shell.update_browser')}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => act(() => bridge('dismissRuntimeNotice'))}
+              >
+                {uiText('common.not_now')}
+              </Button>
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+  if (status?.phase !== 'ready' || runtime?.phase !== 'error' || dismissed === message) return null;
+
+  const [label, action] = runtime.needsWsl
+    ? [uiText('common.install'), installDesktopWsl]
+    : runtime.needsStorage
+      ? [uiText('common.choose_4'), chooseDesktopComputerFolder]
+      : runtime.needsRuntimeArchive
+        ? [uiText('shell.choose'), importDesktopRuntime]
+        : [uiText('common.try'), retryDesktopComputer];
 
   return (
-    <aside className="desktop-update-toast" role="status" aria-label="Private computer">
+    <aside className="desktop-update-toast" role="status" aria-label={uiText('common.private')}>
       <div className="desktop-update-toast-content">
-        <strong>Nod’s browser and workspace aren’t available</strong>
+        <strong>{uiText('shell.nods_2')}</strong>
         <p role="alert">{message}</p>
-        <p>Chat, your apps and schedules keep working.</p>
+        <p>{uiText('shell.chat')}</p>
         {failed && <p role="alert">{failed}</p>}
         <div className="desktop-update-toast-actions">
           <Button type="button" size="sm" disabled={busy} onClick={() => act(action)}>
-            {busy ? 'Please wait…' : label}
+            {busy ? uiText('common.please') : label}
           </Button>
           {runtime.needsComputerReset && (
             <Button
@@ -93,7 +145,7 @@ export function ComputerNotice() {
               disabled={busy}
               onClick={() => act(resetDesktopComputer)}
             >
-              Reset private computer…
+              {uiText('shell.reset')}
             </Button>
           )}
           <Button
@@ -103,7 +155,7 @@ export function ComputerNotice() {
             disabled={busy}
             onClick={() => setDismissed(message)}
           >
-            Not now
+            {uiText('common.not_now')}
           </Button>
         </div>
       </div>

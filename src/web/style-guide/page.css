@@ -206,10 +206,6 @@
   font-size: 14px;
 }
 
-.gallery-statement {
-  margin: 0;
-}
-
 .gallery-skeleton {
   display: grid;
   gap: 8px;
@@ -348,4 +344,21 @@
   .gallery-row-label {
     grid-column: 1 / -1;
   }
+}
+.statement-pop {
+  z-index: 60;
+  display: grid;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 16px;
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--card-radius);
+  background: var(--color-bg-overlay);
+  box-shadow: var(--shadow-menu);
+}
+.statement-pop small {
+  color: var(--color-text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
 }

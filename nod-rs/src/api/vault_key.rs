@@ -19,6 +19,7 @@ const SEALED_PATTERN: &str = "%nod:v1:k%";
 const NONCE_BYTES: usize = 12;
 
 pub const MODELS: &str = "settings/models";
+pub const SIGN_INS: &str = "settings/model_sign_ins";
 pub const REQUEST_KEY: &str = "settings/vault_request_key";
 pub const REQUEST_KEY_FIELD: &str = "value";
 
@@ -36,7 +37,9 @@ const SECRET_FIELDS: &[(&str, &[&str])] = &[
     ("apps", &["tokenEnc"]),
     ("app_discovery_grants", &["grantEnc"]),
     (MODELS, &["keyEnc"]),
+    (SIGN_INS, &["oauthEnc"]),
     ("settings/composio_proxy_identity", &["seedEnc"]),
+    ("settings/phone", &["keyEnc"]),
     (
         "settings/channel_telegram",
         &["tokenEnc", "webhookSecretEnc"],
@@ -277,7 +280,7 @@ fn walk_secrets(
             _ => Ok(false),
         };
     }
-    if collection == MODELS {
+    if collection == MODELS || collection == SIGN_INS {
         let mut changed = false;
         if let Some(connections) = body.get_mut("connections").and_then(Value::as_array_mut) {
             for connection in connections {

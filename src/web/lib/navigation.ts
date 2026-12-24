@@ -1,12 +1,14 @@
+import { uiText } from './chat-language';
+
 export const sidebarItems = [
-  { path: '/', label: 'Chat', key: '1' },
-  { path: '/artifacts', label: 'Artifacts', key: '7' },
-  { path: '/tasks', label: 'Scheduled', key: '2' },
-  { path: '/apps', label: 'Apps', key: '3' },
-  { path: '/channels', label: 'Channels', key: '4' },
-  { path: '/usage', label: 'Usage', key: '5' },
-  { path: '/vault', label: 'Vault', key: '6' },
-  { path: '/jobs', label: 'Jobs', key: '8' },
+  { path: '/', label: () => uiText('nav.chat'), key: '1' },
+  { path: '/artifacts', label: () => uiText('nav.artifacts'), key: '7' },
+  { path: '/tasks', label: () => uiText('nav.scheduled'), key: '2' },
+  { path: '/apps', label: () => uiText('nav.apps'), key: '3' },
+  { path: '/channels', label: () => uiText('nav.channels'), key: '4' },
+  { path: '/usage', label: () => uiText('section.usage'), key: '5' },
+  { path: '/vault', label: () => uiText('section.vault'), key: '6' },
+  { path: '/jobs', label: () => uiText('nav.jobs'), key: '8' },
 ] as const;
 
 type NavigationGuard = (path: string, proceed: () => void) => boolean;
@@ -133,15 +135,25 @@ export function subscribeNavigation(listener: () => void) {
   };
 }
 
-export function navigate(path: string) {
-  if (window.location.pathname + window.location.search + window.location.hash === path) return;
+export function navigate(path: string, arrived?: () => void) {
+  if (window.location.pathname + window.location.search + window.location.hash === path) {
+    arrived?.();
+    return;
+  }
   const proceed = () => {
     window.history.pushState({ nodNavigationIndex: navigationIndex() + 1 }, '', path);
     committedNavigation = true;
     window.dispatchEvent(new PopStateEvent('popstate'));
     committedNavigation = false;
+    arrived?.();
   };
   if (!navigationGuard || navigationGuard(path, proceed)) proceed();
+}
+
+export const arrivedByLink = () => committedNavigation;
+
+export function confirmNavigation(proceed: () => void) {
+  if (!navigationGuard || navigationGuard('', proceed)) proceed();
 }
 
 export { isEditingTarget } from './focus';

@@ -27,11 +27,10 @@ import { clearStored, readStep, writeStep } from './storage';
 import { Welcome } from './steps/welcome';
 import { Brain } from './steps/brain';
 import { Email } from './steps/email';
-import { Privacy } from './steps/privacy';
 import { About } from './steps/about';
-import { Join } from './steps/join';
 import { Notifications } from './steps/notifications';
 import { OnboardingFrame } from './frame';
+import { useOnboardingText } from './text';
 
 export type StepProps = {
   ownerId: string;
@@ -41,8 +40,7 @@ export type StepProps = {
   onBack(): void;
   onSkip?(): void;
   nextLabel?: string;
-  usageShared?: boolean;
-  traces?: { enabled: boolean; onChange(enabled: boolean): Promise<void> };
+  local?: boolean;
 };
 
 const screens: Record<OnboardingStep, ComponentType<StepProps>> = {
@@ -51,8 +49,6 @@ const screens: Record<OnboardingStep, ComponentType<StepProps>> = {
   email: Email,
   brain: Brain,
   notifications: Notifications,
-  privacy: Privacy,
-  join: Join,
 };
 
 function notificationsOff(ownerId: string) {
@@ -69,22 +65,18 @@ type SetupStep = OnboardingStep | 'preferences';
 
 export function Onboarding({
   user,
+  server,
   onComplete,
   onFeedback,
-  usageShared = false,
-  traces,
-  onTraces,
 }: {
   user: AccountUser;
+  server?: boolean;
   onComplete(): Promise<void>;
   onFeedback?(): void;
-  usageShared?: boolean;
-  traces?: boolean;
-  onTraces?(enabled: boolean): Promise<void>;
 }) {
   useBrowserTimeZone();
+  const t = useOnboardingText();
   const desktop = desktopRuntimeAvailable();
-  const privacy = usageShared || (traces !== undefined && Boolean(onTraces));
   const models = usePageData<ModelsResponse>('/api/models');
   const [position, setPosition] = useState<{
     step: SetupStep;
@@ -96,15 +88,9 @@ export function Onboarding({
     const nativePreferences =
       desktop && url.searchParams.get('preferences') === 'required' && !replay;
     const welcomed = desktop && url.searchParams.get('welcome') === 'complete' && !replay;
-    if (replay) {
-      clearStored();
-      url.searchParams.delete('replay');
-    }
-    if (welcomed) url.searchParams.delete('welcome');
-    if (nativePreferences) url.searchParams.delete('preferences');
-    if (replay || welcomed || nativePreferences)
-      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
-    const stored = readStep<{ owner: string; step: string; version?: number }>();
+    const stored = replay
+      ? undefined
+      : readStep<{ owner: string; step: string; version?: number }>();
     const savedStep = stored?.step;
     const step: SetupStep = nativePreferences
       ? 'preferences'
@@ -125,15 +111,17 @@ export function Onboarding({
     };
   });
   const { arrived } = position;
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const oneTime = ['replay', 'welcome', 'preferences'].filter((name) =>
+      url.searchParams.has(name),
+    );
+    if (!oneTime.length) return;
+    for (const name of oneTime) url.searchParams.delete(name);
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  }, []);
   const [askNotifications, setAskNotifications] = useState(() => notificationsOff(user.id));
-  const step =
-    position.step === 'notifications' && !askNotifications
-      ? privacy
-        ? 'privacy'
-        : 'join'
-      : position.step === 'privacy' && !privacy
-        ? 'join'
-        : position.step;
+  const step = position.step;
   const index = step === 'preferences' ? onboardingSteps.length : onboardingSteps.indexOf(step);
   const [finishing, setFinishing] = useState(0);
   const [completionFailed, setCompletionFailed] = useState(false);
@@ -143,8 +131,7 @@ export function Onboarding({
   const steps = onboardingSteps.filter(
     (item) =>
       (item !== 'brain' || skipModelStep !== true) &&
-      (item !== 'notifications' || askNotifications) &&
-      (item !== 'privacy' || privacy),
+      (item !== 'notifications' || askNotifications),
   );
   const [mining, setMining] = useState(false);
   const emailSkipped = useRef(false);
@@ -175,8 +162,8 @@ export function Onboarding({
   }, [user.id]);
 
   useEffect(() => {
-    if (step !== position.step) setPosition({ step, arrived });
-  }, [step]);
+    if (step === 'notifications' && !askNotifications) next();
+  }, [step, askNotifications]);
 
   useEffect(
     () =>
@@ -206,11 +193,6 @@ export function Onboarding({
       });
     }
   }, [step, user.id]);
-
-  useEffect(() => {
-    if (step !== 'privacy') return;
-    void api('/api/account/model-setup', { method: 'POST', body: '{}' }).catch(() => {});
-  }, [step, user.id, usageShared]);
 
   useLayoutEffect(() => {
     if (main.current) {
@@ -312,21 +294,19 @@ export function Onboarding({
     }
     if (step === 'about' && mining) mineEmail();
     if (step === 'brain' && mining) mineEmail();
-    if (step !== 'join' && step !== 'preferences') return void go(1);
-    if (desktop && step === 'join') return setPosition({ step: 'preferences', arrived: 'forward' });
+    const following = onboardingSteps.slice(index + 1).some((item) => steps.includes(item));
+    if (step !== 'preferences' && following) return void go(1);
+    if (desktop && step !== 'preferences')
+      return setPosition({ step: 'preferences', arrived: 'forward' });
     if (finishing) return;
     retry();
   }
 
-  if (finishing && !completionFailed) return <SetupProgress title="Getting ready…" />;
+  if (finishing && !completionFailed) return <SetupProgress title={t('getting_ready')} />;
 
   if (finishing) {
     return (
-      <SetupProgress
-        title="Setup needs another try."
-        description="Your progress is saved."
-        error={error}
-      >
+      <SetupProgress title={t('finish_failed')} description={t('progress_saved')} error={error}>
         {missing ? (
           <Button
             variant="outline"
@@ -338,11 +318,11 @@ export function Onboarding({
               setPosition({ step: missing, arrived: 'back' });
             }}
           >
-            {missing === 'brain' ? 'Connect an AI provider' : 'Connect Gmail'}
+            {t(missing === 'brain' ? 'step.brain' : 'connect_gmail')}
           </Button>
         ) : (
           <Button variant="outline" onClick={retry}>
-            Try again
+            {t('try_again')}
           </Button>
         )}
       </SetupProgress>
@@ -363,13 +343,8 @@ export function Onboarding({
           onNext={next}
           onBack={() => void go(-1)}
           onSkip={skipped}
-          nextLabel={!desktop && step === 'join' ? 'Start chatting' : undefined}
-          usageShared={usageShared}
-          traces={
-            (step === 'privacy' || step === 'welcome') && traces !== undefined && onTraces
-              ? { enabled: traces, onChange: onTraces }
-              : undefined
-          }
+          local={server ? false : undefined}
+          nextLabel={!desktop && step === steps[steps.length - 1] ? t('start_chatting') : undefined}
         />
       </div>
     </OnboardingFrame>

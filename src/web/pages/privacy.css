@@ -65,7 +65,7 @@
 .privacy-content ul,
 .privacy-content ol {
   margin: 12px 0;
-  padding-left: 24px;
+  padding-inline-start: 24px;
   list-style-position: outside;
 }
 .privacy-content ul {
@@ -84,8 +84,8 @@
 }
 .privacy-content blockquote {
   margin: 16px 0;
-  padding-left: 16px;
-  border-left: 2px solid var(--color-border-secondary);
+  padding-inline-start: 16px;
+  border-inline-start: 2px solid var(--color-border-secondary);
 }
 .privacy-unavailable {
   display: grid;
@@ -104,7 +104,7 @@
   }
   .privacy-back {
     font-size: var(--text-control);
-    text-align: right;
+    text-align: end;
   }
   .privacy-document {
     margin-top: 48px;

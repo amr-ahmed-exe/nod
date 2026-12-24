@@ -65,7 +65,7 @@
   color: var(--destructive);
   font-size: 12px;
   line-height: 1.5;
-  text-align: right;
+  text-align: end;
   overflow-wrap: anywhere;
 }
 .action-card-footer {
@@ -158,7 +158,7 @@
 }
 .choice-card-input {
   gap: 12px;
-  padding-right: 16px;
+  padding-inline-end: 16px;
 }
 .choice-card-input input {
   flex: 1;
@@ -250,7 +250,7 @@
   font-size: 15px;
   font-weight: 500;
   line-height: 21px;
-  text-align: left;
+  text-align: start;
   transition: background-color 120ms ease;
 }
 .choice-card-footer:empty {
@@ -260,8 +260,8 @@
   content: '';
   position: absolute;
   top: 0;
-  left: 16px;
-  right: 16px;
+  inset-inline-start: 16px;
+  inset-inline-end: 16px;
   height: 1px;
   background: var(--color-border-secondary);
   pointer-events: none;
@@ -318,7 +318,7 @@ button.choice-card-row[data-readonly] {
   color: var(--destructive);
   font-size: 12px;
   line-height: 1.5;
-  text-align: right;
+  text-align: end;
   overflow-wrap: anywhere;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -441,14 +441,23 @@ button.choice-card-row[data-readonly] {
   border-top: 1px solid var(--color-border-quaternary);
   font-size: 15px;
   line-height: 24px;
-  white-space: pre-line;
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
   overflow-wrap: anywhere;
 }
-.action-card-cut {
+.action-card-content:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.action-card-cut,
+.approval-reason {
   margin: 8px 0 0;
   color: var(--color-text-tertiary);
   font-size: 13px;
   line-height: 20px;
+}
+.choice-card-heading .approval-reason {
+  margin: 0;
 }
 .action-card-settled :is(.action-card-fields, .action-card-content) {
   color: color-mix(in srgb, var(--color-text-tertiary) 82%, var(--color-bg-raised));

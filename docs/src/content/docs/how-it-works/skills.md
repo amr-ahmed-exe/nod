@@ -19,7 +19,7 @@ For how to use skills, see [Skills](/use/skills/).
 
 Nod and every bot get one `skills` tool. `list` returns names and descriptions, `read` returns one skill, `save` and `patch` write a learned skill, and `add` offers an outside skill for your approval. The prompt lists the skills Nod can read: yours first, up to 80 lines (40 learned and 40 added at most), then every built-in skill on its own line with its description. It tells Nod to read a matching skill before the flow and check it against what it sees. Skills are one shared store, so a fix saved from one chat is seen by every other chat and bot. A secondary bot can use the `skills` tool only when its skills list in settings includes `memory`.
 
-`save` and `patch` work only in chat, a task or a schedule you started, never in background work, and only while **Save new notes** is on. They refuse a skill you edited or added, and a name that an added skill already uses.
+`save` and `patch` work only in chat, a task or a schedule you started, never in background work, and only while **Save memories from chats** is on. They refuse a skill you edited or added, and a name that an added skill already uses.
 
 ## Preparing a learned skill
 

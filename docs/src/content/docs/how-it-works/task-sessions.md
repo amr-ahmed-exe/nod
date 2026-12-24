@@ -15,6 +15,7 @@ Chat can hand long read-only work to a task with the `task` tool. A task has its
 - A task ends with plain text, which becomes its result. A task that ends with nothing is asked once for its result; if it is still empty the turn is marked failed.
 - While a task has a turn queued or running, the chat message that started it, the messages forwarded to it and its first message stay out of the conversation context that schedules and other tasks load. They return when the task's turn ends.
 - A task result, a progress message and a failure notice also go to the chat app you wrote from last, like schedule results.
+- When the request that hands over the work has already read private or outside content, such as a mail or a web page, the task starts with the same marks, so it doesn't follow links it finds on pages. A reply you send to a task carries the marks the same way. What earlier requests read isn't carried.
 - Up to 12 tasks can be open and 3 run at once. A turn left queued or running when Nod closed is marked failed on the next start and never re-run on its own.
 - A reply you send to a task is added to its brief. When the brief passes 8,000 characters, the middle is left out with a note, and the start and the newest replies stay.
 
@@ -27,10 +28,22 @@ A message in the main chat that tags a bot (see [Bots](/use/bots/#tag-a-bot-in-t
 - The task's finish, failure and pause messages are saved quietly in the bot's chat and copied once into the main chat under the bot's name. The copy reaches Nod's next turn marked as a message from a bot, never as your words.
 - `stop` with a `botId`, from the main chat only, stops every open task of that bot. `stop` with an ID stops one task.
 
+## Work for your bots
+
+In the main chat you can also say it in plain words, such as "let Scout look for jobs and Max check the prices". Nod then calls `task` `start` with `botId` for one bot, or `assignments` (up to 5, each with a bot, a title, what done looks like and an optional brief) for several. It works only in the main chat, in a turn you started. Bot names are matched against your own list of bots; a bot that is unknown or removed refuses the whole call with the reason, and nothing is saved.
+
+- Each bot gets a task like a tagged one, with the bot's model, instructions, skills and app list. Its brief holds Nod's brief and your message, both marked as context that grants no permission.
+- With one bot, its result comes back to the main chat the same way a tagged bot's does.
+- With `assignments`, one line under your message carries a parent task, and each bot's task names it as `parentId`. Each result, failure or pause is copied into the main chat as it happens.
+- When every part is finished, failed or stopped, the parent gets one turn that reads the results as untrusted data and writes one summary. A part that paused for you keeps the parent waiting until you answer or stop it.
+- **Stop** on the parent stops every part. Removing a bot stops its tasks. A part cut off by a restart counts as failed, so the parent still gets its summary. Nothing is retried.
+- Neither a part nor the parent can plan a later check.
+
 ## Limits
 
+- One run of a bot's task stops after 30 minutes, and the same spend check-in as other tasks applies. The parent of several parts counts toward the 12 open tasks.
 - A task can read and draft only. It can't change an app, send, book or ask for an approval card, so anything of that kind stays in chat. The brief grants no permission.
-- A task can't start tasks or change schedules.
+- A task can't start tasks, give a bot work or change schedules, so bots can't pass work to each other in a loop.
 - A schedule run can't start a task.
 
 ## Related resources

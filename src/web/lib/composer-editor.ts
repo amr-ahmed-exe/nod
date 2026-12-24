@@ -1,3 +1,4 @@
+import { uiText } from './language-store';
 import { Extension, InputRule, Mark, Editor, Node, type JSONContent } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import Underline from '@tiptap/extension-underline';
@@ -81,7 +82,7 @@ export function createComposerExtensions(callbacks: {
         return { botId: { default: null }, name: { default: '' } };
       },
       renderHTML({ node }) {
-        return ['span', { class: 'bot-mention' }, `@${node.attrs.name}`];
+        return ['span', { class: 'bot-mention', dir: 'auto' }, `@${node.attrs.name}`];
       },
       renderText({ node }) {
         return `@${node.attrs.name}`;
@@ -109,7 +110,9 @@ export function createComposerExtensions(callbacks: {
     TableKit.configure({ table: { resizable: false } }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    Placeholder.configure({ placeholder: callbacks.placeholder ?? 'Message Nod…' }),
+    Placeholder.configure({
+      placeholder: callbacks.placeholder ?? `${uiText('chat.to', { name: 'Nod' })}…`,
+    }),
     Extension.create({
       name: 'chatInput',
       priority: 1000,
@@ -236,7 +239,7 @@ export function createChatEditor(name: string, content: JSONContent, actions: Co
     editorProps: {
       attributes: {
         role: 'textbox',
-        'aria-label': `Message ${name}`,
+        'aria-label': uiText('chat.to', { name }),
         'aria-multiline': 'true',
         'aria-describedby': 'composer-keyboard-hint',
         class: 'composer-editor message-text',

@@ -163,7 +163,9 @@ pub fn load_manifest(path: &Path) -> Result<RuntimeManifest, RuntimeError> {
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .to_path_buf();
-    if value.get("transportMode").and_then(Value::as_str) == Some("wsl") {
+    if value.get("transportMode").and_then(Value::as_str) == Some("wsl")
+        || value.get("transport").is_none()
+    {
         let saved_guest = value
             .get("guest")
             .and_then(|g| g.get("sha256"))
@@ -188,14 +190,16 @@ pub fn find_manifest(paths: &RuntimePaths) -> Result<Option<RuntimeManifest>, Ru
             return load_manifest(&path).map(Some);
         }
     }
-    let Some(root) = paths.assets_root() else {
-        return Ok(None);
-    };
-    let path = root.join("manifest.json");
-    if !path.is_file() {
-        return Ok(None);
+    let mut first_error = None;
+    for root in paths.assets_roots() {
+        match load_manifest(&root.join("manifest.json")) {
+            Ok(manifest) => return Ok(Some(manifest)),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
     }
-    load_manifest(&path).map(Some)
+    first_error.map_or(Ok(None), Err)
 }
 
 fn parse_images(object: &serde_json::Map<String, Value>) -> Result<Vec<ImageAsset>, RuntimeError> {
@@ -640,14 +644,14 @@ fn select_release_asset<'a>(assets: &'a [Value], prefix: &str, exact: bool) -> O
 }
 
 pub fn fetch_latest_windows_runtime_manifest(
-    paths: &RuntimePaths,
+    target_root: &Path,
     _redactor: &Redactor,
 ) -> Result<RuntimeManifest, RuntimeError> {
     let default_repo = std::env::var("NOD_UPDATE_REPO")
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "amr-ahmed-exe/nod".to_string());
-    let target_root = paths.import_assets_root();
+    let target_root = target_root.to_path_buf();
 
     let api_url = std::env::var("NOD_DESKTOP_RELEASE_API")
         .ok()
@@ -1014,22 +1018,35 @@ pub fn verify_and_reserve(
     Ok(())
 }
 
+pub fn expansion_directory(
+    source_free: Option<u64>,
+    expanded_bytes: u64,
+    source: &Path,
+    computer: &Path,
+) -> PathBuf {
+    match source_free {
+        Some(free) if free < expanded_bytes.saturating_add(STAGING_MARGIN) => {
+            computer.to_path_buf()
+        }
+        _ => source.to_path_buf(),
+    }
+}
+
 pub fn decompress_guest(
     manifest: &RuntimeManifest,
+    staging: &Path,
     _redactor: &Redactor,
     mut progress: impl FnMut(f64),
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<String, RuntimeError> {
     let archive = manifest.guest_path();
-    let image = manifest.root.join("guest.tar");
+    let image = staging.join("guest.tar");
     if let Some(size) = storage::file_size(&image)
         && size == manifest.guest.expanded_bytes
     {
         return Ok(image.to_string_lossy().to_string());
     }
-    let temporary = manifest
-        .root
-        .join(format!("guest.tar.part-{}", storage::random_suffix(8)));
+    let temporary = staging.join(format!("guest.tar.part-{}", storage::random_suffix(8)));
     let source = File::open(&archive).map_err(|error| {
         RuntimeError::archive_required(format!(
             "The Windows runtime image could not be opened: {error}"
@@ -1209,7 +1226,22 @@ pub fn download_guest(
                 )));
             }
         };
-        let resuming = can_resume && response.status() == 206;
+        let resuming = can_resume
+            && response.status() == 206
+            && response.header("Content-Range").is_some_and(|range| {
+                range.trim()
+                    == format!(
+                        "bytes {existing_len}-{}/{}",
+                        manifest.guest.bytes - 1,
+                        manifest.guest.bytes
+                    )
+            });
+        if can_resume && response.status() == 206 && !resuming {
+            let _ = fs::remove_file(&partial);
+            return Err(RuntimeError::archive_required(
+                "The Nod download returned invalid data (HTTP 206). Try again.",
+            ));
+        }
         let mut file = if resuming {
             let mut existing = File::open(&partial).map_err(|error| {
                 RuntimeError::archive_required(format!(
@@ -1502,7 +1534,7 @@ pub fn install_runtime_archive(
     load_manifest(&target.join("manifest.json"))
 }
 
-fn replace_assets_dir(source: &Path, target: &Path) -> Result<(), RuntimeError> {
+pub fn replace_assets_dir(source: &Path, target: &Path) -> Result<(), RuntimeError> {
     let backup = target.with_file_name(format!("runtime-assets.old-{}", storage::random_suffix(6)));
     if target.exists() {
         fs::rename(target, &backup).map_err(|error| {
@@ -1592,6 +1624,81 @@ fn measure_gzip_expanded_bytes(path: &Path) -> Result<u64, RuntimeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_runtime_image_is_expanded_on_the_chosen_drive_when_the_system_drive_is_short() {
+        let source = Path::new("C:/runtime");
+        let computer = Path::new("D:/computer");
+        let image = 3 * GIB;
+        let roomy = Some(image + STAGING_MARGIN);
+        assert_eq!(expansion_directory(roomy, image, source, computer), source);
+        let short = Some(image + STAGING_MARGIN - 1);
+        assert_eq!(
+            expansion_directory(short, image, source, computer),
+            computer
+        );
+        assert_eq!(expansion_directory(None, image, source, computer), source);
+    }
+
+    #[test]
+    fn a_manifest_that_cannot_be_read_does_not_hide_the_next_one() {
+        let root =
+            std::env::temp_dir().join(format!("nod-manifest-roots-{}", storage::random_suffix(8)));
+        let paths = RuntimePaths {
+            data_dir: root.join("data"),
+            control_root: root.join("desktop-runtime"),
+            ..RuntimePaths::discover()
+        };
+        let stale = paths.import_assets_root();
+        let good = paths.data_dir.join("windows-runtime");
+        fs::create_dir_all(&stale).unwrap();
+        fs::create_dir_all(&good).unwrap();
+        fs::write(
+            stale.join("manifest.json"),
+            r#"{"version":1,"platform":"win32-x64"}"#,
+        )
+        .unwrap();
+        let image = |name: &str, digest: &str| json!({"name": name, "reference": format!("nod-{name}:test"), "id": format!("sha256:{}", digest.repeat(64)), "sha256": digest.repeat(64), "size": 100u64});
+        fs::write(
+            good.join("manifest.json"),
+            json!({
+                "version": 1,
+                "platform": "win32-x64",
+                "transportMode": "wsl",
+                "guestSha256": "7".repeat(64),
+                "images": [image("workspace", "a"), image("browser", "c")]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let found = find_manifest(&paths).unwrap().unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(found.root, good);
+    }
+
+    #[test]
+    fn the_release_descriptor_that_setup_copies_beside_the_app_is_read() {
+        let root =
+            std::env::temp_dir().join(format!("nod-manifest-setup-{}", storage::random_suffix(8)));
+        fs::create_dir_all(&root).unwrap();
+        let image = |name: &str, digest: &str| json!({"name": name, "reference": format!("nod-{name}:test"), "id": format!("sha256:{}", digest.repeat(64)), "sha256": digest.repeat(64), "bytes": 100u64, "size": 100u64, "file": format!("images/{name}.tar.zst")});
+        fs::write(
+            root.join("manifest.json"),
+            json!({
+                "version": 1,
+                "platform": "win32-x64",
+                "images": [image("workspace", "a"), image("browser", "c")],
+                "guest": {"file": "guest.tar.gz", "bytes": 10u64, "expandedBytes": 20u64, "sha256": "7".repeat(64)},
+                "fingerprint": "abcdef123456"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let read = load_manifest(&root.join("manifest.json"));
+        let _ = fs::remove_dir_all(&root);
+        let read = read.unwrap();
+        assert_eq!((read.guest.bytes, read.guest.sha256), (10, "7".repeat(64)));
+    }
 
     #[test]
     fn release_asset_selection_prefers_newest_runtime_descriptor() {

@@ -1,16 +1,21 @@
 pub mod assets;
 pub mod background;
 pub mod browser_bridge;
+pub mod browser_run;
 pub mod chrome;
 pub mod confined;
+pub mod ego;
 pub mod errors;
 pub mod health;
+pub mod image_update;
 pub mod mode;
 pub mod outbound;
 pub mod platform;
+pub mod process;
 pub mod registries;
 pub mod state;
 pub mod storage;
+pub mod tools;
 pub mod windows;
 pub mod workspace;
 pub mod wsl;
@@ -87,6 +92,12 @@ pub(crate) type BrowserScript = Arc<
     dyn Fn(&str, &Value, Option<&[u8]>) -> Result<Value, browser_bridge::BridgeError> + Send + Sync,
 >;
 
+const NOTICE_DISMISSED: &str = "runtimeNoticeDismissed";
+
+fn shows_older_browser(older: Option<bool>, server: bool, dismissed: Option<&str>) -> bool {
+    older == Some(true) && !server && dismissed != Some(env!("NOD_DESKTOP_VERSION"))
+}
+
 pub enum BrowserEntryCheck {
     Present,
     Older,
@@ -112,6 +123,9 @@ pub struct RuntimeManager {
     server: Option<mode::ServerRuntime>,
     memory: Mutex<Option<String>>,
     browser_older: Mutex<Option<bool>>,
+    updating_images: AtomicBool,
+    update_error: Mutex<Option<String>>,
+    refused_archive: Mutex<Option<String>>,
     #[cfg(test)]
     browser_script: Mutex<Option<BrowserScript>>,
     #[cfg(test)]
@@ -148,6 +162,9 @@ impl RuntimeManager {
             server,
             memory: Mutex::new(None),
             browser_older: Mutex::new(None),
+            updating_images: AtomicBool::new(false),
+            update_error: Mutex::new(None),
+            refused_archive: Mutex::new(None),
             #[cfg(test)]
             browser_script: Mutex::new(None),
             #[cfg(test)]
@@ -166,7 +183,7 @@ impl RuntimeManager {
 
     #[cfg(test)]
     pub(crate) fn force_ready_for_test(&self) {
-        self.live_health.record(ServiceHealth {
+        self.live_health.hold(ServiceHealth {
             docker_ready: true,
             workspace_ready: true,
             browser_ready: true,
@@ -187,19 +204,52 @@ impl RuntimeManager {
     pub fn status_json(&self) -> Value {
         let status = self.status();
         let mut json = status.to_json();
-        let older = self
-            .browser_older
-            .lock()
-            .map(|older| *older)
-            .unwrap_or_else(|poisoned| *poisoned.into_inner());
         if status.state == Phase::Ready
-            && let Some(older) = older
+            && self.browser_older() == Some(true)
+            && shows_older_browser(
+                self.browser_older(),
+                self.server.is_some(),
+                storage::read_json(&self.paths_snapshot().preferences_path)
+                    .as_ref()
+                    .and_then(|saved| saved.get(NOTICE_DISMISSED))
+                    .and_then(Value::as_str),
+            )
         {
-            let image = if older { "older" } else { "current" };
-            json["browserImage"] = json!(image);
-            json["runtime"]["browserImage"] = json!(image);
+            json["runtime"]["olderBrowser"] = json!(true);
+        }
+        if self.updating_images.load(Ordering::SeqCst) {
+            json["runtime"]["updatingImages"] = json!(true);
+        }
+        if let Some(error) = self
+            .update_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+        {
+            json["runtime"]["updateError"] = json!(error);
         }
         json
+    }
+
+    fn browser_older(&self) -> Option<bool> {
+        *self
+            .browser_older
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn dismiss_runtime_notice(&self) -> Result<Value, String> {
+        self.set_update_error(None);
+        self.save_preferences(json!({ NOTICE_DISMISSED: env!("NOD_DESKTOP_VERSION") }))?;
+        self.broadcast_status();
+        Ok(self.status_json())
+    }
+
+    fn set_update_error(&self, error: Option<String>) {
+        *self
+            .update_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = error;
     }
 
     pub fn is_ready(&self) -> bool {
@@ -276,12 +326,17 @@ impl RuntimeManager {
     }
 
     pub fn refresh_browser_image(&self) {
-        let known = match self
-            .browser_entry_check(crate::api::bots::MAIN_BOT_ID, Duration::from_secs(10))
-        {
-            BrowserEntryCheck::Present => Some(false),
-            BrowserEntryCheck::Older => Some(true),
-            BrowserEntryCheck::Unchecked(_) => None,
+        let hello = self.browser_request(
+            crate::api::bots::MAIN_BOT_ID,
+            "",
+            "hello",
+            None,
+            Duration::from_secs(10),
+        );
+        let known = match hello {
+            Ok(answer) => Some(!browser_bridge::is_current_image(&answer)),
+            Err(error) if error.stopped_before_answering() => Some(true),
+            Err(_) => None,
         };
         *self
             .browser_older
@@ -472,6 +527,13 @@ impl RuntimeManager {
     }
 
     #[cfg(test)]
+    fn has_scripted_browser_for_test(&self) -> bool {
+        self.browser_script
+            .lock()
+            .is_ok_and(|script| script.is_some())
+    }
+
+    #[cfg(test)]
     pub(crate) fn script_browser_for_test(&self, script: BrowserScript) {
         if let Ok(mut slot) = self.browser_script.lock() {
             *slot = Some(script);
@@ -519,11 +581,15 @@ impl RuntimeManager {
             self.fail_status(&failure);
         }
 
-        if let Ok(mut guard) = lock.lock() {
-            *guard = false;
-            cvar.notify_all();
-        }
+        self.release_setup();
         self.status()
+    }
+
+    fn release_setup(&self) {
+        let (lock, cvar) = &self.setup_gate;
+        let mut active = lock.lock().unwrap_or_else(|error| error.into_inner());
+        *active = false;
+        cvar.notify_all();
     }
 
     pub fn install_wsl(&self) -> Status {
@@ -1077,7 +1143,10 @@ impl RuntimeManager {
                             "Fetching Nod Windows runtime information…",
                             Some(0.10),
                         );
-                        assets::fetch_latest_windows_runtime_manifest(&paths, &redactor)?
+                        assets::fetch_latest_windows_runtime_manifest(
+                            &paths.import_assets_root(),
+                            &redactor,
+                        )?
                     }
                 }
             }
@@ -1113,7 +1182,10 @@ impl RuntimeManager {
                         "Fetching Nod Windows runtime information…",
                         Some(0.10),
                     );
-                    assets::fetch_latest_windows_runtime_manifest(&paths, &redactor)?
+                    assets::fetch_latest_windows_runtime_manifest(
+                        &paths.import_assets_root(),
+                        &redactor,
+                    )?
                 }
             }
         };
@@ -1130,7 +1202,10 @@ impl RuntimeManager {
                 "Fetching Nod Windows runtime information…",
                 Some(0.10),
             );
-            manifest = assets::fetch_latest_windows_runtime_manifest(&paths, &redactor)?;
+            manifest = assets::fetch_latest_windows_runtime_manifest(
+                &paths.import_assets_root(),
+                &redactor,
+            )?;
         }
         if needs_download_or_import {
             let required = assets::required_bytes(&manifest);
@@ -1142,7 +1217,7 @@ impl RuntimeManager {
         let persisted = match plan {
             SetupPlan::Fresh => {
                 manifest = self.prepare_fresh_assets(&paths, manifest, &redactor)?;
-                let expanded_tar = self.expand_guest_for_import(&manifest, &redactor)?;
+                let expanded_tar = self.expand_guest_for_import(&manifest, &paths, &redactor)?;
                 let mut state_val =
                     PersistedState::new(paths.distribution.clone(), manifest.guest.sha256.clone());
                 state_val.computer_path = Some(paths.computer_root.to_string_lossy().to_string());
@@ -1160,7 +1235,8 @@ impl RuntimeManager {
                     save_persisted_state(&paths.state_path, &state_val, &redactor)?;
                 } else {
                     manifest = self.prepare_fresh_assets(&paths, manifest, &redactor)?;
-                    let expanded_tar = self.expand_guest_for_import(&manifest, &redactor)?;
+                    let expanded_tar =
+                        self.expand_guest_for_import(&manifest, &paths, &redactor)?;
                     self.import_distro(&wsl, &paths, &expanded_tar, &redactor)?;
                     assets::cleanup_expanded_image(Path::new(&expanded_tar));
                     state_val.initializing = false;
@@ -1180,7 +1256,7 @@ impl RuntimeManager {
             paths.control_root.join("docker-config"),
         );
 
-        if plan == SetupPlan::AlreadyReady {
+        if plan == SetupPlan::AlreadyReady && !persisted.updating {
             let probe = health::probe_all(&docker, &identity);
             if probe.all_ready() {
                 self.mark_ready(persisted, probe, &paths.state_path, &redactor)?;
@@ -1189,20 +1265,14 @@ impl RuntimeManager {
         }
 
         self.start_guest_and_docker(&wsl, &paths.distribution, &identity, &docker, &redactor)?;
-        self.start_services(&wsl, &manifest, &paths, &identity, &docker, &redactor)?;
-
-        self.transition_status(
-            Phase::CheckingHealth,
-            "Verifying the workspace and private browser...",
-            Phase::CheckingHealth.progress_start(),
-        );
-        let health_report = health::wait_until_ready(
-            &docker,
-            &identity,
-            Duration::from_secs(90),
-            &redactor,
-            &|| self.cancelled.load(Ordering::SeqCst),
-        )?;
+        let mut persisted = persisted;
+        if persisted.updating {
+            manifest = self.restore_images(&wsl, &paths, &identity, &docker, &persisted.guest)?;
+            persisted.updating = false;
+            save_persisted_state(&paths.state_path, &persisted, &redactor)?;
+        }
+        let health_report =
+            self.start_containers(&wsl, &manifest, &paths, &identity, &docker, &redactor)?;
         self.mark_ready(persisted, health_report, &paths.state_path, &redactor)?;
         Ok(())
     }
@@ -1233,11 +1303,17 @@ impl RuntimeManager {
                 || self.cancelled.load(Ordering::SeqCst),
             );
             if let Err(first_err) = dl_attempt {
+                if self.cancelled.load(Ordering::SeqCst) {
+                    return Err(first_err);
+                }
                 self.log_line(&format!(
                     "Initial runtime download failed ({}); refreshing latest Windows release descriptor.",
                     first_err.message
                 ));
-                manifest = assets::fetch_latest_windows_runtime_manifest(paths, redactor)?;
+                manifest = assets::fetch_latest_windows_runtime_manifest(
+                    &paths.import_assets_root(),
+                    redactor,
+                )?;
                 assets::download_guest(
                     &manifest,
                     redactor,
@@ -1267,8 +1343,15 @@ impl RuntimeManager {
     fn expand_guest_for_import(
         &self,
         manifest: &RuntimeManifest,
+        paths: &RuntimePaths,
         redactor: &Redactor,
     ) -> Result<String, RuntimeError> {
+        let staging = assets::expansion_directory(
+            storage::available_bytes(&manifest.root),
+            manifest.guest.expanded_bytes,
+            &manifest.root,
+            &paths.computer_root,
+        );
         self.transition_status(
             Phase::VerifyingRuntime,
             "Preparing private computer image…",
@@ -1276,6 +1359,7 @@ impl RuntimeManager {
         );
         assets::decompress_guest(
             manifest,
+            &staging,
             redactor,
             |p| {
                 self.update_progress(
@@ -2259,6 +2343,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_older_private_browser_is_announced_once_per_version_and_never_on_a_server() {
+        let version = env!("NOD_DESKTOP_VERSION");
+        assert!(shows_older_browser(Some(true), false, None));
+        assert!(shows_older_browser(Some(true), false, Some("0.0.1")));
+        assert!(!shows_older_browser(Some(false), false, None));
+        assert!(!shows_older_browser(None, false, None));
+        assert!(!shows_older_browser(Some(true), true, None));
+        assert!(!shows_older_browser(Some(true), false, Some(version)));
+    }
+
+    #[test]
     fn containers_never_ask_for_more_cpus_than_the_engine_has() {
         assert_eq!(cpu_limit(Some(1)), 1);
         assert_eq!(cpu_limit(Some(8)), 2);
@@ -2298,6 +2393,9 @@ mod tests {
             server: None,
             memory: Mutex::new(None),
             browser_older: Mutex::new(None),
+            updating_images: AtomicBool::new(false),
+            update_error: Mutex::new(None),
+            refused_archive: Mutex::new(None),
             browser_script: Mutex::new(None),
             workspace_files: Mutex::new(None),
         });
@@ -2386,6 +2484,9 @@ mod tests {
             server: None,
             memory: Mutex::new(None),
             browser_older: Mutex::new(None),
+            updating_images: AtomicBool::new(false),
+            update_error: Mutex::new(None),
+            refused_archive: Mutex::new(None),
             browser_script: Mutex::new(None),
             workspace_files: Mutex::new(None),
         });

@@ -91,7 +91,7 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         return Some(preferences_update(ctx));
     }
     if method == "GET" && path == "/api/configuration" {
-        return Some(Reply::ok(configuration(ctx.store, ctx.runtime.is_ready())));
+        return Some(Reply::ok(configuration(ctx.store)));
     }
     if method == "GET" && path == "/api/privacy" {
         return Some(Reply::ok(json!({ "content": Value::Null })));
@@ -104,6 +104,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
     if method == "POST" && path == "/api/models/endpoints" {
         return Some(model_endpoint(ctx));
+    }
+    if method == "POST" && path == "/api/models/opencode" {
+        return Some(opencode_connect(ctx));
     }
     if method == "PUT" && path == "/api/models/selection" {
         return Some(model_selection(ctx));
@@ -124,26 +127,32 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
         if ctx.body.get("provider").and_then(Value::as_str) == Some("anthropic") {
             return Some(super::claude_plan::start(ctx));
         }
+        if ctx.body.get("provider").and_then(Value::as_str) == Some("openai") {
+            return Some(super::chatgpt_plan::start(ctx));
+        }
         return Some(Reply::error(
             501,
             "Subscription sign-in is not available in the native build. Add an API key instead.",
         ));
     }
     if method == "POST" && path == "/api/models/oauth/complete" {
-        return Some(Reply::error(
-            501,
-            "This sign-in finishes in the Claude Code window, not with a pasted link.",
-        ));
+        return Some(super::chatgpt_plan::complete(ctx));
     }
     if method == "GET"
         && let Some(attempt) = path.strip_prefix("/api/models/oauth/status/")
     {
-        return Some(super::claude_plan::status(attempt));
+        return Some(
+            super::chatgpt_plan::status(attempt)
+                .unwrap_or_else(|| super::claude_plan::status(attempt)),
+        );
     }
     if method == "DELETE"
         && let Some(attempt) = path.strip_prefix("/api/models/oauth/")
     {
-        return Some(super::claude_plan::cancel(ctx, attempt));
+        return Some(
+            super::chatgpt_plan::cancel(ctx, attempt)
+                .unwrap_or_else(|| super::claude_plan::cancel(ctx, attempt)),
+        );
     }
     if let Some(rest) = path.strip_prefix("/api/models/connections/") {
         return Some(connection_action(ctx, rest));
@@ -187,6 +196,12 @@ fn account_update(ctx: &Ctx) -> Reply {
         };
         patch.insert("theme".to_string(), json!(canonical));
     }
+    if patch.get("onboardingCompleted") == Some(&json!(true))
+        && !super::onboarding_completed(ctx.store)
+        && !selection_works(&models_view(ctx.store))
+    {
+        return model_required();
+    }
     ctx.store.update_setting("session", &Value::Object(patch));
     ctx.refresh();
     Reply::ok(session_view(ctx.store))
@@ -201,10 +216,17 @@ fn model_setup(ctx: &Ctx) -> Reply {
     if selected.is_some() && selected != Some(super::DEMO_CONNECTION) {
         return Reply::ok(json!({ "ok": true }));
     }
-    Reply::error(409, "Connect an AI provider before continuing.")
+    model_required()
 }
 
-fn selection_works(state: &Value) -> bool {
+fn model_required() -> Reply {
+    Reply::json(
+        409,
+        json!({ "error": "Connect an AI provider before continuing.", "step": "brain" }),
+    )
+}
+
+pub(super) fn selection_works(state: &Value) -> bool {
     let Some(selected) = state
         .pointer("/selection/connectionId")
         .and_then(Value::as_str)
@@ -399,6 +421,49 @@ fn model_endpoint(ctx: &Ctx) -> Reply {
     Reply::ok(models_view(ctx.store))
 }
 
+fn opencode_choices() -> Result<(Vec<crate::llm::ModelChoiceMeta>, Vec<Value>), String> {
+    Ok(crate::opencode::models()?
+        .into_iter()
+        .map(|(model, keeps_data)| {
+            let mut choice = model_choice_json(&model);
+            if keeps_data {
+                choice["keepsData"] = json!(true);
+            }
+            (model, choice)
+        })
+        .unzip())
+}
+
+fn opencode_connect(ctx: &Ctx) -> Reply {
+    let (models, choices) = match opencode_choices() {
+        Ok(listed) => listed,
+        Err(error) => return Reply::error(502, error),
+    };
+    let mut state = super::models_state(ctx.store);
+    let mut connections = state["connections"].as_array().cloned().unwrap_or_default();
+    let existing = connections
+        .iter()
+        .position(|item| text(item, "provider") == crate::opencode::PROVIDER);
+    let connection_id = existing.map_or_else(uuid, |at| text(&connections[at], "id"));
+    let connection = json!({
+        "id": connection_id,
+        "provider": crate::opencode::PROVIDER,
+        "method": "program",
+        "label": "OpenCode",
+        "status": "connected",
+        "models": choices,
+        "managed": false
+    });
+    match existing {
+        Some(at) => connections[at] = connection,
+        None => connections.push(connection),
+    }
+    state["connections"] = Value::Array(connections);
+    save_connected(ctx, &mut state, &connection_id, &models);
+    ctx.refresh();
+    Reply::ok(models_view(ctx.store))
+}
+
 fn valid_clock_time(value: &str) -> bool {
     let mut parts = value.split(':');
     match (parts.next(), parts.next(), parts.next()) {
@@ -449,6 +514,7 @@ fn validate_preferences_patch(patch: &Value) -> Result<(), String> {
         "localFilesEnabled",
         "proactivePaused",
         "commandsWithoutAsking",
+        "approvalCheck",
     ] {
         if patch.get(key).is_some_and(|value| !value.is_boolean()) {
             return Err(format!("{key} must be true or false."));
@@ -466,6 +532,7 @@ fn preferences_view(store: &Store) -> Value {
     let mut view = preferences_state(store);
     let available = super::workspace_command::available();
     view["commandsAvailable"] = Value::Bool(available);
+    view["approvalCheckAvailable"] = Value::Bool(super::trust_review::available(store));
     if !available {
         view["commandsWithoutAsking"] = Value::Bool(false);
     }
@@ -504,6 +571,10 @@ fn cannot_chat(state: &Value, selection: &Value) -> Option<String> {
         .iter()
         .find(|connection| text(connection, "id") == connection_id)
         .and_then(|connection| super::model_sight::refusal(connection, &text(selection, "modelId")))
+}
+
+fn chat_only(state: &Value, selection: &Value) -> Option<String> {
+    crate::opencode::chosen(state, selection).then(|| crate::opencode::ONLY_MAIN.to_string())
 }
 
 fn unknown_choice(state: &Value, selection: &Value) -> Option<String> {
@@ -575,14 +646,14 @@ fn model_routes(ctx: &Ctx) -> Reply {
         state["routes"] = json!({});
     }
     let route = ctx.body.get("route").cloned().unwrap_or(Value::Null);
-    if let Some(reason) = cannot_chat(&state, &route) {
+    if let Some(reason) = cannot_chat(&state, &route).or_else(|| chat_only(&state, &route)) {
         return Reply::error(400, reason);
     }
     state["routes"][lane.as_str()] = route;
     save_models(ctx, &state)
 }
 
-fn model_choice_json(choice: &crate::llm::ModelChoiceMeta) -> Value {
+pub(super) fn model_choice_json(choice: &crate::llm::ModelChoiceMeta) -> Value {
     let mut item = json!({
         "id": choice.id,
         "name": choice.name,
@@ -643,7 +714,7 @@ fn model_backups(ctx: &Ctx) -> Reply {
         let Some(model_id) = item.get("modelId").and_then(Value::as_str) else {
             continue;
         };
-        if let Some(reason) = cannot_chat(&state, item) {
+        if let Some(reason) = cannot_chat(&state, item).or_else(|| chat_only(&state, item)) {
             return Reply::error(400, reason);
         }
         if seen.insert(format!("{conn_id}:{model_id}")) {
@@ -680,6 +751,10 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
 
     match (ctx.method, action) {
         ("DELETE", None) => {
+            super::chatgpt_plan::forget(ctx.store, &id);
+            if text(&connection, "provider") == crate::opencode::PROVIDER {
+                crate::opencode::remove(ctx.store);
+            }
             let kept: Vec<Value> = connections
                 .into_iter()
                 .filter(|item| item.get("id").and_then(Value::as_str) != Some(id.as_str()))
@@ -706,8 +781,14 @@ fn connection_action(ctx: &Ctx, rest: &str) -> Reply {
             save_models(ctx, &state)
         }
         ("PUT", Some("pricing")) => model_pricing(ctx, state, &connection),
+        ("POST", Some("refresh")) if text(&connection, "provider") == crate::opencode::PROVIDER => {
+            opencode_connect(ctx)
+        }
         ("POST", Some("refresh")) if super::claude_plan::is_plan_connection(&connection) => {
             super::claude_plan::refresh(ctx, &id, &connection)
+        }
+        ("POST", Some("refresh")) if super::chatgpt_plan::is_plan_connection(&connection) => {
+            super::chatgpt_plan::refresh(ctx, &id)
         }
         ("POST", Some("refresh")) => {
             let provider = crate::api::text(&connection, "provider");
@@ -798,6 +879,139 @@ fn apply_owner_pricing(model: &mut Value, owner: Option<&Value>) {
     };
     object.insert("ownerPricing".to_string(), owner.clone());
     object.insert("pricing".to_string(), rates);
+}
+
+const CATALOG_REFRESH_SECONDS: i64 = 24 * 60 * 60;
+const CATALOG_RETRY_SECONDS: i64 = 60 * 60;
+const CATALOG_WAKE_SECONDS: u64 = 15 * 60;
+
+#[derive(Clone, Copy)]
+struct CatalogDue {
+    at: chrono::DateTime<chrono::Utc>,
+    failures: u32,
+}
+
+pub fn start_catalog_refresh(
+    store: std::sync::Arc<Store>,
+    live: std::sync::Arc<crate::server::Live>,
+) {
+    std::thread::spawn(move || {
+        let mut due = std::collections::HashMap::new();
+        loop {
+            let now = crate::util::now();
+            refresh_catalogs(&store, &live, &mut due, now, crate::llm::list_model_choices);
+            std::thread::sleep(std::time::Duration::from_secs(CATALOG_WAKE_SECONDS));
+        }
+    });
+}
+
+fn refreshed_daily(connection: &Value) -> bool {
+    let provider = text(connection, "provider");
+    text(connection, "status") == "connected"
+        && !super::claude_plan::is_plan_connection(connection)
+        && !super::chatgpt_plan::is_plan_connection(connection)
+        && !matches!(
+            provider.as_str(),
+            "compatible"
+                | "bifrost"
+                | "azure"
+                | "amazon-bedrock"
+                | "google-vertex"
+                | "elevenlabs"
+                | crate::opencode::PROVIDER
+        )
+        && (!text(connection, "keyEnc").is_empty() || !text(connection, "key").is_empty())
+}
+
+fn refresh_catalogs(
+    store: &Store,
+    live: &crate::server::Live,
+    due: &mut std::collections::HashMap<String, CatalogDue>,
+    now: chrono::DateTime<chrono::Utc>,
+    list: impl Fn(&str, &str, &Value) -> Result<Vec<crate::llm::ModelChoiceMeta>, String>,
+) {
+    let connections = super::models_state(store)["connections"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    due.retain(|id, _| connections.iter().any(|row| text(row, "id") == *id));
+    for connection in connections.iter().filter(|row| refreshed_daily(row)) {
+        let id = text(connection, "id");
+        let previous = due.get(&id).copied();
+        if previous.is_some_and(|previous| now < previous.at) {
+            continue;
+        }
+        let provider = text(connection, "provider");
+        let listed = super::model_connection_key(connection)
+            .and_then(|key| list(&provider, &key, connection))
+            .and_then(|models| {
+                if models.is_empty() {
+                    Err("The provider returned no models.".to_string())
+                } else {
+                    Ok(models)
+                }
+            });
+        let (wait, failures) = match listed {
+            Ok(models) => {
+                add_listed_models(store, live, connection, &models);
+                (CATALOG_REFRESH_SECONDS, 0)
+            }
+            Err(error) => {
+                let failures = previous.map_or(0, |previous| previous.failures) + 1;
+                eprintln!(
+                    "[Models] The daily model list check for {provider} failed: {}",
+                    crate::runtime::errors::Redactor::default().redact(&error, 300)
+                );
+                let wait = CATALOG_RETRY_SECONDS << (failures - 1).min(5);
+                (wait.min(CATALOG_REFRESH_SECONDS), failures)
+            }
+        };
+        let at = now + chrono::Duration::seconds(wait);
+        due.insert(id, CatalogDue { at, failures });
+    }
+}
+
+fn add_listed_models(
+    store: &Store,
+    live: &crate::server::Live,
+    connection: &Value,
+    listed: &[crate::llm::ModelChoiceMeta],
+) {
+    let mut state = super::models_state(store);
+    let Some(row) = state["connections"]
+        .as_array_mut()
+        .and_then(|rows| rows.iter_mut().find(|row| *row == connection))
+    else {
+        return;
+    };
+    let old = row["models"].as_array().cloned().unwrap_or_default();
+    let mut models: Vec<Value> = listed
+        .iter()
+        .map(|choice| {
+            let fresh = model_choice_json(choice);
+            match old.iter().find(|model| model["id"] == fresh["id"]) {
+                Some(model) => {
+                    let mut kept = model.clone();
+                    crate::db::merge(&mut kept, &fresh);
+                    kept
+                }
+                None => fresh,
+            }
+        })
+        .collect();
+    let unlisted: Vec<Value> = old
+        .iter()
+        .filter(|model| !models.iter().any(|fresh| fresh["id"] == model["id"]))
+        .cloned()
+        .collect();
+    models.extend(unlisted);
+    let unchanged = models.len() == old.len() && models.iter().all(|model| old.contains(model));
+    if unchanged {
+        return;
+    }
+    row["models"] = Value::Array(models);
+    store.set_setting("models", &state);
+    live.broadcast(&json!({ "type": "refresh" }));
 }
 
 fn keep_owner_pricing(previous: &Value, models: &mut [Value]) {
@@ -938,6 +1152,66 @@ mod tests {
     use super::*;
     use crate::db::Store;
     use std::sync::Arc;
+
+    #[test]
+    fn the_daily_model_check_only_adds_models_and_backs_off_after_a_failure() {
+        let store = Store::open_in_memory().unwrap();
+        let live = crate::server::Live::default();
+        let row = |id: &str, provider: &str| {
+            json!({ "id": id, "provider": provider, "status": "connected", "key": "k",
+                "models": [{ "id": "old", "name": "Old" }] })
+        };
+        let selection = json!({ "connectionId": "a", "modelId": "old", "effort": "low" });
+        store.set_setting(
+            "models",
+            &json!({ "connections": [row("a", "openai"), row("b", "compatible")], "selection": selection }),
+        );
+        let choice = |id: &str| crate::llm::ModelChoiceMeta {
+            id: id.to_string(),
+            name: id.to_uppercase(),
+            efforts: vec!["off"],
+            vision: None,
+            purpose: None,
+            context_window: 1000,
+            pricing: None,
+        };
+        let ids = |store: &Store| -> Vec<String> {
+            super::super::models_state(store)["connections"][0]["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|model| text(model, "id"))
+                .collect()
+        };
+        let calls = std::cell::Cell::new(0);
+        let start = crate::util::now();
+        let mut due = std::collections::HashMap::new();
+        let mut run = |minutes: i64, listed: Result<&str, &str>| {
+            let at = start + chrono::Duration::minutes(minutes);
+            refresh_catalogs(&store, &live, &mut due, at, |provider, _, _| {
+                assert_eq!(provider, "openai");
+                calls.set(calls.get() + 1);
+                listed.map(|id| vec![choice(id)]).map_err(str::to_string)
+            });
+            calls.get()
+        };
+        assert_eq!(run(0, Err("HTTP 500")), 1);
+        assert_eq!(run(30, Ok("new")), 1);
+        assert_eq!(run(60, Err("HTTP 500")), 2);
+        assert_eq!(run(150, Ok("new")), 2);
+        assert_eq!(ids(&store), ["old"]);
+        assert_eq!(run(180, Ok("new")), 3);
+        assert_eq!(ids(&store), ["new", "old"]);
+        assert_eq!(super::super::models_state(&store)["selection"], selection);
+        assert_eq!(run(1000, Ok("newer")), 3);
+        assert_eq!(run(1620, Ok("newer")), 4);
+        assert_eq!(ids(&store), ["newer", "new", "old"]);
+        let removed = super::super::models_state(&store)["connections"][0].clone();
+        store.set_setting("models", &json!({ "connections": [] }));
+        add_listed_models(&store, &live, &removed, &[choice("late")]);
+        assert_eq!(super::super::models_state(&store)["connections"], json!([]));
+        assert_eq!(run(5000, Ok("late")), 4);
+    }
 
     #[test]
     fn preferences_patch_rejects_invalid_zone_and_clock_values() {
@@ -1336,5 +1610,47 @@ mod tests {
             store.setting("models").unwrap()["selection"]["modelId"],
             "chat"
         );
+    }
+
+    #[test]
+    fn onboarding_cannot_finish_without_a_working_model() {
+        let store = Arc::new(Store::open_in_memory().expect("store"));
+        crate::api::settle_onboarding(&store);
+        let live = Arc::new(crate::server::Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(Arc::clone(&live));
+        let query = std::collections::HashMap::new();
+        let finish = || {
+            let ctx = Ctx {
+                method: "PATCH",
+                path: "/api/account",
+                query: &query,
+                body: json!({ "onboardingCompleted": true }),
+                body_bytes: &[],
+                content_type: "application/json",
+                store: &store,
+                live: &live,
+                runtime: &runtime,
+                owner: crate::api::OWNER,
+            };
+            handle(&ctx).unwrap()
+        };
+        let refused = finish();
+        assert_eq!(refused.status, 409);
+        assert_eq!(refused.body["step"], "brain");
+        assert!(!crate::api::onboarding_completed(&store));
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [{
+                    "id": "conn", "provider": "compatible", "method": "api_key", "label": "Mine",
+                    "status": "connected", "url": "http://127.0.0.1:9/v1",
+                    "models": [{ "id": "m", "name": "M", "efforts": ["off"] }], "key": "sk-test"
+                }],
+                "selection": { "connectionId": "conn", "modelId": "m", "effort": "off" },
+                "routes": {}
+            }),
+        );
+        assert_eq!(finish().status, 200);
+        assert!(crate::api::onboarding_completed(&store));
     }
 }

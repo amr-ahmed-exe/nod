@@ -3,26 +3,149 @@ import type { Connection } from '../../shared/contracts';
 import { integrationServices } from '../../shared/integrations';
 import { usePageData } from '../hooks/use-page-data';
 import { ServiceLogo } from './service-logo';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type Idea = { title: string; when: string; app?: string };
 
 const ideas: Idea[] = [
-  { title: 'Remind me to plan my week', when: 'Fridays' },
-  { title: 'Recap what we worked on this week', when: 'Fridays' },
-  { title: 'Send me a short news brief on my industry', when: 'Weekdays' },
-  { title: 'Watch a product’s price and tell me when it drops', when: 'Every day' },
-  { title: 'Remind me to send my invoices', when: 'Every month' },
-  { title: 'Check my competitors’ websites for news', when: 'Every week' },
-  { title: 'Brief me on my day', when: 'Weekday mornings', app: 'googlecalendar' },
-  { title: 'Brief me on tomorrow’s meetings', when: 'Every evening', app: 'googlecalendar' },
-  { title: 'Show me my week and my free time', when: 'Mondays', app: 'googlecalendar' },
-  { title: 'Prepare me for my next meeting', when: 'Every hour', app: 'googlecalendar' },
-  { title: 'List the emails that need my reply', when: 'Weekdays', app: 'gmail' },
-  { title: 'Summarize today’s important email', when: 'Every evening', app: 'gmail' },
-  { title: 'Summarize the Slack threads that mention me', when: 'Every evening', app: 'slack' },
-  { title: 'Remind me what’s still open in Notion', when: 'Fridays', app: 'notion' },
-  { title: 'Sum up what moved in my Linear issues', when: 'Weekdays', app: 'linear' },
-  { title: 'List the Outlook emails that need my reply', when: 'Weekdays', app: 'outlook' },
+  {
+    get title() {
+      return uiText('ideas.plan_week');
+    },
+    get when() {
+      return uiText('ideas.fridays');
+    },
+  },
+  {
+    get title() {
+      return uiText('ideas.recap_week');
+    },
+    get when() {
+      return uiText('ideas.fridays');
+    },
+  },
+  {
+    get title() {
+      return uiText('ideas.news_brief');
+    },
+    get when() {
+      return uiText('common.weekdays');
+    },
+  },
+  {
+    get title() {
+      return uiText('ideas.watch_price');
+    },
+    get when() {
+      return uiText('common.every_2');
+    },
+  },
+  {
+    get title() {
+      return uiText('ideas.invoices');
+    },
+    get when() {
+      return uiText('common.every');
+    },
+  },
+  {
+    get title() {
+      return uiText('ideas.competitors');
+    },
+    get when() {
+      return uiText('common.every_3');
+    },
+  },
+  {
+    get title() {
+      return uiText('ideas.brief_day');
+    },
+    get when() {
+      return uiText('ideas.weekday_mornings');
+    },
+    app: 'googlecalendar',
+  },
+  {
+    get title() {
+      return uiText('ideas.brief_tomorrow');
+    },
+    get when() {
+      return uiText('ideas.every_evening');
+    },
+    app: 'googlecalendar',
+  },
+  {
+    get title() {
+      return uiText('ideas.week_free_time');
+    },
+    get when() {
+      return uiText('ideas.mondays');
+    },
+    app: 'googlecalendar',
+  },
+  {
+    get title() {
+      return uiText('ideas.next_meeting');
+    },
+    get when() {
+      return uiText('ideas.every_hour');
+    },
+    app: 'googlecalendar',
+  },
+  {
+    get title() {
+      return uiText('ideas.emails_reply');
+    },
+    get when() {
+      return uiText('common.weekdays');
+    },
+    app: 'gmail',
+  },
+  {
+    get title() {
+      return uiText('ideas.summarize_email');
+    },
+    get when() {
+      return uiText('ideas.every_evening');
+    },
+    app: 'gmail',
+  },
+  {
+    get title() {
+      return uiText('ideas.slack_threads');
+    },
+    get when() {
+      return uiText('ideas.every_evening');
+    },
+    app: 'slack',
+  },
+  {
+    get title() {
+      return uiText('ideas.notion_open');
+    },
+    get when() {
+      return uiText('ideas.fridays');
+    },
+    app: 'notion',
+  },
+  {
+    get title() {
+      return uiText('ideas.linear_moved');
+    },
+    get when() {
+      return uiText('common.weekdays');
+    },
+    app: 'linear',
+  },
+  {
+    get title() {
+      return uiText('ideas.outlook_reply');
+    },
+    get when() {
+      return uiText('common.weekdays');
+    },
+    app: 'outlook',
+  },
 ];
 const invitations = ['googlecalendar', 'gmail', 'slack', 'notion', 'linear'];
 
@@ -36,6 +159,7 @@ function shuffled<T>(items: T[]) {
 }
 
 export function ScheduleIdeas({ first, onAsk }: { first: boolean; onAsk(text: string): void }) {
+  useInterfaceLanguage();
   const { data: connections } = usePageData<Connection[]>('/api/apps');
   const { data: personal, loading } = usePageData<{ ideas: Idea[] }>('/api/schedules/ideas');
   const [order] = useState(() => shuffled(ideas));
@@ -65,7 +189,7 @@ export function ScheduleIdeas({ first, onAsk }: { first: boolean; onAsk(text: st
   return (
     <section className="schedule-ideas" aria-labelledby="schedule-ideas-title">
       <h2 id="schedule-ideas-title">
-        {first ? 'Or start from an idea' : 'Ideas for another schedule'}
+        {first ? uiText('ideas.or_start') : uiText('ideas.more_ideas')}
       </h2>
       <div className="task-cards">
         {shown.map((idea) => {
@@ -78,14 +202,22 @@ export function ScheduleIdeas({ first, onAsk }: { first: boolean; onAsk(text: st
               className="task-card"
               onClick={() =>
                 onAsk(
-                  `${app ? `Help me connect ${name} and schedule this` : 'Help me schedule this'}: ${idea.title}, ${idea.when.toLowerCase()}. Ask me one question at a time for anything you need.`,
+                  uiText('ideas.ask_idea', {
+                    value1: app
+                      ? uiText('ideas.connect_and_schedule', { name })
+                      : uiText('ideas.schedule_this'),
+                    title: idea.title,
+                    value3: idea.when.toLowerCase(),
+                  }),
                 )
               }
             >
               <span className="task-title">{idea.title}</span>
               <span className="task-meta">
                 {idea.app && <ServiceLogo slug={idea.app} size={16} />}
-                <span>{app ? `${idea.when} · Connect ${name}` : idea.when}</span>
+                <span>
+                  {app ? uiText('ideas.when_connect', { when: idea.when, name }) : idea.when}
+                </span>
               </span>
             </button>
           );

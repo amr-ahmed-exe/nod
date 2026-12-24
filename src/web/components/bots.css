@@ -17,8 +17,8 @@
   width: var(--sidebar-width);
   min-height: 0;
   padding: 16px 12px;
-  padding-left: max(12px, env(safe-area-inset-left, 0px));
-  border-right: 0.5px solid var(--color-border-secondary);
+  padding-inline-start: max(12px, env(safe-area-inset-left, 0px));
+  border-inline-end: 0.5px solid var(--color-border-secondary);
   background: var(--color-bg-sidebar);
   overflow-y: auto;
   transition:
@@ -27,8 +27,8 @@
 }
 .sidebar-rail {
   width: 86px;
-  padding-right: 8px;
-  padding-left: max(8px, env(safe-area-inset-left, 0px));
+  padding-inline-end: 8px;
+  padding-inline-start: max(8px, env(safe-area-inset-left, 0px));
   overflow-x: hidden;
 }
 .sidebar-rail :is(.bot-brand, .bot-item) {
@@ -50,7 +50,7 @@
 }
 .sidebar-rail :is(.bot-brand, .bot-item) > .bot-dot {
   position: absolute;
-  right: 8px;
+  inset-inline-end: 8px;
   bottom: 8px;
   width: 10px;
   height: 10px;
@@ -132,7 +132,7 @@
   border-radius: 8px;
   background: none;
   color: var(--color-text);
-  text-align: left;
+  text-align: start;
   text-decoration: none;
   cursor: pointer;
 }
@@ -191,14 +191,14 @@
   display: flex;
   justify-content: flex-end;
   margin-bottom: 4px;
-  padding-right: 4px;
+  padding-inline-end: 4px;
   color: var(--color-text-tertiary);
 }
 @media (min-width: 761px) {
   :root[data-desktop='true'] .sidebar:not(.sidebar-rail) .bot-top {
     position: absolute;
     top: 8px;
-    right: 16px;
+    inset-inline-end: 16px;
     margin: 0;
     padding: 0;
     -webkit-app-region: no-drag;
@@ -256,7 +256,7 @@
 .bot-thumb {
   position: absolute;
   top: 0;
-  right: -12px;
+  inset-inline-end: -12px;
   width: 4px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--color-text) 22%, transparent);
@@ -280,7 +280,7 @@
   background: color-mix(in srgb, var(--color-text) 36%, transparent);
 }
 .sidebar-rail .bot-thumb {
-  right: -8px;
+  inset-inline-end: -8px;
 }
 .bot-fresh .bot-item {
   animation: bot-row-in 360ms var(--ease-enter);
@@ -306,7 +306,7 @@
   color: var(--color-text-secondary);
   font: inherit;
   font-size: 14px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -406,7 +406,8 @@
   gap: 8px;
   max-width: min(420px, calc(100% - 180px));
   height: 44px;
-  padding: 0 16px 0 10px;
+  padding-block: 0;
+  padding-inline: 10px 16px;
   border: 1px solid var(--color-border-tertiary);
   border-radius: var(--radius-full);
   background: var(--glass);
@@ -442,7 +443,7 @@
 .chat-top-tools {
   position: absolute;
   top: 0;
-  right: 0;
+  inset-inline-end: 0;
   display: flex;
   align-items: center;
   gap: var(--chat-action-gap);
@@ -460,7 +461,7 @@
 }
 :root[data-desktop='true'] .chat-top {
   top: 8px;
-  right: calc(16px + var(--window-controls-clearance, 0px));
+  inset-inline-end: calc(16px + var(--window-controls-clearance, 0px));
   z-index: 21;
 }
 :root[data-desktop='true'] :is(.chat-pill, .chat-top-tools) {
@@ -480,18 +481,18 @@
   flex-direction: column;
   width: var(--bot-panel-width);
   min-height: 0;
-  border-left: 1px solid var(--color-border-secondary);
+  border-inline-start: 1px solid var(--color-border-secondary);
   background: var(--color-bg-page);
   transition:
-    margin-right var(--bot-panel-duration) var(--ease-enter),
+    margin-inline-end var(--bot-panel-duration) var(--ease-enter),
     opacity 150ms var(--ease-enter);
   @starting-style {
-    margin-right: calc(-1 * var(--bot-panel-width));
+    margin-inline-end: calc(-1 * var(--bot-panel-width));
     opacity: 0;
   }
 }
 .bot-panel-closing {
-  margin-right: calc(-1 * var(--bot-panel-width));
+  margin-inline-end: calc(-1 * var(--bot-panel-width));
   opacity: 0;
 }
 .bot-panel.bot-panel-closing {
@@ -555,20 +556,21 @@
   box-shadow: none;
 }
 .input.panel-select {
-  margin-left: auto;
+  margin-inline-start: auto;
   width: auto;
   max-width: 65%;
   min-height: 32px;
   height: 32px;
   field-sizing: content;
-  padding: 0 20px 0 0;
+  padding-block: 0;
+  padding-inline: 0 20px;
   border-color: transparent;
   border-radius: 6px;
   background-color: transparent;
   background-position: right 0 center;
   background-size: 14px;
   color: var(--color-text-tertiary);
-  text-align: right;
+  text-align: end;
   text-align-last: right;
   cursor: pointer;
 }
@@ -612,7 +614,7 @@
 .avatar-menu {
   position: absolute;
   top: calc(100% + 6px);
-  left: 0;
+  inset-inline-start: 0;
   z-index: 7;
   display: flex;
   flex-direction: column;
@@ -697,7 +699,7 @@
   color: var(--color-text);
   font: inherit;
   font-size: 14px;
-  text-align: left;
+  text-align: start;
 }
 .panel-row:first-child .panel-row-head {
   border-radius: 17px 17px 0 0;
@@ -722,7 +724,7 @@ button.panel-row-head {
   min-width: 0;
   overflow: hidden;
   color: var(--color-text-tertiary);
-  text-align: right;
+  text-align: end;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -825,7 +827,7 @@ button.panel-row-head {
   color: var(--color-text);
   font: inherit;
   font-size: 13px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .bot-context > button:hover,
@@ -867,67 +869,17 @@ button.panel-row-head {
     transform: translate(-50%, 100%);
   }
 }
-.chat-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: none;
-  min-height: 72px;
-  padding: 14px 16px 14px 24px;
-  border-bottom: 1px solid var(--color-border-secondary);
-  background: var(--color-bg-page);
-}
-.chat-header-copy {
-  display: grid;
-  gap: 2px;
-  flex: 1;
-  min-width: 0;
-}
-.chat-header-copy h1 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 1.4;
-}
-.chat-header-copy p {
-  margin: 0;
-  overflow: hidden;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-control);
-  line-height: 1.4;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-:root[data-desktop='true'] .chat-header {
-  -webkit-app-region: drag;
-}
-:root[data-desktop='true'] .chat-header :is(button, input, a) {
-  -webkit-app-region: no-drag;
-}
-.page-header {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-}
-.main-workspace > .page-header + * {
-  padding-top: 24px;
-}
 .secondary-heading:empty {
   display: none;
 }
 .secondary-heading > :only-child {
-  margin-left: auto;
-}
-:root[data-desktop='true'] .page-header {
-  position: sticky;
-}
-:root[data-desktop='true'] .main-workspace:has(> .page-header) {
-  padding-top: 0;
+  margin-inline-start: auto;
 }
 @media (max-width: 1100px) {
   .bot-panel {
     position: fixed;
-    inset: 0 0 0 auto;
+    inset-block: 0;
+    inset-inline: auto 0;
     z-index: 30;
     width: min(var(--bot-panel-width), 100%);
     box-shadow: var(--shadow-menu);
@@ -935,13 +887,13 @@ button.panel-row-head {
       transform var(--bot-panel-duration) var(--ease-enter),
       opacity 150ms var(--ease-enter);
     @starting-style {
-      margin-right: 0;
-      transform: translateX(100%);
+      margin-inline-end: 0;
+      transform: translateX(calc(100% * var(--inline-sign)));
     }
   }
   .bot-panel-closing {
-    margin-right: 0;
-    transform: translateX(100%);
+    margin-inline-end: 0;
+    transform: translateX(calc(100% * var(--inline-sign)));
   }
 }
 @media (max-width: 760px) {
@@ -955,10 +907,11 @@ button.panel-row-head {
   .sidebar-rail {
     flex-direction: row;
     width: 100%;
-    padding: 8px max(16px, env(safe-area-inset-right, 0px)) 8px
-      max(16px, env(safe-area-inset-left, 0px));
+    padding-block: 8px;
+    padding-inline: max(16px, env(safe-area-inset-left, 0px))
+      max(16px, env(safe-area-inset-right, 0px));
     overflow: visible;
-    border-right: 0;
+    border-inline-end: 0;
     border-bottom: 1px solid var(--color-border-secondary);
   }
   .bot-nav {
@@ -991,7 +944,8 @@ button.panel-row-head {
   }
   .bot-top {
     order: 1;
-    margin: 0 0 0 auto;
+    margin-block: 0;
+    margin-inline: auto 0;
     padding: 0;
   }
   .bot-scroll,
@@ -1009,7 +963,8 @@ button.panel-row-head {
   .bot-item {
     width: auto;
     min-height: 40px;
-    padding: 4px 10px 4px 4px;
+    padding-block: 4px;
+    padding-inline: 4px 10px;
     border-radius: var(--radius-full);
   }
   .bot-item .bot-sub {
@@ -1081,12 +1036,12 @@ button.panel-row-head {
   .bot-panel {
     transition: opacity 200ms ease;
     @starting-style {
-      margin-right: 0;
+      margin-inline-end: 0;
       transform: none;
     }
   }
   .bot-panel-closing {
-    margin-right: 0;
+    margin-inline-end: 0;
     transform: none;
   }
   .av-changed {
@@ -1228,7 +1183,7 @@ button.panel-row-head {
 
 .avatar-edit-badge {
   position: absolute;
-  right: -3px;
+  inset-inline-end: -3px;
   bottom: -3px;
   display: grid;
   place-items: center;
@@ -1269,7 +1224,8 @@ button.panel-row-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 22px 64px 16px 24px;
+  padding-block: 22px 16px;
+  padding-inline: 24px 64px;
 }
 
 .clay-dialog-head h2 {
@@ -1284,7 +1240,8 @@ button.panel-row-head {
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   gap: 24px;
   min-height: 0;
-  padding: 0 0 0 24px;
+  padding-block: 0;
+  padding-inline: 24px 0;
   overflow: hidden;
 }
 
@@ -1324,7 +1281,7 @@ button.panel-row-head {
 .clay-dialog-name-icon {
   position: absolute;
   top: 50%;
-  right: 14px;
+  inset-inline-end: 14px;
   color: var(--color-text-tertiary);
   transform: translateY(-50%);
   pointer-events: none;
@@ -1366,7 +1323,8 @@ button.panel-row-head {
   display: flex;
   flex-direction: column;
   gap: 24px;
-  padding: 4px 12px 8px 0;
+  padding-block: 4px 8px;
+  padding-inline: 0 12px;
   overflow-y: auto;
   scrollbar-gutter: stable;
   min-height: 0;
@@ -1651,7 +1609,7 @@ button.panel-row-head {
   background: none;
   color: var(--color-text);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background-color 150ms ease;
 }
@@ -1690,7 +1648,7 @@ button.panel-row-head {
 .work-row-chevron {
   flex: none;
   width: 0;
-  margin-left: -10px;
+  margin-inline-start: -10px;
   overflow: hidden;
   color: var(--color-text-tertiary);
   opacity: 0;
@@ -1702,7 +1660,7 @@ button.panel-row-head {
 @media (hover: hover) and (pointer: fine) {
   .work-row:hover .work-row-chevron {
     width: 14px;
-    margin-left: 0;
+    margin-inline-start: 0;
     opacity: 1;
   }
 }
@@ -1725,7 +1683,7 @@ button.panel-row-head {
   align-self: flex-start;
   align-items: center;
   gap: 6px;
-  margin-left: 2px;
+  margin-inline-start: 2px;
   padding: 6px 10px;
   border: 0;
   border-radius: var(--radius-full);
@@ -1751,18 +1709,19 @@ button.panel-row-head {
 }
 .work-dialog .dialog-close {
   top: 18px;
-  right: 18px;
+  inset-inline-end: 18px;
 }
 .work-dialog-head {
   display: flex;
   flex: none;
   align-items: center;
   gap: 12px;
-  padding: 18px 60px 16px 24px;
+  padding-block: 18px 16px;
+  padding-inline: 24px 60px;
   border-bottom: 1px solid var(--color-border-secondary);
 }
 .work-dialog-head .button-icon {
-  margin-left: -10px;
+  margin-inline-start: -10px;
 }
 .work-dialog-title {
   display: flex;
@@ -1918,7 +1877,7 @@ button.panel-row-head {
   background: none;
   color: var(--color-text);
   font: inherit;
-  text-align: left;
+  text-align: start;
 }
 button.work-empty {
   cursor: pointer;
@@ -1949,7 +1908,7 @@ button.work-empty {
   line-height: 1.45;
 }
 .chat-pill:has(.chat-pill-work) {
-  padding-right: 10px;
+  padding-inline-end: 10px;
 }
 .chat-pill-work {
   display: inline-flex;
@@ -1957,7 +1916,7 @@ button.work-empty {
   align-items: center;
   gap: 6px;
   height: 24px;
-  margin-left: 2px;
+  margin-inline-start: 2px;
   padding: 0 10px;
   line-height: 1;
   border-radius: var(--radius-full);
@@ -2048,7 +2007,7 @@ button.work-empty {
 }
 .meet-nods .dialog-close {
   top: 14px;
-  right: 14px;
+  inset-inline-end: 14px;
   z-index: 1;
 }
 .meet-nods-parade {
@@ -2083,7 +2042,7 @@ button.work-empty {
 }
 @keyframes meet-nods-parade {
   to {
-    transform: translateX(-576px);
+    transform: translateX(calc(-576px * var(--inline-sign)));
   }
 }
 @keyframes meet-nods-hop {
@@ -2216,7 +2175,7 @@ button.work-empty {
   margin-top: 8px;
 }
 .pass-button {
-  padding-left: 4px;
+  padding-inline-start: 4px;
   text-decoration: none;
 }
 .pass-button:disabled {

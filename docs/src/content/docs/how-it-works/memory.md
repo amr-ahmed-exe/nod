@@ -17,18 +17,18 @@ Nod keeps memory notes in its PostgreSQL database. A note belongs to one bot and
 | `routines`    | Repeated times or habits                               |
 | `lessons`     | Something Nod should do differently next time          |
 
-Notes start **stated** when you add them. A note the background learner saves from your messages starts **tentative** (mentioned once) and becomes **observed** when a second message repeats it.
+Notes start **stated** when you add them. A note the background learner saves from your messages starts **tentative** (shown as **Not sure**) and becomes **observed** when a second message repeats it.
 
 ## What can write a note
 
 Two things write a note:
 
 - You, in **Settings → Memory**.
-- The background learner, a separate memory model call that runs about every 30 minutes. It reads only your own messages that are at least 10 minutes old, up to 40 at a time. It cites each message by number and a verbatim quote, and the server rejects any note whose quote isn't in a cited message, whose text holds a password, code or card number, or that touches a sensitive topic while **Include sensitive details** is off. It skips messages with attachments, messages over 4,000 characters, answers to approval cards and the suggestion titles Nod offered. It can only change notes it saved itself, never a note you wrote or edited.
+- The background learner, a separate memory model call that runs about every 30 minutes. It reads only your own messages that are at least 10 minutes old, up to 40 at a time. It cites each message by number and a verbatim quote, and the server rejects any note whose quote isn't in a cited message, whose text holds a password, code or card number, or that touches a sensitive topic while **Include sensitive topics** is off. It skips messages with attachments, messages over 4,000 characters, answers to approval cards and the suggestion titles Nod offered. It can only change notes it saved itself, never a note you wrote or edited.
 
 The chat model never writes a note. Its tools `memory_find`, `memory_read` and `history_search` only read, and no tool adds, edits, archives or forgets a note.
 
-Each batch is one model call, and the monthly spending limit is checked first. A failed batch is retried three times, then skipped. The watermark and retry count are stored with the memory settings. A scope with **Save new notes** off is skipped.
+Each batch is one model call, and the monthly spending limit is checked first. A failed batch is retried three times, then skipped. The watermark and retry count are stored with the memory settings. A scope with **Save memories from chats** off is skipped.
 
 When the batch fails only because memory is full, Nod checks for room before it asks the model, so a full memory costs no model call. It keeps the watermark and does not count a retry, so no message is skipped, and it tries again on the next run. Every failed run stores its cause and time, and **Settings → Memory** shows the latest one until a run succeeds.
 
@@ -46,10 +46,10 @@ A note stays until you change it, archive it or forget it.
 
 ## Saving and sensitive notes
 
-**Settings → Memory** has **Save new notes** and **Include sensitive details**.
+**Settings → Memory** has **Save memories from chats** and **Include sensitive topics**.
 
-- **Save new notes** is the switch for new notes. Turning it off hides the add form and stops the background learner for that bot. It doesn't delete existing notes.
-- **Include sensitive details** lets you add a note in a sensitive area, such as health, religion, politics, money or relationships. With it off, Nod doesn't offer those areas and keeps a matching note out of the model context.
+- **Save memories from chats** is the switch for new notes. Turning it off hides the add form and stops the background learner for that bot. It doesn't delete existing notes.
+- **Include sensitive topics** lets you add a note in a sensitive area, such as health, religion, politics, money or relationships. With it off, Nod doesn't offer those areas and keeps a matching note out of the model context.
 
 Both settings belong to the selected bot. The main bot can also see a secondary bot's notes when you open that bot's memory, but the secondary bot cannot see the main bot's notes.
 
@@ -63,9 +63,9 @@ Archived notes and notes marked sensitive while sensitive details are off don't 
 
 ### Earlier conversation
 
-Notes hold what lasts. For everything else, the model searches the current chat with `history_search`. It matches any word of `query`, and `from`, `to` and `before` (dates as YYYY-MM-DD in your time zone) keep messages sent in that range. Alone, they list that period. `order` is `relevance` or `newest`, `cursor` continues from `nextCursor`, and `around` returns one message with the five before and after it. With a query and a date range, the search reads past its first 200 matches until it has reached the range, up to 3,200; `complete` is false when it stopped before the end. A match carries its date, the chat it came from when a bot sent it, and at most 1,200 characters, with `shortened` set when it was cut. Dates filter when messages were sent, not when their events happened. The search never leaves the current conversation and uses no model call.
+Notes hold what lasts. For everything else, the model searches the current chat with `history_search`. In a [shortened chat](/how-it-works/agent-runtime/#long-chats) the tool is ready without loading it first. It matches any word of `query`, and `from`, `to` and `before` (dates as YYYY-MM-DD in your time zone) keep messages sent in that range. Alone, they list that period. `order` is `relevance` or `newest`, `cursor` continues from `nextCursor`, and `around` returns one message with the five before and after it. With a query and a date range, the search reads past its first 200 matches until it has reached the range, up to 3,200; `complete` is false when it stopped before the end. A match carries its date, the chat it came from when a bot sent it, and at most 1,200 characters, with `shortened` set when it was cut. Dates filter when messages were sent, not when their events happened. The search never leaves the current conversation and uses no model call.
 
-When your notes no longer fit in the prompt, or the older part of a chat has been [summarized](/how-it-works/agent-runtime/#long-chats), Nod also builds a short `[MEMORY EVIDENCE]` block for your message before each chat turn you start. Until then the model already has every note and message, so Nod skips this step and replies sooner. When a model is available and the monthly spending limit is not reached, one model step plans which notes and which earlier messages of this chat matter, Nod searches the chat with the planned queries, and a second step ranks what it found. The two steps share a deadline of three seconds. A very short message, under 40 characters, skips both model steps, so it never waits for a model, and runs the local word lookup on your own words: words of three or more characters count, except a short word that appears in a quarter or more of your notes, and a note needs two matching words, or one long word or a word in its title. A bare greeting finds nothing. Each step sees at most 48,000 characters of notes and messages, all treated as data. The block carries at most 12 notes (40 when the step counts or compares) and 15 messages (30 for a count or comparison), cut to 7,000 characters, and skips notes that look like secrets and the message you just sent. With no model, over the limit, past the deadline or on a reply Nod cannot read, it falls back to keyword matches of your message against your notes and this chat, with no model call. Notes still enter the prompt as the budgeted `[YOUR MEMORY]` block, and the model reads more with the tools above.
+When your notes no longer fit in the prompt, or the older part of a chat has been [summarized](/how-it-works/agent-runtime/#long-chats), Nod also builds a short `[MEMORY EVIDENCE]` block for your message before each chat turn you start. Until then the model already has every note and message, so Nod skips this step and replies sooner. When you have set a light model on a different connection than the chat model and the monthly spending limit is not reached, one model step on that light model plans which notes and which earlier messages of this chat matter, Nod searches the chat with the planned queries, and a second step ranks what it found. The two steps share a deadline of three seconds. A very short message, under 40 characters, skips both model steps, so it never waits for a model, and runs the local word lookup on your own words: words of three or more characters count, except a short word that appears in a quarter or more of your notes, and a note needs two matching words, or one long word or a word in its title. A bare greeting finds nothing. Each step sees at most 48,000 characters of notes and messages, all treated as data. The block carries at most 12 notes (40 when the step counts or compares) and 15 messages (30 for a count or comparison), cut to 7,000 characters, and skips notes that look like secrets and the message you just sent. With no light model on another connection, over the limit, past the deadline or on a reply Nod cannot read, it falls back to keyword matches of your message against your notes and this chat, with no model call. Notes still enter the prompt as the budgeted `[YOUR MEMORY]` block, and the model reads more with the tools above.
 
 ### Language
 

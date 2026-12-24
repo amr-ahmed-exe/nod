@@ -15,6 +15,7 @@ import { api, errorMessage, post } from '../lib/api';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { JobMail, refreshJobMail } from './jobs-mail';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type StatusFilter = JobPostingStatus | 'all';
 
@@ -28,30 +29,58 @@ export function refreshPostings() {
 }
 
 const statusLabels: Record<StatusFilter, string> = {
-  new: 'New',
-  shortlisted: 'Shortlisted',
-  skipped: 'Skipped',
-  applied: 'Applied',
-  all: 'All',
+  get new() {
+    return uiText('common.new');
+  },
+  get shortlisted() {
+    return uiText('jobs.shortlisted');
+  },
+  get skipped() {
+    return uiText('jobs.skipped');
+  },
+  get applied() {
+    return uiText('jobs.applied');
+  },
+  get all() {
+    return uiText('common.all');
+  },
 };
 const sourceLabels: Record<JobSourceKind, string> = {
-  'career-ops': 'Scans',
+  get 'career-ops'() {
+    return uiText('jobs.scans');
+  },
   telegram: 'Telegram',
-  email: 'Alert emails',
-  web: 'Web',
+  get email() {
+    return uiText('jobs.alert_emails');
+  },
+  get web() {
+    return uiText('jobs.web');
+  },
 };
 const switchLabels: Record<JobSwitch, { label: string; hint: string }> = {
   scan: {
-    label: 'Company career sites and job boards',
-    hint: 'career-ops reads the companies you follow and the boards below through their public APIs.',
+    get label() {
+      return uiText('jobs.career_sites');
+    },
+    get hint() {
+      return uiText('jobs.career_sites_hint');
+    },
   },
   'scan:full': {
-    label: 'Weekly sweep of Greenhouse, Lever and Ashby',
-    hint: 'Reads every company those services list publicly, once a week. It takes a while.',
+    get label() {
+      return uiText('jobs.weekly_sweep');
+    },
+    get hint() {
+      return uiText('jobs.weekly_sweep_hint');
+    },
   },
   email: {
-    label: 'Job-alert emails',
-    hint: 'Nod reads recent job alerts in your Gmail when it is connected. It never opens their links to import them.',
+    get label() {
+      return uiText('jobs.job_alerts');
+    },
+    get hint() {
+      return uiText('jobs.job_alerts_hint');
+    },
   },
 };
 
@@ -68,6 +97,7 @@ function sourceText(source: JobPosting['sources'][number]) {
 }
 
 export function PostingCard({ posting, onChanged }: { posting: JobPosting; onChanged(): void }) {
+  useInterfaceLanguage();
   const format = useDateFormat();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -107,10 +137,12 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
         {posting.score !== null && (
           <span
             className="jobs-badge jobs-badge-main"
-            title={posting.scoreKind === 'full' ? 'Full score' : 'Short check'}
+            title={
+              posting.scoreKind === 'full' ? uiText('jobs.full_score') : uiText('jobs.short_check')
+            }
           >
             {posting.score.toFixed(1)}
-            {posting.scoreKind === 'full' ? ' · full' : ''}
+            {posting.scoreKind === 'full' ? uiText('jobs.full_mark') : ''}
           </span>
         )}
         {posting.status !== 'new' && (
@@ -134,11 +166,11 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
       )}
       <p className="jobs-meta">
         {posting.sources.map(sourceText).join(', ')}
-        {' · Found '}
+        {uiText('jobs.found_on')}
         <time dateTime={posting.firstSeenAt}>{formatDateTime(posting.firstSeenAt, format)}</time>
         {posting.postedAt && (
           <>
-            {' · Posted '}
+            {uiText('jobs.posted_on')}
             <time dateTime={posting.postedAt}>{formatDateTime(posting.postedAt, format)}</time>
           </>
         )}
@@ -148,17 +180,17 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
           {applied &&
             (posting.appliedAt ? (
               <>
-                {'Applied on '}
+                {uiText('jobs.applied_on')}
                 <time dateTime={posting.appliedAt}>
                   {formatDateTime(posting.appliedAt, format)}
                 </time>
               </>
             ) : (
-              'Applied'
+              uiText('jobs.applied')
             ))}
           {applied && posting.applicationRef && (
             <>
-              {' · Reference '}
+              {uiText('jobs.reference')}
               <span dir="auto">{posting.applicationRef}</span>
             </>
           )}
@@ -166,7 +198,7 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
             <>
               {applied ? ' · ' : ''}
               <a href={posting.tailoredCv.url} target="_blank" rel="noreferrer">
-                {applied ? 'Tailored CV' : 'Tailored CV, not sent yet'}
+                {applied ? uiText('jobs.tailored_cv') : uiText('jobs.tailored_cv_unsent')}
               </a>
             </>
           )}
@@ -181,7 +213,7 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
               window.dispatchEvent(new CustomEvent('nod:open-chat', { detail: { taskId: chat } }))
             }
           >
-            Apply chat
+            {uiText('jobs.apply_chat')}
           </Button>
         )}
         {posting.status !== 'shortlisted' && !applied && (
@@ -191,22 +223,22 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
             disabled={busy}
             onClick={() => void move('shortlisted')}
           >
-            Shortlist
+            {uiText('jobs.shortlist')}
           </Button>
         )}
         {posting.status !== 'skipped' && !applied && (
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void move('skipped')}>
-            Skip
+            {uiText('jobs.skip')}
           </Button>
         )}
         {!applied && (
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void move('applied')}>
-            I applied
+            {uiText('jobs.i_applied')}
           </Button>
         )}
         {posting.status !== 'new' && (
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void move('new')}>
-            Back to new
+            {uiText('jobs.back_to_new')}
           </Button>
         )}
       </div>
@@ -216,6 +248,7 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
 }
 
 export function Postings() {
+  useInterfaceLanguage();
   const tabsId = useId();
   const [status, setStatus] = useState<StatusFilter>('new');
   const [minScore, setMinScore] = useState('');
@@ -240,7 +273,7 @@ export function Postings() {
         <Tabs
           id={tabsId}
           panelId={`${tabsId}-list`}
-          label="Posting status"
+          label={uiText('jobs.posting_status')}
           size="compact"
           variant="underline"
           value={status}
@@ -255,24 +288,24 @@ export function Postings() {
           }}
         />
         <div className="jobs-numbers">
-          <Field label="Score">
+          <Field label={uiText('jobs.score')}>
             <select
               className="input"
               value={minScore}
               onChange={(event) => setMinScore(event.target.value)}
             >
-              <option value="">Any score</option>
-              <option value="3">3 or more</option>
-              <option value="4">4 or more</option>
+              <option value="">{uiText('jobs.any_score')}</option>
+              <option value="3">{uiText('jobs.three_up')}</option>
+              <option value="4">{uiText('jobs.four_up')}</option>
             </select>
           </Field>
-          <Field label="Source">
+          <Field label={uiText('common.source')}>
             <select
               className="input"
               value={source}
               onChange={(event) => setSource(event.target.value as JobSourceKind | '')}
             >
-              <option value="">Every source</option>
+              <option value="">{uiText('jobs.every_source')}</option>
               {(Object.keys(sourceLabels) as JobSourceKind[]).map((kind) => (
                 <option key={kind} value={kind}>
                   {sourceLabels[kind]}
@@ -284,9 +317,11 @@ export function Postings() {
       </div>
       <div id={`${tabsId}-list`} role="tabpanel" aria-labelledby={`${tabsId}-${status}`}>
         {data.error ? (
-          <Notice>Could not load postings. {data.error}</Notice>
+          <Notice>
+            {uiText('jobs.postings_failed')} {data.error}
+          </Notice>
         ) : !data.data ? (
-          <Loading label="Loading postings…" />
+          <Loading label={uiText('jobs.postings_loading')} />
         ) : data.data.postings.length ? (
           <div className="saved-plan-list">
             {data.data.postings.map((posting) => (
@@ -294,15 +329,13 @@ export function Postings() {
             ))}
             {data.data.postings.length < data.data.total && limit < 500 && !minScore && !source && (
               <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 100)}>
-                Show more
+                {uiText('common.show_6')}
               </Button>
             )}
           </div>
         ) : (
           <p className="muted">
-            {status === 'new'
-              ? 'No new postings. The Job radar adds them each morning, or ask Nod to look for jobs.'
-              : 'No postings here.'}
+            {status === 'new' ? uiText('jobs.no_new_postings') : uiText('jobs.no_postings')}
           </p>
         )}
       </div>
@@ -311,6 +344,7 @@ export function Postings() {
 }
 
 export function Sources() {
+  useInterfaceLanguage();
   const format = useDateFormat();
   const data = usePageData<JobSourcesView>(sourcesPath);
   const [name, setName] = useState('');
@@ -332,22 +366,21 @@ export function Sources() {
       setBusy('');
     }
   };
-  if (data.error) return <Notice>Could not load your job sources. {data.error}</Notice>;
-  if (!data.data) return <Loading label="Loading sources…" />;
+  if (data.error)
+    return (
+      <Notice>
+        {uiText('jobs.sources_failed')} {data.error}
+      </Notice>
+    );
+  if (!data.data) return <Loading label={uiText('jobs.sources_loading')} />;
   const view = data.data;
   return (
     <div className="jobs-panel">
-      <p className="muted">
-        Nod reads the sources that are on during each Job radar run, or when you ask it to look for
-        jobs.
-      </p>
+      <p className="muted">{uiText('jobs.sources_intro')}</p>
       {error && <Notice>{error}</Notice>}
       <section className="saved-plan jobs-sources" aria-labelledby="jobs-channels-title">
-        <h2 id="jobs-channels-title">Telegram channels</h2>
-        <p className="jobs-meta">
-          Public channels only. Nod reads their web preview at t.me/s, without signing in. Add one
-          by its name, @name or t.me link.
-        </p>
+        <h2 id="jobs-channels-title">{uiText('jobs.telegram_channels')}</h2>
+        <p className="jobs-meta">{uiText('jobs.public_only')}</p>
         {view.channels.length ? (
           <ul className="jobs-source-list" role="list">
             {view.channels.map((channel) => (
@@ -358,20 +391,22 @@ export function Sources() {
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    @{channel.name}
+                    <bdi dir="ltr">@{channel.name}</bdi>
                   </a>
                   <span className="jobs-meta">
                     {channel.lastError
-                      ? `Last read failed: ${channel.lastError}`
+                      ? uiText('jobs.last_read_failed', { lastError: channel.lastError })
                       : channel.lastReadAt
-                        ? `Read ${formatDateTime(channel.lastReadAt, format)}`
-                        : 'Not read yet'}
+                        ? uiText('jobs.read_at', {
+                            value1: formatDateTime(channel.lastReadAt, format),
+                          })
+                        : uiText('jobs.not_read')}
                   </span>
                 </div>
                 <div className="jobs-actions">
                   <Switch
                     checked={channel.enabled}
-                    aria-label={`Read @${channel.name}`}
+                    aria-label={uiText('jobs.read_channel', { name: channel.name })}
                     disabled={Boolean(busy)}
                     onCheckedChange={(enabled) =>
                       void act(channel.name, () =>
@@ -394,15 +429,15 @@ export function Sources() {
                           )
                         }
                       >
-                        Remove
+                        {uiText('common.remove_4')}
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => setRemoving('')}>
-                        Keep
+                        {uiText('common.keep_2')}
                       </Button>
                     </>
                   ) : (
                     <Button size="sm" variant="ghost" onClick={() => setRemoving(channel.name)}>
-                      Remove
+                      {uiText('common.remove_4')}
                     </Button>
                   )}
                 </div>
@@ -410,7 +445,7 @@ export function Sources() {
             ))}
           </ul>
         ) : (
-          <p className="muted">No channels yet. Nod suggests some when it sets up your search.</p>
+          <p className="muted">{uiText('jobs.no_channels')}</p>
         )}
         <form
           className="jobs-add-channel"
@@ -419,21 +454,21 @@ export function Sources() {
             if (await act('add', () => post(`${sourcesPath}/telegram`, { name }))) setName('');
           }}
         >
-          <Field label="Add a channel">
+          <Field label={uiText('jobs.add_channel')}>
             <Input
               value={name}
               maxLength={200}
-              placeholder="@example_jobs"
+              placeholder={uiText('jobs.channel_placeholder')}
               onChange={(event) => setName(event.target.value)}
             />
           </Field>
           <Button type="submit" size="sm" disabled={!name.trim() || Boolean(busy)}>
-            {busy === 'add' ? 'Adding…' : 'Add'}
+            {busy === 'add' ? uiText('common.adding') : uiText('common.add')}
           </Button>
         </form>
       </section>
       <section className="saved-plan jobs-sources" aria-labelledby="jobs-scanners-title">
-        <h2 id="jobs-scanners-title">Scanners</h2>
+        <h2 id="jobs-scanners-title">{uiText('jobs.scanners')}</h2>
         <ul className="jobs-source-list" role="list">
           {view.switches.map((entry) => (
             <li key={entry.key}>
@@ -443,11 +478,14 @@ export function Sources() {
                   {switchLabels[entry.key].hint}
                   {entry.key === 'scan' &&
                     (view.boards.length || view.companies
-                      ? ` Boards: ${view.boards.join(', ') || 'none'}. Companies you follow: ${view.companies}.`
-                      : ' It starts once your profile has target roles.')}
+                      ? uiText('jobs.boards', {
+                          value1: view.boards.join(', ') || uiText('jobs.boards_none'),
+                          companies: view.companies,
+                        })
+                      : uiText('jobs.starts_with_roles'))}
                   {entry.key === 'scan:full' &&
                     entry.lastRunAt &&
-                    ` Last sweep: ${formatDateTime(entry.lastRunAt, format)}.`}
+                    uiText('jobs.last_sweep', { value1: formatDateTime(entry.lastRunAt, format) })}
                 </span>
               </div>
               <Switch

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
-import type { PlanItem } from '../../shared/contracts';
-import { nextLivePlan, planProgress } from './chat-messages';
+import type { Message, PlanItem } from '../../shared/contracts';
+import { foldTakeOvers, nextLivePlan, planProgress } from './chat-messages';
 import { markdownBlocks } from './markdown';
 import { shareState } from './share-state';
 import { initialStreamState, streamReducer } from './streams';
@@ -26,6 +26,13 @@ test('the summary counts finished steps and says when all are done', () => {
   expect(planProgress([step('A', 'blocked'), step('B', 'done')])?.complete).toBe(false);
 });
 
+test('only the newest idle take-over leaves a line in the chat', () => {
+  const line = (id: string, streamId?: string) => ({ id, streamId }) as Message;
+  const chat = [line('a', 'takeover:1'), line('b', 'turn:1'), line('c', 'takeover:2'), line('d')];
+  expect(foldTakeOvers(chat).map((message) => message.id)).toEqual(['b', 'c', 'd']);
+  expect(foldTakeOvers([])).toEqual([]);
+});
+
 test('a finished reply stays on screen until the saved message takes its place', () => {
   const delta = { threadId: 't', turnId: 'u', streamId: 'turn:u', botId: null };
   let state = streamReducer(initialStreamState, {
@@ -41,6 +48,11 @@ test('a finished reply stays on screen until the saved message takes its place',
   expect(late.active['turn:u']?.text).toBe('Hello there');
   const saved = streamReducer(state, { type: 'persisted', threadId: 't', streamIds: ['turn:u'] });
   expect(saved.active).toEqual({});
+  const read = { type: 'persisted' as const, threadId: 't', streamIds: [], finishedTurnIds: ['u'] };
+  const kept = streamReducer(state, { ...read, clearedAt: null });
+  expect(kept.active['turn:u']).toBeDefined();
+  const cleared = streamReducer(kept, { ...read, clearedAt: '2026-01-02T00:00:00.000Z' });
+  expect(cleared.active).toEqual({});
 });
 
 test('a refreshed chat state keeps every part that did not change', () => {

@@ -309,6 +309,59 @@ try {
     '403',
   );
 
+  const scripts = `nod-scripts-${project}`;
+  const scriptSource = await readFile(
+    join(directory, bundle ? '.' : '../../nod-rs/src/runtime', 'browser_run_sandbox.js'),
+    'utf8',
+  );
+  const fromServer = [
+    'compose',
+    '--project-directory',
+    directory,
+    '--file',
+    join(directory, 'compose.yaml'),
+    '--env-file',
+    envFile,
+    'exec',
+    '-T',
+    'server',
+    'docker',
+    'exec',
+    '-i',
+    '-u',
+    '65534:65534',
+    scripts,
+  ];
+  const answer = await new Promise((resolve, reject) => {
+    const child = spawn(
+      'docker',
+      [
+        ...fromServer,
+        'node',
+        '--disable-sigusr1',
+        '--permission',
+        '--disallow-code-generation-from-strings',
+        '--max-old-space-size=64',
+        '-e',
+        scriptSource,
+      ],
+      { cwd: directory, env: environment, stdio: ['pipe', 'pipe', 'inherit'] },
+    );
+    let output = '';
+    child.stdout.on('data', (chunk) => {
+      output += chunk;
+      if (output.includes('\n')) child.stdin.end();
+    });
+    child.on('error', reject);
+    child.on('exit', () => resolve(output));
+    child.stdin.write(`${JSON.stringify({ type: 'start', code: 'return 40 + 2;' })}\n`);
+  });
+  assert.equal(JSON.parse(answer).result, '42', answer);
+  await assert.rejects(command([...fromServer, 'true']));
+  assert.equal((await command(['exec', scripts, 'ls', '/sys/class/net'])).trim(), 'lo');
+  await assert.rejects(command(['exec', scripts, 'sh', '-c', 'echo probe > /tmp/probe']));
+  console.log('The script container runs only the fixed command, with no network or writes.');
+
   const isolated =
     'test ! -S /var/run/docker.sock && test -z "$NOD_AUTH_TOKEN" && test -z "$NOD_VAULT_KEY" && test ! -e /app/.env';
   await compose('exec', '-T', 'workspace', 'sh', '-c', isolated);

@@ -11,11 +11,13 @@ Nod keeps one ongoing conversation with you, shared by the desktop app, the web 
 
 Ask what Nod can do and it answers with four to six short lines, each with an example in your terms, says which need a connection or the desktop app, and offers one small task it can finish now. A bare greeting, a chat test or a first message that only sets a language or tone gets the same short offer in the same reply. The list covers only what this build does: research, files and pages in its workspace, connected apps, the browser, schedules and tasks, memory, Telegram and WhatsApp, voice, bots, and local files on the desktop. It says where a missing tool works instead of saying Nod can't.
 
+During your first four messages Nod also acts on what setup learned. Asked what it can do, for ideas or for a first task, it first reads one connected app that its rules allow, such as your recent mail, opens the full thread of each message it names and offers one real open item, without starting it until you agree. Reads follow the usual [approval rules](/trust/approvals/). A bare greeting or a language choice still gets only a short reply and one offer, with no app read.
+
 To change topics, type your new request in this conversation. There is no separate **New chat** page. You do not need to delete data to change topics. To start a clean thread from the chat toolbar, select **Start a new chat**. The previous conversation stays in your history, and tasks, files, connected accounts, schedules and settings stay.
 
 Nod follows your latest clear message's language, spoken or typed, even when your earlier messages or Nod's own notices used another language, including questions, confirmations and connection instructions. This covers tasks too: a task you started in one language reports in the language of your latest message. Answers to approval cards don't count. When your latest message is too short to tell, Nod keeps the language it last used. An explicit language request takes precedence. Your email, websites and other data never set it, and before you've written anything, such as at the start of setup, Nod writes in English. Asking for an email or document in a different language applies to that output; a neutral acknowledgement such as "OK" keeps the preceding language. What Nod reads on websites, in email and in documents comes back translated. It keeps the original wording only in quotes, such as a menu or button name you need to find, with a short translation when the meaning isn't clear. Voice, region, date format and time zone are separate preferences.
 
-The fixed texts Nod writes itself follow the same language: the reply to `/clear`, lines such as "Scout is working on this.", live status steps, the receipt under a reply, approval cards, notes about schedules and background work, and the approval messages Nod sends to your phone. Nod decides from your own latest messages in that chat by their script, with no model call. Commands, card answers, attachments and pasted code don’t count. In a chat with no messages from you yet, it uses your latest messages in any chat, and otherwise English. This covers English and Arabic. An Arabic reader gets Arabic lines with names and numbers kept as written, and right-to-left layout. Error messages keep the service’s own words in English; only the sentence around them is translated. Buttons and menus stay English for now.
+The fixed texts Nod writes itself follow the same language: the reply to `/clear`, lines such as "Scout is working on this.", live status steps, the receipt under a reply, approval cards, notes about schedules and background work, and the approval messages Nod sends to your phone. Nod decides from your own latest messages in that chat by their script, with no model call. Commands, card answers, attachments and pasted code don’t count. In a chat with no messages from you yet, it uses your latest messages in any chat, and otherwise English. This covers English and Arabic. An Arabic reader gets Arabic lines with names and numbers kept as written, and right-to-left layout. Error messages keep the service’s own words in English; only the sentence around them is translated. Buttons and menus follow the language under **Settings → General** instead, which is the device's language by default.
 
 ## Send a message
 
@@ -159,6 +161,8 @@ The message box stays open while Nod works, so you can send another message at a
 | "Gemini 3.8 Flash failed, trying again (1 of 3)"                        | Your model returned an error, such as being overloaded, and Nod is sending the same request again. The line moves on when the model answers; if the last try fails, Nod says so.              |
 | **· 3 min** at the end                                                  | Nothing new has happened for that long. Slow models and websites can take minutes; **Stop** ends it.                                                                                          |
 
+While an OpenCode step or a command waits on its card, the line says Nod is waiting for your approval.
+
 The line describes the work instead of showing internal tool names. When Nod hasn't named a step, it names the app, website or kind of work that's active, or the model Nod is waiting for. It never counts seconds or guesses when Nod will finish. When Nod answers, the answer takes its place. It clears when Nod asks you something or stops, and hides while the app reconnects. A failed send clears the line and shows an error. Steps come from Nod's own short descriptions, which appear as soon as Nod starts the tool they describe, and, when your model shares a summary of its reasoning, from that summary's heading, such as "Researching Málaga travel ideas".
 
 In the web and desktop apps, a small model from your model's connection writes the short line about your request. When you answer Nod's question, it also gets that question. The line stays until Nod names a step, shares a reasoning heading or retries, with the active app or kind of work beside it. It is never posted as a message, never reaches the model doing the work and never claims a result. Messages that go to a task and replies to an approval get none. Nod skips it past your monthly limit, or when your connection has no small model with a known price. Each line is one small model request, shown in Usage.
@@ -219,11 +223,13 @@ Choose **Enable notifications** after the first introduction, or turn them on in
 
 If your browser resets or blocks permission, the switch turns off. Once your browser allows requests again, turn on **Notifications** in **Settings → Notifications** to ask for permission. The switch stays off until permission is granted. Dismissing the request leaves it off; you can try again with the same switch. When enabled, **Send test notification** lets you check delivery.
 
+On desktop, Nod notifies you of a new reply while its window is not in front, is minimized or is closed to the tray.
+
 On desktop, enabling notifications sends a confirmation. If it does not appear, allow Nod in your computer’s notification settings and check Focus or Do Not Disturb.
 
 Notifications use Nod's name and icon. In the web app, they announce a new reply without showing its contents. Keep the Nod tab open to receive them while it is in the background. Select a notification to return to its message. Ordinary browser tabs may also show the browser’s name; the operating system controls that attribution.
 
-When you return to Chat with unread replies, a **New messages** divider marks where they begin and Chat opens there. It stays for that visit, even after you reach the latest reply and clear the unread badge. Selecting a notification still opens that specific message. Replies arriving while you are already at the bottom do not add a divider or move you away.
+When you return to Chat with unread replies, a **New messages** divider marks where they begin and Chat opens there. It stays for that visit, even after you reach the latest reply and clear the unread badge. Selecting a notification still opens that specific message. Switching to another window or tab and back keeps your place. Replies that arrived while you were away get a **New messages** line and stay unread until you scroll, click, type or send. Replies arriving while you are at the bottom of the open window do not add a divider or move you away.
 
 The web choice applies to this account in this browser. Turning it off does not revoke the browser’s site permission. Quiet hours apply to web and desktop notifications.
 
@@ -251,9 +257,9 @@ Nod has one main chat. `/clear` does not create a second conversation or delete 
 
 While Nod works, the status line under the chat shows its work on your messages. When Nod isn't replying, it shows an open task, and a badge on Nod's avatar counts the other tasks.
 
-While the message box is empty, **Stop** appears beside the send button while Nod is working. Select it to stop Nod. The send button stays in place and becomes available when you type a message.
+While the message box is empty, **Stop** appears beside the send button while Nod is replying or a task you started from this chat is open and working or waiting for you. Select it to stop both. The send button stays in place and becomes available when you type a message.
 
-The main Stop control ends active work, cancels queued messages and open questions, and closes all open tasks. In a room, Stop also keeps the bots that have not answered yet from starting, and it ends work the bot handed to another bot. To stop only one task, open its preview and select **Stop**. Your schedules stay configured. Stop can't undo something that already happened, such as a file it already saved.
+In the main chat, Stop ends the running reply, cancels queued messages and open questions, and stops every open task started from that chat, including the tasks you gave bots and all their parts. In a bot's chat, it stops that bot's reply and that bot's open tasks. Other chats, rooms and schedules stay as they are. Stopped work writes nothing more and no summary follows. In a room, Stop also keeps the bots that have not answered yet from starting, and it ends work the bot handed to another bot. To stop only one task, open its preview and select **Stop**. Your schedules stay configured. Stop can't undo something that already happened, such as a file it already saved.
 
 A request you stop, or one you started whose model request fails at the provider, stays in the chat, but Nod doesn't pick it up again on its own and your words in it no longer allow an action. To continue it, select **Continue** or ask again. See [Stop and failures](/how-it-works/threads-and-turns/#stop-and-failures).
 
@@ -306,6 +312,8 @@ Links to Nod screens open in the current window. A link to **Settings > Models**
 | Saved memory notes              | **Settings > Memory**                     |
 
 Under **Appearance** in **Settings**, choose **System**, **Light**, **Dark**, **AMOLED**, **Semi-AMOLED** or **Catppuccin Mocha**. **System** follows your computer's light or dark setting. The choice is saved with your preferences.
+
+Menus, buttons and settings open in Arabic on an Arabic device and in English otherwise. To change it, open **Settings → General** and choose **Same as device**, **العربية** or **English** under **Language**. The choice is kept on that device. Chat replies and the cards in a chat keep following the language you write in.
 
 This build has no public page for links to Nod screens, so a screen link in Telegram or WhatsApp doesn't open Nod. Open the named screen in Nod on your computer. Copied card text names the screen, such as `Nod > Usage`, instead of a link.
 

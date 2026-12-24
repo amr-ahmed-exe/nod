@@ -1,46 +1,48 @@
 import { useEffect, type CSSProperties } from 'react';
-import { DataSharing } from '../../../components/data-sharing';
 import { LockKeyhole, MousePointerClick, ShieldCheck, Sparkles } from '../../../components/icons';
 import { NodGlyph } from '../../../components/motion';
 import { Button } from '../../../components/ui';
-import { appPages, projectUrl } from '../../../../shared/app-links';
+import { projectUrl } from '../../../../shared/app-links';
+import { uiText } from '../../../lib/chat-language';
 import { desktopRuntimeAvailable } from '../../../lib/desktop';
 import type { StepProps } from '..';
+import { useOnboardingText } from '../text';
 
-function differentiators(local: boolean) {
+function differentiators(t: ReturnType<typeof useOnboardingText>, local: boolean) {
   return [
     {
       icon: MousePointerClick,
-      title: 'Gets tasks done',
-      text: 'Nod uses your apps and its own browser to complete tasks.',
+      title: t('welcome.tasks_title'),
+      text: t('welcome.tasks_text'),
     },
     {
       icon: Sparkles,
-      title: 'Works proactively',
-      text: `Turn on automatic preparation in ${appPages['/settings/notifications']} to get useful work from app changes, within a monthly allowance.`,
+      title: t('welcome.proactive_title'),
+      text: t('welcome.proactive_text', {
+        page: `${uiText('common.settings')} > ${uiText('section.notifications')}`,
+      }),
     },
     {
       icon: LockKeyhole,
-      title: `Runs on your ${local ? 'computer' : 'server'}`,
-      text: 'Nod works in a private workspace with the AI provider you connect.',
+      title: t(local ? 'welcome.local_title' : 'welcome.server_title'),
+      text: t('welcome.private_text'),
     },
     {
       icon: ShieldCheck,
-      title: 'Keeps you in control',
-      text: 'Nod asks you before taking potentially dangerous actions.',
+      title: t('welcome.control_title'),
+      text: t('welcome.control_text'),
     },
   ];
 }
 
 export function Welcome({
   onNext,
-  usageShared,
-  traces,
-  actionLabel = 'Get started',
+  actionLabel,
   local = desktopRuntimeAvailable() ||
     ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname),
   note = true,
 }: Omit<StepProps, 'ownerId'> & { actionLabel?: string; local?: boolean; note?: boolean }) {
+  const t = useOnboardingText();
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
       const surface =
@@ -59,9 +61,9 @@ export function Welcome({
           <NodGlyph size={48} mode="bounce" className="ob-welcome-mark" />
           <span aria-hidden="true">Nod</span>
         </h1>
-        <p className="ob-welcome-copy">An assistant that takes work off your plate.</p>
+        <p className="ob-welcome-copy">{t('welcome.copy')}</p>
         <ul className="ob-welcome-points">
-          {differentiators(local).map(({ icon: Icon, title, text }, index) => (
+          {differentiators(t, local).map(({ icon: Icon, title, text }, index) => (
             <li
               key={title}
               className="ob-welcome-point"
@@ -77,14 +79,7 @@ export function Welcome({
             </li>
           ))}
         </ul>
-        {usageShared && (
-          <p className="ob-welcome-usage">
-            Please keep usage data on so the Nod team can see where I get stuck.
-            <br />
-            <DataSharing className="ob-link" usage traces={traces?.enabled} />
-          </p>
-        )}
-        <Button onClick={onNext}>{actionLabel}</Button>
+        <Button onClick={onNext}>{actionLabel ?? t('welcome.start')}</Button>
       </div>
       {note && <WelcomeNote />}
     </section>
@@ -92,12 +87,13 @@ export function Welcome({
 }
 
 export function WelcomeNote() {
+  const t = useOnboardingText();
   return (
     <p className="ob-welcome-note">
-      This is a community fork of Nod, which n8n first developed
+      {t('welcome.fork')}
       <br />
       <a className="ob-link" href={projectUrl} target="_blank" rel="noreferrer">
-        Source on GitHub
+        {t('welcome.source')}
       </a>
     </p>
   );

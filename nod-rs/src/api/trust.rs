@@ -226,8 +226,44 @@ pub enum Gate {
     Refuse(String),
 }
 
+const AREA_ROLES: &[&str] = &[
+    "RootWebArea",
+    "document",
+    "dialog",
+    "alertdialog",
+    "region",
+    "group",
+    "form",
+    "generic",
+];
+
+pub fn browser_step_runs_unasked(action: &str, seen: &serde_json::Value) -> bool {
+    if !seen["dialog"].is_null() {
+        return false;
+    }
+    match action {
+        "hover" => true,
+        "click" => {
+            let Some([control, wrappers @ ..]) = seen["controls"].as_array().map(Vec::as_slice)
+            else {
+                return false;
+            };
+            control["role"] == "link"
+                && wrappers.iter().all(|wrapper| {
+                    wrapper["role"]
+                        .as_str()
+                        .is_some_and(|role| AREA_ROLES.contains(&role))
+                })
+                && seen["navigates"] == true
+                && (seen["submits"].is_null() || seen["submits"] == "unknown")
+        }
+        _ => false,
+    }
+}
+
 pub(super) const BROWSER_MUTATING_ACTIONS: &[&str] = &[
     "click",
+    "click_at",
     "fill",
     "type",
     "press",
@@ -264,6 +300,32 @@ pub fn chrome_step_gate(owner_started: bool, scheduled: bool, action: &str) -> G
         "open" | "navigate" | "adopt" | "click" | "type" | "press" => Gate::Ask,
         _ => Gate::Run,
     }
+}
+
+pub fn ego_step_gate(
+    owner_started: bool,
+    scheduled: bool,
+    action: &str,
+    site_approved: bool,
+) -> Gate {
+    if scheduled || !owner_started {
+        return Gate::Refuse(
+            "Your ego lite browser works only in work the owner started in chat. A schedule, task, channel or message from another bot cannot use it. Ask the owner in chat.".to_string(),
+        );
+    }
+    if BROWSER_MUTATING_ACTIONS.contains(&action) || (action == "open" && !site_approved) {
+        return Gate::Ask;
+    }
+    Gate::Run
+}
+
+pub fn delegation_gate(owner_started: bool, scheduled: bool) -> Gate {
+    if scheduled || !owner_started {
+        return Gate::Refuse(
+            "A job is delegated to a tool on the computer only in work the owner started in the Nod app. A schedule, task, chat app message or another bot cannot do it. Ask the owner in chat.".to_string(),
+        );
+    }
+    Gate::Ask
 }
 
 pub struct CommandRequest {
@@ -550,19 +612,28 @@ impl AddressRules {
         if self.owner.has(address) || self.searched.borrow().has(address) {
             return true;
         }
-        if private_in_request || !self.pages.borrow().has(address) {
+        self.pages.borrow().has(address)
+            && self.follows_page_link(private_in_request, || requested_address(address))
+    }
+
+    pub fn follows_page_link(
+        &self,
+        private_in_request: bool,
+        link: impl FnOnce() -> Option<String>,
+    ) -> bool {
+        if private_in_request {
             return false;
         }
         if !self.earlier_private {
             return true;
         }
-        let Some(address) = requested_address(address) else {
+        let Some(link) = link() else {
             return false;
         };
         let mut used = self.page_links_used.borrow_mut();
-        used.contains(&address)
+        used.contains(&link)
             || (used.len() < MOST_EARLIER_PAGE_LINKS && {
-                used.insert(address);
+                used.insert(link);
                 true
             })
     }
@@ -648,6 +719,7 @@ pub fn brings_outside_content(tool: &str) -> bool {
         tool,
         "SEARCH_TOOLS"
             | "ask_user"
+            | "computer_command"
             | "create_page"
             | "history_search"
             | "manage_apps"
@@ -994,7 +1066,7 @@ fn name_says_read_only(tool_name: &str, slug: Option<&str>) -> bool {
             .any(|token| is_change_verb(token))
 }
 
-fn name_tokens(name: &str) -> Vec<String> {
+pub(super) fn name_tokens(name: &str) -> Vec<String> {
     let mut tokens = vec![String::new()];
     let mut after_lower = false;
     for character in name.chars() {
@@ -1687,6 +1759,52 @@ mod tests {
             Gate::Refuse(_)
         ));
 
+        let link = json!({ "role": "link", "name": "Next" });
+        let region = json!({ "role": "region", "name": "Details" });
+        let row = json!({ "role": "row", "name": "Invoice 7" });
+        for (seen, runs) in [
+            (json!({ "controls": [link], "navigates": true }), true),
+            (
+                json!({ "controls": [link, region], "navigates": true }),
+                true,
+            ),
+            (
+                json!({ "controls": [link], "navigates": true, "submits": "unknown" }),
+                true,
+            ),
+            (json!({ "controls": [link] }), false),
+            (json!({ "controls": [link], "submits": "unknown" }), false),
+            (json!({ "controls": [link, row], "navigates": true }), false),
+            (
+                json!({ "controls": [link], "navigates": true,
+                    "submits": { "method": "POST", "to": "https://a.test/book" } }),
+                false,
+            ),
+            (
+                json!({ "controls": [link], "navigates": true, "dialog": "Leave?" }),
+                false,
+            ),
+            (
+                json!({ "controls": [{ "role": "option", "name": "Anyone with the link" }] }),
+                false,
+            ),
+            (
+                json!({ "controls": [{ "role": "tab", "name": "Reviews" }] }),
+                false,
+            ),
+            (json!({ "controls": [], "navigates": true }), false),
+        ] {
+            assert_eq!(browser_step_runs_unasked("click", &seen), runs, "{seen}");
+        }
+        let seen = json!({ "controls": [link], "navigates": true });
+        for action in BROWSER_MUTATING_ACTIONS {
+            assert_eq!(
+                browser_step_runs_unasked(action, &seen),
+                matches!(*action, "click" | "hover"),
+                "{action}"
+            );
+        }
+
         assert!(local_files_gate(true).is_ok());
         assert!(local_files_gate(false).is_err());
     }
@@ -1944,6 +2062,9 @@ mod tests {
             rules.unknown(false, vec!["https://p.test/6".to_string()]),
             Some("https://p.test/6".to_string())
         );
+        let clicked = |name: &str| rules.follows_page_link(false, || Some(name.to_string()));
+        assert!(!clicked("a sixth link"));
+        assert!(!AddressRules::new("").follows_page_link(true, || Some("after mail".to_string())));
         let this_request = AddressRules::new("").after_earlier_private_reads(true);
         this_request.saw_page(page);
         assert!(

@@ -1,6 +1,7 @@
 import type { ChatReadCursor } from './chat-unread';
 import type { AccountTheme, ThemeName } from '../../shared/account';
 import type { StartupStage } from '../../shared/desktop-startup';
+import { uiText } from './language-store';
 
 export type DesktopPreferences = {
   theme: AccountTheme;
@@ -51,7 +52,9 @@ export type DesktopStatus = {
     needsStorage?: boolean;
     needsComputerReset?: boolean;
     needsRuntimeArchive?: boolean;
-    browserImage?: 'current' | 'older';
+    olderBrowser?: boolean;
+    updatingImages?: boolean;
+    updateError?: string;
   };
 };
 
@@ -101,10 +104,11 @@ export type DesktopFileResult = { name: string; saved: boolean; note?: string };
 export type DesktopFileSaved =
   { ok: true; key: string; name: string } | { ok: false; message: string };
 
-type DesktopWindow = Window & {
+export type DesktopWindow = Window & {
   nodDesktop?: {
     fileAction?(id: string, action: 'save' | 'open' | 'show'): Promise<DesktopFileResult>;
     onFileSaved?(listener: (saved: DesktopFileSaved) => void): () => void;
+    notifyReply?(body: string): Promise<unknown>;
     protocolVersion?: number;
     mode?: 'local' | 'remote';
     localRuntime?: LocalRuntime;
@@ -120,6 +124,9 @@ type DesktopWindow = Window & {
     dismissUpdate?(version: string | number): Promise<void>;
     retryUpdate?(id: number): Promise<void>;
     downloadUpdate?(): Promise<boolean>;
+    dismissRuntimeNotice?(): Promise<unknown>;
+    checkImageUpdate?(): Promise<{ inUse?: boolean; downloadBytes?: number }>;
+    updateImages?(): Promise<{ inUse?: boolean }>;
     restartUpdate?(): Promise<void>;
     prepare?(options?: { retry: boolean }): Promise<DesktopStatus>;
     installWsl?(): Promise<DesktopStatus>;
@@ -166,10 +173,9 @@ export function clientPlatform(): ClientPlatform {
   if (!bridge) return { kind: 'browser' };
   if (bridge.protocolVersion !== undefined) {
     if (bridge.protocolVersion !== 1 || !['local', 'remote'].includes(bridge.mode ?? ''))
-      throw new Error('This desktop connection is not supported. Update Nod, then try again.');
+      throw new Error(uiText('desktop.unsupported'));
     if (bridge.mode === 'remote') return { kind: 'desktop-remote' };
-    if (!bridge.localRuntime)
-      throw new Error('Local setup is unavailable. Update Nod, then try again.');
+    if (!bridge.localRuntime) throw new Error(uiText('desktop.setup_update'));
     return { kind: 'desktop-local', runtime: bridge.localRuntime };
   }
   if (typeof bridge.getSettings !== 'function') return { kind: 'browser' };
@@ -178,12 +184,12 @@ export function clientPlatform(): ClientPlatform {
     kind: 'desktop-local',
     runtime: {
       status: () => {
-        if (!bridge.status) throw new Error('Local setup is unavailable.');
+        if (!bridge.status) throw new Error(uiText('desktop.setup_unavailable'));
         return bridge.status();
       },
       subscribeStatus: (listener) => bridge.onStatus?.(listener) ?? (() => {}),
       prepare: (options) => {
-        if (!bridge.prepare) throw new Error('Restart Nod to try setting up your workspace again.');
+        if (!bridge.prepare) throw new Error(uiText('desktop.setup_restart'));
         return bridge.prepare(options);
       },
       installWsl: bridge.installWsl,
@@ -199,7 +205,7 @@ export function clientPlatform(): ClientPlatform {
           onboardingPreferenceStep: 'complete',
         });
         if (saved.onboardingPreferenceStep !== 'complete')
-          throw new Error('Nod could not finish device setup. Try again.');
+          throw new Error(uiText('desktop.device_setup_failed'));
         return { preferenceStep: 'complete', launchAtLogin: saved.launchAtLogin };
       },
       reconcileSetup: async () => {
@@ -211,7 +217,7 @@ export function clientPlatform(): ClientPlatform {
 
 function localRuntime() {
   const platform = clientPlatform();
-  if (platform.kind !== 'desktop-local') throw new Error('Local setup is unavailable.');
+  if (platform.kind !== 'desktop-local') throw new Error(uiText('desktop.setup_unavailable'));
   return platform.runtime;
 }
 
@@ -256,7 +262,7 @@ export function subscribeDesktopSettings(listener: (section: DesktopSettingsSect
 
 function settingsBridge() {
   const bridge = (window as DesktopWindow).nodDesktop;
-  if (!bridge) throw new Error('Desktop settings are unavailable.');
+  if (!bridge) throw new Error(uiText('desktop.settings_unavailable'));
   return bridge;
 }
 
@@ -272,13 +278,13 @@ export function saveDesktopSettings(change: DesktopSettingsChange) {
 
 export function getDesktopZoomFactor() {
   const bridge = settingsBridge();
-  return bridge.getZoomFactor?.() ?? Promise.reject(new Error('Desktop zoom is unavailable.'));
+  return bridge.getZoomFactor?.() ?? Promise.reject(new Error(uiText('desktop.zoom_unavailable')));
 }
 
 export function setDesktopZoomFactor(factor: number) {
   const bridge = settingsBridge();
   return (
-    bridge.setZoomFactor?.(factor) ?? Promise.reject(new Error('Desktop zoom is unavailable.'))
+    bridge.setZoomFactor?.(factor) ?? Promise.reject(new Error(uiText('desktop.zoom_unavailable')))
   );
 }
 
@@ -369,25 +375,25 @@ export function subscribeDesktopUpdateStatus(listener: (status: DesktopUpdateSta
 
 export function dismissDesktopUpdate(version: string | number) {
   const dismiss = (window as DesktopWindow).nodDesktop?.dismissUpdate;
-  if (!dismiss) return Promise.reject(new Error('Desktop updates are unavailable.'));
+  if (!dismiss) return Promise.reject(new Error(uiText('desktop.updates_unavailable')));
   return dismiss(version);
 }
 
 export function retryDesktopUpdate(id: number) {
   const retry = (window as DesktopWindow).nodDesktop?.retryUpdate;
-  if (!retry) return Promise.reject(new Error('Desktop updates are unavailable.'));
+  if (!retry) return Promise.reject(new Error(uiText('desktop.updates_unavailable')));
   return retry(id);
 }
 
 export function downloadDesktopUpdate() {
   const download = (window as DesktopWindow).nodDesktop?.downloadUpdate;
-  if (!download) return Promise.reject(new Error('Desktop updates are unavailable.'));
+  if (!download) return Promise.reject(new Error(uiText('desktop.updates_unavailable')));
   return download();
 }
 
 export function restartDesktopUpdate() {
   const restart = (window as DesktopWindow).nodDesktop?.restartUpdate;
-  if (!restart) return Promise.reject(new Error('Desktop updates are unavailable.'));
+  if (!restart) return Promise.reject(new Error(uiText('desktop.updates_unavailable')));
   return restart();
 }
 
@@ -396,15 +402,18 @@ export function retryDesktopComputer() {
 }
 
 const runtimeActions = {
-  installWsl: 'install WSL',
-  importRuntime: 'choose a Runtime pack',
-  chooseComputerDirectory: 'choose a folder for the private computer',
-  resetComputer: 'reset the private computer',
+  installWsl: 'desktop.action_wsl',
+  importRuntime: 'desktop.action_runtime',
+  chooseComputerDirectory: 'desktop.action_folder',
+  resetComputer: 'desktop.action_reset',
 };
 
 function runtimeAction(name: keyof typeof runtimeActions) {
   const action = localRuntime()[name];
-  if (!action) return Promise.reject(new Error(`Update Nod to ${runtimeActions[name]} from here.`));
+  if (!action)
+    return Promise.reject(
+      new Error(uiText('desktop.update_to', { action: uiText(runtimeActions[name]) })),
+    );
   return action();
 }
 
@@ -420,8 +429,7 @@ export function desktopFilesAvailable() {
 
 export function desktopFileAction(id: string, action: 'save' | 'open' | 'show') {
   const bridge = (window as DesktopWindow).nodDesktop;
-  if (!bridge?.fileAction)
-    return Promise.reject(new Error('This file action needs the desktop app.'));
+  if (!bridge?.fileAction) return Promise.reject(new Error(uiText('desktop.files_need_app')));
   return bridge.fileAction(id, action);
 }
 

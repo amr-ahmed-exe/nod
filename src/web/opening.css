@@ -16,7 +16,7 @@
 }
 @media (min-width: 761px) {
   .opening-chat {
-    padding-left: calc(32px + var(--opening-sidebar));
+    padding-inline-start: calc(32px + var(--opening-sidebar));
     background: linear-gradient(
       90deg,
       var(--color-bg-sidebar) var(--opening-sidebar),
@@ -46,7 +46,7 @@
   background: var(--color-bg-subtle);
 }
 .opening-chat > section .message-user {
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--chat-sent-foreground);
   background: var(--chat-sent);
 }
@@ -76,7 +76,7 @@
 .opening-chat .composer-editor .is-editor-empty:first-child:before {
   content: attr(data-placeholder);
   color: var(--color-text-placeholder);
-  float: left;
+  float: inline-start;
   height: 0;
   pointer-events: none;
 }
@@ -87,7 +87,7 @@
   line-height: 34px;
 }
 .opening-chat button {
-  float: right;
+  float: inline-end;
   cursor: pointer;
   font: inherit;
   font-size: 14px;
@@ -110,7 +110,8 @@
   font-size: 14px;
   font-weight: 600;
   border-radius: 24px;
-  padding: 6px 16px 6px 8px;
+  padding-block: 6px;
+  padding-inline: 8px 16px;
   background: var(--color-bg-raised);
   border: 1px solid var(--color-border-secondary);
   box-shadow: var(--shadow-composer);

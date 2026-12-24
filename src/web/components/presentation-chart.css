@@ -58,7 +58,7 @@
   border-radius: 4px;
   background: transparent;
   color: var(--color-text);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .chart-legend button:not([data-pressed]) {
@@ -84,7 +84,7 @@
   position: absolute;
   z-index: 1;
   top: 8px;
-  right: 12px;
+  inset-inline-end: 12px;
   width: max-content;
   max-width: min(260px, calc(100% - 24px));
   padding: 10px 12px;
@@ -96,8 +96,8 @@
   font-size: 12px;
 }
 .chart-reading.is-left {
-  right: auto;
-  left: 12px;
+  inset-inline-end: auto;
+  inset-inline-start: 12px;
 }
 .chart-reading-label {
   display: block;
@@ -173,7 +173,7 @@
   border-radius: 4px;
   color: var(--color-text);
   background: transparent;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .chart-bar-heading {
@@ -266,7 +266,7 @@
   border-radius: 4px;
   color: var(--color-text);
   background: transparent;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .chart-slice-label {
@@ -290,7 +290,7 @@
   min-width: 40px;
   color: var(--color-text-tertiary);
   font-size: 11px;
-  text-align: right;
+  text-align: end;
 }
 @media (hover: hover) and (pointer: fine) {
   .chart-legend button:hover:not([data-disabled]),

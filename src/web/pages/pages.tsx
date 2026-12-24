@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type HTMLAttributes,
+  type ReactNode,
+} from 'react';
 import {
   pageTitleLength,
   type PageFile,
@@ -9,6 +16,7 @@ import {
 import { ActionMenu, ActionMenuItem } from '../components/action-menu';
 import { useArtifactDrawer } from '../components/artifact-context';
 import { ArtifactWorkspace } from '../components/artifact-workspace';
+import { PageHeader } from '../components/page-title';
 import { FileGlyph } from '../components/attachment-glyph';
 import type { ImagePreview } from '../components/attachment-images';
 import { Ellipsis, LayoutDashboard } from '../components/icons';
@@ -27,6 +35,7 @@ import { usePageData } from '../hooks/use-page-data';
 import { api, ApiError, errorMessage, post } from '../lib/api';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { navigate, replaceNavigation } from '../lib/navigation';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const pageParameter = () => new URLSearchParams(window.location.search).get('page');
 
@@ -43,10 +52,12 @@ function pagePreview(id: string, name: string, file: PageFile | null): ImagePrev
 }
 
 function updatedBy(source: PageSource) {
-  if (source.kind === 'owner') return 'by you';
+  if (source.kind === 'owner') return uiText('pages.by_you');
   if (source.kind === 'schedule')
-    return source.title ? `by the schedule “${source.title}”` : 'by a schedule';
-  return 'in chat';
+    return source.title
+      ? uiText('pages.by_schedule_named', { title: source.title })
+      : uiText('pages.by_schedule');
+  return uiText('pages.in_chat');
 }
 
 function History({
@@ -58,6 +69,7 @@ function History({
   onView(version: PageVersion): void;
   onRestored(): Promise<void>;
 }) {
+  useInterfaceLanguage();
   const drawer = useArtifactDrawer();
   const format = useDateFormat();
   const { data, error, refresh } = usePageData<PageVersion[]>(`/api/pages/${page.id}/versions`);
@@ -78,30 +90,32 @@ function History({
   if (error && !data)
     return (
       <>
-        <Notice>The versions could not be loaded. {error}</Notice>
+        <Notice>
+          {uiText('pages.versions_failed')} {error}
+        </Notice>
         <Button variant="outline" onClick={() => void refresh()}>
-          Try again
+          {uiText('common.try')}
         </Button>
       </>
     );
   if (!data)
     return (
       <div role="status">
-        <Loading label="Loading versions" />
+        <Loading label={uiText('pages.loading_versions')} />
       </div>
     );
   return (
     <>
       {failed && <Notice>{failed}</Notice>}
-      <ol className="pages-history" aria-label={`Versions of ${page.title}`}>
+      <ol className="pages-history" aria-label={uiText('pages.versions_of', { title: page.title })}>
         {data.map((version) => {
           const current = version.revision === page.revision;
           const shown = drawer.selectedId === versionKey(page, version.revision);
           return (
             <li key={version.revision} aria-current={shown || undefined}>
               <span>
-                Version {version.revision}
-                {current && ' (current)'} ·{' '}
+                {uiText('pages.version')} {version.revision}
+                {current && uiText('pages.current')} ·{' '}
                 <time dateTime={version.createdAt}>
                   {formatDateTime(version.createdAt, format)}
                 </time>{' '}
@@ -112,20 +126,20 @@ function History({
                   size="sm"
                   variant="ghost"
                   disabled={shown || !version.file}
-                  aria-label={`View version ${version.revision}`}
+                  aria-label={uiText('pages.view_version', { revision: version.revision })}
                   onClick={() => onView(version)}
                 >
-                  View
+                  {uiText('common.view')}
                 </Button>
                 {!current && (
                   <Button
                     size="sm"
                     variant="ghost"
                     disabled={busy || !version.file}
-                    aria-label={`Make version ${version.revision} the current version`}
+                    aria-label={uiText('pages.make_current_label', { revision: version.revision })}
                     onClick={() => void restore(version.revision)}
                   >
-                    Make it the current version
+                    {uiText('pages.make_current')}
                   </Button>
                 )}
               </div>
@@ -146,13 +160,14 @@ function RenamePage({
   refresh(): Promise<void>;
   onClose(): void;
 }) {
+  useInterfaceLanguage();
   const [title, setTitle] = useState(page.title);
   const [from, setFrom] = useState<string | undefined>(page.title);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   return (
     <>
-      <DialogTitle>Rename page</DialogTitle>
+      <DialogTitle>{uiText('pages.rename')}</DialogTitle>
       <form
         className="pages-rename"
         onSubmit={async (event) => {
@@ -173,7 +188,7 @@ function RenamePage({
           }
         }}
       >
-        <Field label="Name">
+        <Field label={uiText('common.name')}>
           <Input
             value={title}
             maxLength={pageTitleLength}
@@ -184,10 +199,10 @@ function RenamePage({
         {error && <Notice>{error}</Notice>}
         <div className="dialog-actions">
           <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
-            Cancel
+            {uiText('common.cancel')}
           </Button>
           <Button type="submit" disabled={busy || !title.trim()}>
-            {busy ? 'Saving…' : 'Save'}
+            {busy ? uiText('common.saving') : uiText('common.save_2')}
           </Button>
         </div>
       </form>
@@ -204,6 +219,7 @@ function DeletePage({
   refresh(): Promise<void>;
   onClose(): void;
 }) {
+  useInterfaceLanguage();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const remove = async () => {
@@ -221,18 +237,17 @@ function DeletePage({
   };
   return (
     <>
-      <DialogTitle>Delete {page.title}?</DialogTitle>
-      <p className="field-hint">
-        The page and its history are removed from Pages. Its files stay in Files until you delete
-        them there. This cannot be undone.
-      </p>
+      <DialogTitle>
+        {uiText('common.delete')} {page.title}?
+      </DialogTitle>
+      <p className="field-hint">{uiText('pages.delete_body')}</p>
       {error && <Notice>{error}</Notice>}
       <div className="dialog-actions">
         <Button variant="ghost" disabled={busy} onClick={onClose}>
-          Cancel
+          {uiText('common.cancel')}
         </Button>
         <Button variant="destructive" disabled={busy} onClick={() => void remove()}>
-          Delete
+          {uiText('common.delete')}
         </Button>
       </div>
     </>
@@ -248,6 +263,7 @@ function PageRow({
   refresh(): Promise<void>;
   onView(version: PageVersion): void;
 }) {
+  useInterfaceLanguage();
   const drawer = useArtifactDrawer();
   const format = useDateFormat();
   const [history, setHistory] = useState(false);
@@ -268,15 +284,24 @@ function PageRow({
     }
   };
   const actions = [
-    page.source.kind === 'schedule' && { label: 'Open schedules', run: () => navigate('/tasks') },
+    page.source.kind === 'schedule' && {
+      label: uiText('pages.open_schedules'),
+      run: () => navigate('/tasks'),
+    },
     (page.source.kind === 'chat' || page.source.kind === 'task') && {
-      label: 'Open chat',
+      label: uiText('pages.open_chat'),
       run: () => navigate('/'),
     },
-    { label: history ? 'Hide history' : 'History', run: () => setHistory(!history) },
-    { label: 'Rename', run: () => setDialog('rename') },
-    { label: page.archivedAt ? 'Unarchive' : 'Archive', run: () => void archive() },
-    { label: 'Delete', run: () => setDialog('delete'), destructive: true },
+    {
+      label: history ? uiText('pages.hide_history') : uiText('pages.history'),
+      run: () => setHistory(!history),
+    },
+    { label: uiText('pages.rename_action'), run: () => setDialog('rename') },
+    {
+      label: page.archivedAt ? uiText('pages.unarchive') : uiText('common.archive'),
+      run: () => void archive(),
+    },
+    { label: uiText('common.delete'), run: () => setDialog('delete'), destructive: true },
   ].filter((action) => action !== false);
   return (
     <li>
@@ -298,22 +323,22 @@ function PageRow({
             <span className="artifacts-card-meta">
               {page.file ? (
                 <span className="pages-updated">
-                  Updated{' '}
+                  {uiText('pages.updated')}{' '}
                   <time dateTime={page.updatedAt}>{formatDateTime(page.updatedAt, format)}</time>{' '}
                   {updatedBy(page.source)}
                 </span>
               ) : (
-                'The file of this page is no longer available.'
+                uiText('pages.file_gone')
               )}
             </span>
           </span>
         </button>
         <ActionMenu
-          label={`Actions for ${page.title}`}
+          label={uiText('pages.actions_for', { title: page.title })}
           className="artifacts-card-action"
           disabled={busy}
           trigger={
-            <Button variant="ghost" size="icon" title="Page actions">
+            <Button variant="ghost" size="icon" title={uiText('pages.actions')}>
               <Ellipsis size={18} aria-hidden="true" />
             </Button>
           }
@@ -374,7 +399,8 @@ function OpenedPage({ requested, available }: { requested: string | null; availa
   return null;
 }
 
-export function Pages() {
+export function Pages({ tabs, panel }: { tabs: ReactNode; panel: HTMLAttributes<HTMLDivElement> }) {
+  useInterfaceLanguage();
   const { data, error, refresh } = usePageData<PageView[]>('/api/pages');
   const requested = useSyncExternalStore(subscribeLocation, pageParameter);
   const [expanded, setExpanded] = useState(false);
@@ -390,7 +416,11 @@ export function Pages() {
     const { revision, file } = viewing.version;
     return [
       ...current,
-      ...pagePreview(versionKey(page, revision), `${page.title} (version ${revision})`, file),
+      ...pagePreview(
+        versionKey(page, revision),
+        uiText('pages.version_name', { title: page.title, revision }),
+        file,
+      ),
     ];
   });
   const rows = (listed: PageView[]) => (
@@ -409,22 +439,30 @@ export function Pages() {
     <ArtifactWorkspace files={files} className="artifacts-workspace">
       <OpenedPage requested={requested} available={files.some((file) => file.id === requested)} />
       <div className="artifacts-scroll">
-        <div className="content-page secondary-page artifacts-page" data-analytics-private>
+        <PageHeader path="/artifacts" large />
+        <div
+          className="content-page secondary-page artifacts-page"
+          data-analytics-private
+          {...panel}
+        >
+          {tabs}
           {error && (
             <>
-              <Notice>Your pages could not be loaded. {error}</Notice>
+              <Notice>
+                {uiText('pages.load_failed')} {error}
+              </Notice>
               <Button variant="outline" onClick={() => void refresh()}>
-                Try again
+                {uiText('common.try')}
               </Button>
             </>
           )}
           {data && requested && !pages.some((page) => page.id === requested) && (
-            <Notice kind="info">That page is no longer in Pages.</Notice>
+            <Notice kind="info">{uiText('pages.gone')}</Notice>
           )}
           {!data ? (
             !error && (
               <div role="status">
-                <Loading label="Loading pages" />
+                <Loading label={uiText('pages.loading')} />
               </div>
             )
           ) : !pages.length ? (
@@ -432,16 +470,13 @@ export function Pages() {
               <span className="artifacts-empty-icon" aria-hidden="true">
                 <LayoutDashboard size={32} />
               </span>
-              <h2 id="pages-empty-title">No pages yet</h2>
-              <p>
-                Ask Nod in chat for a page, such as “make a page that tracks my reading list and
-                update it every morning”. To keep an HTML file, open it and select Keep in Pages.
-              </p>
+              <h2 id="pages-empty-title">{uiText('pages.none')}</h2>
+              <p>{uiText('pages.none_hint')}</p>
             </section>
           ) : (
             <>
               {!active.length && (
-                <p className="artifacts-no-results">All your pages are archived.</p>
+                <p className="artifacts-no-results">{uiText('pages.all_archived')}</p>
               )}
               {active.length > 0 && rows(active)}
               {archived.length > 0 && (
@@ -455,7 +490,8 @@ export function Pages() {
                     setExpanded(!showArchived);
                   }}
                 >
-                  Archived ({archived.length})
+                  {uiText('pages.archived')}
+                  {archived.length})
                 </Button>
               )}
               {archived.length > 0 && showArchived && rows(archived)}

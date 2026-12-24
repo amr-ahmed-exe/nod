@@ -42,9 +42,11 @@ import { AudioPlayer, StickerPlayer } from './media-players';
 import { analyticsForCurrentSession, observeAnalyticsView } from '../lib/analytics';
 import { AttachmentVideo } from './attachment-video';
 import { usePresentations } from '../hooks/use-presentations';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const minimumWidth = 360;
 const minimumChat = 360;
+const minimumList = 120;
 
 function duration(seconds: number) {
   if (!Number.isFinite(seconds)) return '';
@@ -151,6 +153,7 @@ const ArtifactView = memo(function ArtifactView({
   onDetail(detail: string): void;
   onSaved?(artifact: Artifact): void;
 }) {
+  useInterfaceLanguage();
   const [failed, setFailed] = useState(false);
   const fail = useCallback(() => setFailed(true), []);
   const kind = attachmentKind(item.mimeType ?? '', item.name);
@@ -177,7 +180,7 @@ const ArtifactView = memo(function ArtifactView({
         <SharedMessageCard item={item} />
       </div>
     );
-  if (!kind) return <PreviewUnavailable item={item} message="No preview for this file type" />;
+  if (!kind) return <PreviewUnavailable item={item} message={uiText('artifacts.no_preview')} />;
   if (kind === 'sticker')
     return (
       <div className="artifact-stage is-sticker">
@@ -217,6 +220,8 @@ const ArtifactView = memo(function ArtifactView({
     </Suspense>
   );
 });
+
+const phone = '(max-width: 640px)';
 
 function storedWidth() {
   const value = Number(readUiPreference('nod.artifact-width'));
@@ -261,19 +266,27 @@ export default function ArtifactDrawer({
   onClose,
   onSaved,
   visible = true,
+  fullView = false,
+  besideLabel = uiText('artifacts.show_chat'),
 }: {
   visible?: boolean;
+  fullView?: boolean;
+  besideLabel?: string;
   items: ImagePreview[];
   current: ImagePreview;
   onSelect(id: string): void;
   onClose(): void;
   onSaved?(previousId: string, artifact: Artifact): void;
 }) {
+  useInterfaceLanguage();
   const root = useRef<HTMLElement>(null);
   const mounted = useRef(false);
   const [pageWidth, setPageWidth] = useState(0);
   const [width, setWidth] = useState<number | null>(storedWidth);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(fullView);
+  useEffect(() => {
+    if (visible && fullView) setExpanded(true);
+  }, [visible, fullView]);
   const [mode, setMode] = useState<'preview' | 'code'>('preview');
   const [details, setDetails] = useState<Record<string, string>>({});
   const detail = details[current.id] ?? '';
@@ -318,11 +331,27 @@ export default function ArtifactDrawer({
     (['markdown', 'html', 'csv', 'text', 'n8n-workflow'].includes(kind ?? '') &&
       (ownedArtifactUrl(current.url) || localPreviewUrl(current.url)));
 
-  const overlay = expanded || (pageWidth > 0 && pageWidth < minimumWidth + minimumChat + 40);
+  const reserve = fullView ? minimumList : minimumChat;
+  const dockable = pageWidth === 0 || pageWidth >= minimumWidth + reserve + 40;
+  const overlay = expanded || !dockable;
   const docked = Math.min(
     Math.max(width ?? Math.round(pageWidth * 0.5), minimumWidth),
-    Math.max(minimumWidth, pageWidth - minimumChat),
+    Math.max(minimumWidth, pageWidth - reserve),
   );
+  const release = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const element = root.current;
+    if (!element?.parentElement || !overlay || !visible || closing) return;
+    const covered = [...element.parentElement.children].filter(
+      (sibling): sibling is HTMLElement => sibling !== element && sibling instanceof HTMLElement,
+    );
+    for (const sibling of covered) sibling.inert = true;
+    release.current = () => {
+      for (const sibling of covered) sibling.inert = false;
+      release.current = null;
+    };
+    return () => release.current?.();
+  }, [overlay, visible, closing]);
   useLayoutEffect(() => {
     const page = root.current?.parentElement;
     if (!page) return;
@@ -385,8 +414,10 @@ export default function ArtifactDrawer({
     return () => clearTimeout(timer);
   }, [copied]);
   const close = useCallback(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) onClose();
-    else setClosing(true);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      release.current?.();
+      onClose();
+    } else setClosing(true);
   }, [onClose]);
   useEffect(() => {
     const forward = (event: MessageEvent) => {
@@ -400,6 +431,18 @@ export default function ArtifactDrawer({
     window.addEventListener('message', forward);
     return () => window.removeEventListener('message', forward);
   }, [close]);
+  useEffect(() => {
+    if (!visible || !window.matchMedia(phone).matches) return;
+    window.history.pushState({ nodArtifact: true }, '');
+    const leave = () => {
+      if (!window.history.state?.nodArtifact) onClose();
+    };
+    window.addEventListener('popstate', leave);
+    return () => {
+      window.removeEventListener('popstate', leave);
+      if (window.history.state?.nodArtifact) window.history.back();
+    };
+  }, [onClose, visible]);
   const move = (next: number) => {
     if (next < 0 || next >= items.length) return;
     onSelect(items[next].id);
@@ -454,7 +497,7 @@ export default function ArtifactDrawer({
     page.classList.add('is-resizing-artifact');
     const follow = (move: PointerEvent) => {
       latest = Math.round(
-        Math.min(Math.max(right - move.clientX, minimumWidth), page.clientWidth - minimumChat),
+        Math.min(Math.max(right - move.clientX, minimumWidth), page.clientWidth - reserve),
       );
       setWidth(latest);
     };
@@ -484,7 +527,7 @@ export default function ArtifactDrawer({
       }
       setCopied(true);
     } catch (cause) {
-      setCopyError(`Could not copy. ${errorMessage(cause)} Select the text or download the file.`);
+      setCopyError(uiText('artifacts.copy_failed', { value1: errorMessage(cause) }));
     }
   }
   const meta = current.presentation
@@ -507,9 +550,9 @@ export default function ArtifactDrawer({
           className="artifact-drawer-resize"
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize preview"
+          aria-label={uiText('artifacts.resize')}
           aria-valuemin={minimumWidth}
-          aria-valuemax={Math.max(minimumWidth, pageWidth - minimumChat)}
+          aria-valuemax={Math.max(minimumWidth, pageWidth - reserve)}
           aria-valuenow={docked}
           tabIndex={0}
           onPointerDown={resize}
@@ -522,7 +565,7 @@ export default function ArtifactDrawer({
             event.preventDefault();
             const next = Math.min(
               Math.max(docked + (event.key === 'ArrowLeft' ? 24 : -24), minimumWidth),
-              pageWidth - minimumChat,
+              pageWidth - reserve,
             );
             setWidth(next);
             writeUiPreference('nod.artifact-width', String(next));
@@ -531,7 +574,11 @@ export default function ArtifactDrawer({
       )}
       <div className="artifact-drawer-panel">
         <header className="artifact-drawer-header">
-          <Tooltip content={current.presentation ? undefined : `Drag ${current.name}`}>
+          <Tooltip
+            content={
+              current.presentation ? undefined : uiText('artifacts.drag', { name: current.name })
+            }
+          >
             <span
               className="artifact-drawer-glyph"
               draggable={!current.presentation}
@@ -546,7 +593,7 @@ export default function ArtifactDrawer({
                 <Suspense fallback={<span>{current.name}</span>}>
                   <Select
                     className="artifact-drawer-picker"
-                    aria-label="Choose a file"
+                    aria-label={uiText('artifacts.choose_file')}
                     title={current.name}
                     options={items.map((item) => ({ value: item.id, label: item.name }))}
                     value={current.id}
@@ -565,13 +612,23 @@ export default function ArtifactDrawer({
             {modes && (
               <ToggleGroup
                 className="artifact-segmented"
-                aria-label="View"
+                aria-label={uiText('common.view')}
                 value={[mode]}
                 onValueChange={([value]) => value && setMode(value)}
               >
                 {(['preview', 'code'] as const).map((value) => (
-                  <Tooltip content={value === 'preview' ? 'Preview' : 'Code'} key={value}>
-                    <Toggle value={value} aria-label={value === 'preview' ? 'Preview' : 'Code'}>
+                  <Tooltip
+                    content={
+                      value === 'preview' ? uiText('artifacts.preview') : uiText('artifacts.code')
+                    }
+                    key={value}
+                  >
+                    <Toggle
+                      value={value}
+                      aria-label={
+                        value === 'preview' ? uiText('artifacts.preview') : uiText('artifacts.code')
+                      }
+                    >
                       {value === 'preview' ? <Eye size={16} /> : <CodeXml size={16} />}
                     </Toggle>
                   </Tooltip>
@@ -583,8 +640,8 @@ export default function ArtifactDrawer({
                 <Button
                   variant="ghost"
                   size="icon"
-                  aria-label="Previous file"
-                  title="Previous file"
+                  aria-label={uiText('artifacts.previous_file')}
+                  title={uiText('artifacts.previous_file')}
                   shortcut="←"
                   disabled={index <= 0}
                   onClick={() => move(index - 1)}
@@ -597,8 +654,8 @@ export default function ArtifactDrawer({
                 <Button
                   variant="ghost"
                   size="icon"
-                  aria-label="Next file"
-                  title="Next file"
+                  aria-label={uiText('artifacts.next_file')}
+                  title={uiText('artifacts.next_file')}
                   shortcut="→"
                   disabled={index >= items.length - 1}
                   onClick={() => move(index + 1)}
@@ -611,8 +668,8 @@ export default function ArtifactDrawer({
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label={copied ? 'Copied' : 'Copy contents'}
-                title={copied ? 'Copied' : 'Copy contents'}
+                aria-label={copied ? uiText('common.copied') : uiText('artifacts.copy_contents')}
+                title={copied ? uiText('common.copied') : uiText('artifacts.copy_contents')}
                 onClick={() => void copy()}
               >
                 {copied ? <Check size={16} /> : <Copy size={16} />}
@@ -620,22 +677,25 @@ export default function ArtifactDrawer({
             )}
             {kind === 'html' && !current.page && <KeepInPages key={current.id} item={current} />}
             {!current.presentation && <FileActions item={current} location="drawer" />}
+            {dockable && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="artifact-drawer-expand"
+                aria-label={expanded ? besideLabel : uiText('artifacts.full_width')}
+                aria-pressed={expanded}
+                title={expanded ? besideLabel : uiText('artifacts.full_width')}
+                onClick={() => setExpanded((value) => !value)}
+              >
+                {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="icon"
-              className="artifact-drawer-expand"
-              aria-label={expanded ? 'Show chat' : 'Full width'}
-              aria-pressed={expanded}
-              title={expanded ? 'Show chat' : 'Full width'}
-              onClick={() => setExpanded((value) => !value)}
-            >
-              {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Close preview"
-              title="Close"
+              className="artifact-drawer-close"
+              aria-label={uiText('artifacts.close_preview')}
+              title={uiText('common.close')}
               shortcut="Esc"
               onClick={close}
             >

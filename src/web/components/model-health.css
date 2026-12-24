@@ -83,6 +83,6 @@
     flex: 1 1 100%;
   }
   .model-health-row > .button {
-    margin-left: -8px;
+    margin-inline-start: -8px;
   }
 }

@@ -7,7 +7,7 @@ sidebar:
 
 Computer use is not available in this build. Nod cannot read another app's window, press its buttons or type into it.
 
-The Rust desktop host runs the window, the local server and the private Linux computer. It does not include the native accessibility driver that upstream computer use relies on. **Settings → Computer use** shows no switch for native apps, and the server refuses to switch it on with a plain reason instead of storing "on". The switch comes back by itself once a build reports the feature as available. It is planned for 0.5.0. The Chrome extension section on that page works as before.
+The Rust desktop host runs the window, the local server and the private Linux computer. It does not include the native accessibility driver that upstream computer use relies on. **Settings → Computer use** shows no switch for native apps, and the server refuses to switch it on with a plain reason instead of storing "on". The switch comes back by itself once a build reports the feature as available. It is planned for a later version. The Chrome extension section on that page works as before.
 
 ## What Nod uses instead
 
@@ -20,6 +20,7 @@ The Rust desktop host runs the window, the local server and the private Linux co
 ## Related resources
 
 - [Your Chrome browser](/connect/personal-chrome/), a tool for your own signed-in Chrome, off until you turn it on
+- [Your ego lite browser](/connect/ego-lite/), your own ego lite with its sign-ins, off until you turn it on
 - [Nod's browser](/use/browser/)
 - [Workspace](/use/workspace/)
 - [Local files](/connect/local-files/)

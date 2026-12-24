@@ -6,6 +6,7 @@ import { analyticsForCurrentSession } from '../../../lib/analytics';
 import { errorMessage } from '../../../lib/api';
 import { desktopSetup, completeDesktopPreferences } from '../../../lib/desktop';
 import { Messages } from '../motion';
+import { useOnboardingText } from '../text';
 
 export function DesktopPreferencesSetup({
   onReady,
@@ -14,10 +15,13 @@ export function DesktopPreferencesSetup({
   onReady(): void;
   steps: readonly OnboardingStep[];
 }) {
+  const t = useOnboardingText();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const ready = useRef(onReady);
   ready.current = onReady;
+  const failed = useRef('');
+  failed.current = t('preferences_failed');
 
   useEffect(() => {
     let current = true;
@@ -34,8 +38,7 @@ export function DesktopPreferencesSetup({
       })
       .then((value) => {
         if (!current) return;
-        if (value.preferenceStep !== 'complete')
-          throw new Error('Nod couldn’t finish setup. Try again.');
+        if (value.preferenceStep !== 'complete') throw new Error(failed.current);
         ready.current();
       })
       .catch((cause) => {
@@ -47,7 +50,7 @@ export function DesktopPreferencesSetup({
   }, [retry]);
 
   return (
-    <OnboardingFrame step="join" steps={steps}>
+    <OnboardingFrame step={steps[steps.length - 1] ?? 'brain'} steps={steps}>
       <section className="ob-step">
         <Messages items={[]} typing={!error} />
         {error && (
@@ -60,7 +63,7 @@ export function DesktopPreferencesSetup({
                 setRetry((value) => value + 1);
               }}
             >
-              Try again
+              {t('try_again')}
             </Button>
           </Notice>
         )}

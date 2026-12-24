@@ -44,12 +44,18 @@ export const apiKeyModelProviders = [
 ] as const;
 
 export const apiKeyConnectionProviders = [...apiKeyModelProviders, 'elevenlabs'] as const;
-export const modelProviders = [...apiKeyModelProviders, 'bifrost', 'compatible'] as const;
-export type ModelProvider = (typeof apiKeyConnectionProviders)[number] | 'bifrost' | 'compatible';
+export const modelProviders = [
+  ...apiKeyModelProviders,
+  'bifrost',
+  'compatible',
+  'opencode-cli',
+] as const;
+export type ModelProvider =
+  (typeof apiKeyConnectionProviders)[number] | 'bifrost' | 'compatible' | 'opencode-cli';
 export const usesServerAddress = (provider: ModelProvider) =>
   provider === 'compatible' || provider === 'bifrost';
-export type ModelMethod = 'api_key' | 'subscription' | 'oauth';
-export type SignInModelProvider = 'anthropic';
+export type ModelMethod = 'api_key' | 'subscription' | 'oauth' | 'program';
+export type SignInModelProvider = 'openai' | 'anthropic';
 export type ModelEffort = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export const openAIRegions = {
@@ -91,6 +97,7 @@ export function lighterEffort(efforts: ModelEffort[], current: ModelEffort): Mod
 export interface ModelChoice {
   id: string;
   name: string;
+  keepsData?: boolean;
   efforts: ModelEffort[];
   vision?: boolean;
   purpose?: string;
@@ -321,6 +328,7 @@ export interface ModelConnection {
   status: 'connected' | 'loading' | 'reconnect';
   models: ModelChoice[];
   managed: boolean;
+  demo?: boolean;
   keyEnding?: string;
   issue?: ModelIssue;
 }
@@ -349,6 +357,7 @@ export interface ModelsResponse {
   selection: ModelSelection | null;
   selectionIssue?: ModelIssue;
   selectionChecking?: boolean;
+  openCode?: boolean;
   selectionAlternative?: ModelSelection;
   routes: ModelRoutes;
   backups: ModelSelection[];
@@ -390,6 +399,7 @@ export const modelProviderNames = {
   'moonshotai-cn': 'Moonshot AI China',
   nvidia: 'NVIDIA',
   opencode: 'OpenCode Zen',
+  'opencode-cli': 'OpenCode',
   'opencode-go': 'OpenCode Go',
   'qwen-token-plan': 'Qwen Token Plan',
   'qwen-token-plan-cn': 'Qwen Token Plan China',
@@ -558,6 +568,7 @@ export const modelProviderInfo: Record<
   zai: { keyUrl: 'z.ai/manage-apikey/apikey-list', env: 'ZAI_API_KEY', catalog: 'bundled' },
   'zai-coding-cn': { keyUrl: 'open.bigmodel.cn', env: 'ZAI_CODING_CN_API_KEY', catalog: 'bundled' },
   bifrost: { keyUrl: '', env: 'BIFROST_API_KEY', catalog: 'account' },
+  'opencode-cli': { keyUrl: 'opencode.ai', env: '', catalog: 'account' },
   compatible: { keyUrl: '', env: 'OPENAI_COMPATIBLE_API_KEY', catalog: 'account' },
 };
 

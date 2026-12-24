@@ -90,10 +90,31 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
-  margin-bottom: var(--ob-navigation-height);
-  padding: 16px 24px;
+  padding: 0 24px 8px;
   color: var(--color-text-tertiary);
   font-size: var(--text-control);
+}
+.ob-runtime-bar {
+  width: 120px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-border);
+}
+.ob-runtime-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 300ms ease;
+}
+:root[dir='rtl'] .ob-runtime .ob-runtime-bar > span {
+  margin-inline-start: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ob-runtime-bar > span {
+    transition: none;
+  }
 }
 .ob-step {
   display: flex;
@@ -117,7 +138,7 @@
 }
 .ob-choices > p {
   flex: 1 1 100%;
-  text-align: right;
+  text-align: end;
 }
 .ob-choices-error {
   color: var(--error);
@@ -166,7 +187,7 @@
 .ob-message > .ob-typing {
   position: absolute;
   top: 0;
-  left: 0;
+  inset-inline-start: 0;
   pointer-events: none;
 }
 .ob-grow {
@@ -268,14 +289,20 @@
   transform: translateX(-50%);
   background: linear-gradient(transparent, var(--color-bg-page) 24px);
 }
+:root[dir='rtl'] .ob .ob-message-content {
+  transform-origin: top right;
+}
+:root[dir='rtl'] .ob .ob-grow > div > .ob-bubble {
+  transform-origin: bottom right;
+}
 .ob-footer-end {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .ob-footer-summary {
-  margin-right: 12px;
+  margin-inline-end: 12px;
   color: var(--color-text-tertiary);
   font-size: var(--text-control);
 }
@@ -298,7 +325,7 @@
   }
 }
 .ob .ob-data-sharing {
-  margin-right: auto;
+  margin-inline-end: auto;
   font-size: var(--text-control);
 }
 @media (max-width: 640px) {
@@ -328,7 +355,7 @@
     padding-inline: 10px;
   }
   .ob-footer-summary {
-    margin-right: 0;
+    margin-inline-end: 0;
     max-width: 100px;
   }
   .ob-footer .ob-next {
@@ -336,8 +363,8 @@
   }
   .ob .ob-data-sharing {
     flex-basis: 100%;
-    margin-right: 0;
-    text-align: left;
+    margin-inline-end: 0;
+    text-align: start;
   }
 }
 @media (prefers-reduced-motion: reduce) {

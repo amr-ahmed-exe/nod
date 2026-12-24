@@ -114,6 +114,38 @@ The check is a fixed rule and can be wrong. Mutable scripts, imports and program
 
 Up to 1 MiB of output returns to the model per command. Larger output keeps its first and last 512 KiB and names the complete log in the workspace; the model sees the tail.
 
+## Browser scripts
+
+The `browser_run` tool takes JavaScript the model wrote and runs it apart from your computer, the browser and the workspace. In the desktop app, the server starts a new container from the workspace image for each script and removes it afterwards:
+
+- no network, no mounted folder or volume, a read-only root and no environment from the server;
+- an unprivileged user with no capabilities and `no-new-privileges`;
+- 256 MB of memory, 1 CPU, 64 processes, and a hard stop after 75 seconds;
+- Node with its permission model on (no files, child processes or workers) and code generation from strings off.
+
+The script cannot reach cookies, page sessions, provider keys, the owner key, workspace files or any address. It can only send `page` requests to the server over its standard input and output. The server treats each request as one `browser` call: the same trust check, the same address rules and the same exact-argument card. A card ends the script. The container is not the boundary for what a step does; that check is.
+
+A script holds at most 20 actions and 60 seconds, its output is cut at 40,000 characters and 100 console lines, and **Stop** kills it. A step that fails reports its number, what already ran and whether it may have taken effect. Nod does not retry a step or a script.
+
+### On a self-hosted server
+
+The server's Docker proxy can't create containers. Instead, the `scripts` service in the Compose file runs one long-lived container from the workspace image, and every script runs in it:
+
+- the same limits: no network, no volume, a read-only root, an unprivileged user with no capabilities, `no-new-privileges`, 256 MB of memory with no swap, 1 CPU and 64 processes;
+- no `/dev/shm`, so no place a script can leave data;
+- the proxy runs one exact command in it, the server's Node command and script runner, as that user, with no environment and no other option.
+
+Because the container stays up, these rules keep one script away from the next:
+
+- The server runs one script at a time.
+- A script starts by killing every other process in the container, so nothing from an earlier script is still running.
+- The container's first process ends any script after 75 seconds, even one that loops, and any process a script forked. A script cannot stop or kill that process.
+- **Stop** ends a waiting script at once. A script busy in a loop ends when the next script starts, or after 75 seconds. It can't act in the meantime, because the server no longer answers it.
+
+A throwaway container protects more than this in one case. If a script broke out of both the script runner and Node's permission model, it could stay in the shared container and interfere with later scripts until the container restarts. Restart it with `docker compose restart scripts`.
+
+Nod offers `browser_run` only while that container is running. An installation whose Compose file has no `scripts` service takes one step at a time.
+
 ## The browser container
 
 The browser is a separate container. It doesn't share mounts or a network namespace with the workspace. The server drives it through a fixed stdin bridge: it runs `bridge.mjs` inside the browser container over the restricted Docker proxy, sends JSON request frames on stdin, and reads one framed answer on stdout.
@@ -130,15 +162,15 @@ sequenceDiagram
   Note over Server: a chunk or frame line is skipped<br/>a missing or different id is uncertain
 ```
 
-The bridge accepts a fixed list of methods: `act`, `currentPage`, `screenshot`, `control`, `typedLogin`, `clear` and `retire`, plus `hold`, `download`, `upload`, `injectCredentials` and `hello`. It uses a namespace derived from the data folder and a thread ID. Answers are capped at 20 MB. A download comes back as a series of base64 chunk lines that the server joins in order and stops at 32 MiB; an upload goes the other way as ordered 3 MiB data frames after the request. A request and its secret-bearing frames go on the bridge's input only, never on a command line or in the environment, and the server never logs a frame. The server and the browser image already speak these methods, so using them needs no new image, except that a saved sign-in needs the entry check described below. If an older image doesn't answer one, the error says the private browser may be older and that reinstalling the private computer from Setup updates it. Each call has a deadline: 30 seconds for an action, 10 for reading the page and 12 for a screenshot. A call that does not answer in time is cancelled with an error naming the method and the seconds, and the server never repeats an uncertain action.
+The bridge accepts a fixed list of methods: `act`, `currentPage`, `screenshot`, `control`, `typedLogin`, `clear` and `retire`, plus `hold`, `download`, `upload`, `injectCredentials` and `hello`. It uses a namespace derived from the data folder and a thread ID. Answers are capped at 20 MB. A download comes back as a series of base64 chunk lines that the server joins in order and stops at 32 MiB; an upload goes the other way as ordered 3 MiB data frames after the request. A request and its secret-bearing frames go on the bridge's input only, never on a command line or in the environment, and the server never logs a frame. The server and the browser image already speak these methods, so using them needs no new image, except that a saved sign-in needs the entry check described below. If an older image doesn't answer one, the error says the private browser may be older and how to update it. Each call has a deadline: 30 seconds for an action, 10 for reading the page and 12 for a screenshot. A call that does not answer in time is cancelled with an error naming the method and the seconds, and the server never repeats an uncertain action.
 
-An app update does not replace the private browser image, so a new Nod can run with an older image. The server accepts only what both can do safely: a click, a type or a key press is bound to what the owner approved, and a key press or dismissed dialog that an older image cannot bind to its page is refused with a message that says the private browser may be older and that reinstalling the private computer from Setup updates it. The identity check on clicks is the same for both.
+An app update does not replace the private browser image, so a new Nod can run with an older image. The server accepts only what both can do safely: a click, a type or a key press is bound to what the owner approved, and a key press or dismissed dialog that an older image cannot bind to its page is refused with a message that says the private browser may be older and how to update it. The identity check on clicks is the same for both.
 
-The private entry check lives only in the browser image, so the server asks for it before a saved login is used. `hello` takes no page and no thread, and the worker answers with a protocol number that it builds in; `injectCredentials` runs only when that number reaches the one this server needs. An older image rejects `hello`, answers without a number or answers with a lower one, and the server then refuses `sign_in` before it decrypts the saved login or claims its single use, and before an approval card is shown. The number is read only from the answer to `hello`, never from page content or another answer, so a page cannot raise it. The refusal says in the owner's language to install Nod again with the new `nod-Setup-x64.exe`, and tells the model to offer the owner the browser. A browser that cannot be reached gives its own error instead. Handoff, download and upload need no such number: the image has had them, unchanged, since the previous release.
+The private entry check lives only in the browser image, so the server asks for it before a saved login is used. `hello` takes no page and no thread, and the worker answers with a protocol number that it builds in; `injectCredentials` runs only when that number reaches the one this server needs. An older image rejects `hello`, answers without a number or answers with a lower one, and the server then refuses `sign_in` before it decrypts the saved login or claims its single use, and before an approval card is shown. The number is read only from the answer to `hello`, never from page content or another answer, so a page cannot raise it. The refusal says in the owner's language how to update the browser, and tells the model to offer the owner the browser. A browser that cannot be reached gives its own error instead. Handoff, download and upload need no such number: the image has had them, unchanged, since the previous release. `src/shared/browser-protocol.json` holds two numbers: `entryCheck`, the lowest answer that may type a saved login, and `image`, the answer of the image this Nod was released with, which the desktop notice compares against.
 
 When the browser misses a deadline, is interrupted or doesn't close within five seconds, Nod stops waiting and treats the result as uncertain. A later attempt is a new action that needs a new snapshot and, for a mutation, a new approval.
 
-Chromium runs headed on a private virtual display. A snapshot returns the page as accessible text with `@eN` references, up to 40,000 characters, and an offset reads the rest. The model treats all page text as untrusted data.
+Chromium runs headed on a private virtual display. A snapshot returns the page as accessible text with `@eN` references, up to 40,000 characters, and an offset reads the rest. A snapshot can be narrowed with a CSS selector; when the selector can't be used, Nod returns the whole page and says why. A page that shows nothing yet is read once more after it loads. The model treats all page text as untrusted data.
 
 The browser reaches public HTTP and HTTPS addresses. It refuses a URL with embedded credentials and does not open a local or private address. Saved browser sessions are not available in this build, so the browser container receives no login cookie from Vault. Its only cookies are the ones pages set in the bot's own profile.
 
@@ -169,15 +201,29 @@ A Chromium per bot replaces one per session, which is where most of the containe
 
 Reading runs directly: `open`, `snapshot`, `scroll`, `back`, `forward`, `reload`, `tab_list`, `tab_switch`, `wait` and `screenshot`. A screenshot becomes a chat attachment, and the model sees it as a picture when its model can see pictures. See [Images](/connect/models/#images).
 
+The screenshot is taken with agent-browser's numbered labels, where label `[N]` is the ref `@eN`, and the answer carries the picture size and the address, window size and scroll position it was taken at. Nod keeps that one picture for the thread so `click_at` can name a position in its pixels, and compares the four values again before the card. The click itself is the same point click as any other, bound to the control under the point. An image that does not know labelled screenshots answers with a plain one and no positions.
+
 A `wait` takes one condition (text to appear, a URL to match or a page load state, with `waitMs` as its timeout) or `waitMs` alone for a pause of up to 10 seconds. A failed browser step returns its code and the specific reason from `src/shared/browser-errors.json`, which the server and the browser container share.
 
-Changing a page becomes an approval card: `click`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `drag`, `evaluate`, `accept_dialog` and `dismiss_dialog`. The card names the page and exact text, key, script or points, with the control's role and name, the focused control for a key press, the message of a dialog and where a form would be sent. When Nod can't identify the control, it asks for a new snapshot instead of showing a card. **Allow once** runs that one step with those arguments, and only while the page and control still match. If the page, frame or control changed, Nod refuses it and does not retry.
+Changing a page becomes an approval card: `click`, `click_at`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `drag`, `evaluate`, `accept_dialog` and `dismiss_dialog`. The card names the page and exact text, key, script or points, with the control's role and name, the focused control for a key press, the message of a dialog and where a form would be sent. When Nod can't identify the control, it asks for a new snapshot instead of showing a card. **Allow once** runs that one step with those arguments, and only while the page and control still match. If the page, frame or control changed, Nod refuses it and does not retry.
+
+Two steps run without a card in work you start: `hover`, and `click` on a plain link. The same rule serves the `browser` tool, `browser_run` and a direct OpenCode chat, and it doesn't apply to your own Chrome or ego lite. A click runs without a card only when all of this is true:
+
+- the browser itself reports that the link leads to an `http` or `https` address other than the page's own;
+- the link sends no form, and no dialog is open;
+- every named element Nod sees around it is a plain area, such as a region, group or form;
+- neither the link nor what is clicked inside it has an inline click handler, a `download` mark or a framework's method or confirm mark, such as `data-method`, `data-confirm` or `hx-post`;
+- no private data was read in this request. After an earlier request read private data, these steps count toward the [five page links](/trust/approvals/#what-needs-your-words-first).
+
+Buttons, tabs, menus, options, fields, checkboxes, script links and anything Nod can't identify still get a card. The step is bound to the same page and control as a card would be, so a page that changed is refused. Two limits remain. When Nod picks a control by its reference, it sees the control without the areas around it. And a script that a page attaches to a real link without marking it can still act on the click. A private browser from an older version doesn't report where a link leads, so every click gets a card until it is updated.
 
 A scheduled or background run may open pages, read, scroll, wait and take a screenshot. It cannot approve or perform a mutation. A mutation from that run waits for the owner in chat.
 
 ## Vault and secrets
 
 The server leaves page reading to the model and the browser driver. The one exception beside the reads named above is private entry. Before it types a saved login into a page, it checks the live element in the browser container: the element's type and visibility, the form or small sign-in step it belongs to, the submit control's form, and the address the form sends to. It decides nothing else about the page, and it refuses with the specific reason and fills nothing when a check fails. It then clears any box it had started to fill.
+
+Your [ego lite browser](/connect/ego-lite/) is not the browser container. Its fixed driver reads the control a card names, to check it again before the step, and looks for password, code and card fields so their values and pictures never reach the model.
 
 The browser tool refuses selectors that look like a password, one-time code, card number or security code. It has no saved-login, saved-session or card entry action, and the model is told never to ask for a secret in chat. A website with a separate sign-in flow needs you to use your own browser.
 

@@ -29,11 +29,12 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 6px 4px 6px 8px;
+  padding-block: 6px;
+  padding-inline: 8px 4px;
   border: 0;
   background: none;
   color: inherit;
-  text-align: left;
+  text-align: start;
 }
 
 .composer-file-open:disabled {
@@ -58,7 +59,7 @@
 
 .composer-file-status {
   flex: none;
-  margin-left: 2px;
+  margin-inline-start: 2px;
   color: var(--color-text-tertiary);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -74,7 +75,7 @@
   gap: 4px;
   min-width: 26px;
   min-height: 26px;
-  margin-right: 3px;
+  margin-inline-end: 3px;
   padding: 4px;
   border: 0;
   border-radius: var(--control-radius);
@@ -118,9 +119,9 @@
 
 .composer-file-progress {
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
   bottom: 0;
-  left: 0;
+  inset-inline-start: 0;
   height: 2px;
   overflow: hidden;
   background: var(--color-bg-strong);
@@ -143,10 +144,10 @@
 
 @keyframes composer-file-upload {
   from {
-    transform: translateX(-100%);
+    transform: translateX(calc(-100% * var(--inline-sign)));
   }
   to {
-    transform: translateX(290%);
+    transform: translateX(calc(290% * var(--inline-sign)));
   }
 }
 

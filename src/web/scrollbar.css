@@ -1,4 +1,4 @@
-@supports selector(::-webkit-scrollbar) {
+@media (pointer: fine) {
   ::-webkit-scrollbar {
     width: 10px;
     height: 10px;

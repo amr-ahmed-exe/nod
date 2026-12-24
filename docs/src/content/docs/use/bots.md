@@ -45,9 +45,15 @@ A room is one chat where several of your bots answer you, each in its own voice.
 
 Nod can send your exact brief to another bot with `agent_send` and read that bot's recent chat with `agent_read`. The result comes back as untrusted data. When your words don't cover the delegation, Nod asks you first. The brief isn't your words to the receiving bot: it can't change a connected app, run a shell command, create a schedule or change a file on your computer because of it. A bot that receives work answers in its own chat.
 
-A bot never sends work to another bot on its own; only you can hand it work, by tagging it or by using a draft card. When a task belongs in another bot's chat, the bot shows a draft as a card with a **Send to** button, and nothing runs until you select it. The draft then arrives in that bot's chat as your own message, once; selecting the button again changes nothing. If the target is waiting for your answer, the button refuses and says so.
+A bot never sends work to another bot on its own; only you can hand it work, by asking Nod, by tagging it or by using a draft card. When a task belongs in another bot's chat, the bot shows a draft as a card with a **Send to** button, and nothing runs until you select it. The draft then arrives in that bot's chat as your own message, once; selecting the button again changes nothing. If the target is waiting for your answer, the button refuses and says so.
 
 Each bot writes inside its own folder in the workspace, `bots/<bot id>/`, and keeps a short note at `team/<bot id>.md`. It can read other bots' folders but never change them. Nod enforces this by path in the workspace tools, not by operating-system ownership of the folders.
+
+## Ask Nod to share out work
+
+Tell Nod in the main chat who should do what, such as "let Scout look for jobs and Max check the prices". Each bot gets its own task and can read and draft only, like a tagged bot. Results appear in the main chat under each bot's name, and when all of them have finished, failed or been stopped, Nod writes one summary. **Stop** on the parent task stops them all. One request can name up to 5 bots. See [Work for your bots](/how-it-works/task-sessions/#work-for-your-bots).
+
+A schedule run can't give bots work, so one schedule can't be shared by several bots. Give each bot its own schedule.
 
 ## Tag a bot in the main chat
 
@@ -56,7 +62,7 @@ In the main chat, type `@` and choose a bot to tag it in your message, such as "
 - **What the bot does:** it works in its own session with its own instructions and model, and it can read and draft only. It can't change a connected app, send, post, book, run a shell command or change a file on your computer. Your tag is not permission for any of that, and neither is the bot's brief or result.
 - **Files:** files you attach to a tagged message are copied into each tagged bot's task workspace under `attachments/`. The task can read its copy but not change it, and your original stays as it was. The task treats the contents as private data from outside, like any attachment. If a copy fails, the brief names the file and the reason.
 - **Where the result goes:** the bot's answer appears in the main chat under its name and picture, and a copy stays quiet in the bot's own chat. A failure notice or a pause that needs you appears the same way, and a task that needs you opens a reply box you can answer without leaving the main chat.
-- **Stop:** select **Stop** on a task's card to stop that task. Ask Nod to stop a bot, such as "stop Scout", to stop every open task that bot has. Stopping Nod's own reply doesn't stop a bot's task.
+- **Stop:** select **Stop** on a task's card to stop that task. Ask Nod to stop a bot, such as "stop Scout", to stop every open task that bot has. **Stop** beside the send button in the main chat also stops every open task you gave bots from that chat, and no summary follows. In a bot's chat it stops that bot's reply and that bot's open tasks. If one of those was part of a shared request from the main chat, the other bots keep working and the main chat's summary reports it as stopped. See [Stop](/use/chat/#stop-nod).
 - **No second reply from Nod:** a message with tags doesn't get its own reply from Nod, only the tasks run. Untagged messages work as before.
 - **Limits:** one message can tag up to 5 different bots, and up to 12 tasks can be open at once. Tags work only in a plain message in the main chat: a bot's chat, a room, a group, a card answer and `/clear` refuse them with the reason.
 

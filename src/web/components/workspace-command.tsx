@@ -4,14 +4,17 @@ import type { WorkspaceCommand } from '../../shared/contracts';
 import type { TrustStep } from '../../shared/trust';
 import { usePageData } from '../hooks/use-page-data';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, Loading, Notice } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type Command = NonNullable<TrustStep['command']>;
 
 function commandStatus(command: Command) {
-  if (command.state === 'running') return 'Running';
-  if (command.state === 'interrupted') return 'Interrupted';
-  if (command.state === 'failed') return 'Failed';
-  return command.exitCode === null ? 'Finished' : `Exit ${command.exitCode}`;
+  if (command.state === 'running') return uiText('common.running_2');
+  if (command.state === 'interrupted') return uiText('common.interrupted');
+  if (command.state === 'failed') return uiText('common.failed_2');
+  return command.exitCode === null
+    ? uiText('common.finished_2')
+    : uiText('common.exit', { exitCode: command.exitCode });
 }
 
 export function WorkspaceCommandLine({ command, onOpen }: { command: Command; onOpen(): void }) {
@@ -36,9 +39,10 @@ export function WorkspaceCommandLine({ command, onOpen }: { command: Command; on
 }
 
 function CommandOutput({ id }: { id: string }) {
+  useInterfaceLanguage();
   const data = usePageData<{ command: WorkspaceCommand }>(`/api/trust/commands/${id}`);
   if (data.error) return <Notice>{data.error}</Notice>;
-  if (!data.data) return <Loading label="Loading output…" />;
+  if (!data.data) return <Loading label={uiText('common.loading_11')} />;
   const { command } = data.data;
   return (
     <>
@@ -48,21 +52,19 @@ function CommandOutput({ id }: { id: string }) {
         data-exit={command.exitCode ?? ''}
       >
         {commandStatus(command)}
-        {command.helper && <span>Helper</span>}
+        {command.helper && <span>{uiText('common.helper')}</span>}
       </p>
-      <pre className="workspace-command-code" tabIndex={0} aria-label="Command">
+      <pre className="workspace-command-code" tabIndex={0} aria-label={uiText('common.command')}>
         <code>{command.command}</code>
       </pre>
-      <h3 className="workspace-command-output-title">Saved output</h3>
+      <h3 className="workspace-command-output-title">{uiText('common.saved_3')}</h3>
       {command.output ? (
         <pre className="workspace-command-output" tabIndex={0}>
           {command.output}
         </pre>
       ) : (
         <p className="workspace-command-empty">
-          {command.state === 'running'
-            ? 'Output is saved when the command ends.'
-            : 'No output was recorded.'}
+          {command.state === 'running' ? uiText('chat.output') : uiText('chat.no_3')}
         </p>
       )}
     </>
@@ -70,6 +72,7 @@ function CommandOutput({ id }: { id: string }) {
 }
 
 export function WorkspaceCommandDialog({ id, onClose }: { id: string; onClose(): void }) {
+  useInterfaceLanguage();
   const opener = useRef(document.activeElement);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -82,8 +85,8 @@ export function WorkspaceCommandDialog({ id, onClose }: { id: string; onClose():
             : true
         }
       >
-        <DialogTitle>Workspace command</DialogTitle>
-        <DialogDescription>Commands run in Nod's isolated workspace.</DialogDescription>
+        <DialogTitle>{uiText('common.workspace_2')}</DialogTitle>
+        <DialogDescription>{uiText('chat.commands')}</DialogDescription>
         <CommandOutput id={id} />
       </DialogContent>
     </Dialog>

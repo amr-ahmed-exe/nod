@@ -5,6 +5,7 @@
 #![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 mod api;
+mod chatgpt;
 mod claude_cli;
 mod database;
 mod db;
@@ -13,12 +14,16 @@ mod llm;
 mod model_facts;
 mod model_stream;
 mod multipart;
+mod opencode;
+#[cfg(feature = "desktop")]
+mod phone;
 mod prices;
 mod rate_gate;
 mod realtime_speech;
 #[allow(clippy::result_large_err)]
 mod runtime;
 mod server;
+mod sign_in_page;
 mod speech;
 mod speech_local;
 #[cfg(test)]
@@ -175,6 +180,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(runtime::chrome::host::run(&origin));
     }
     let opts = parse_cli_options().map_err(std::io::Error::other)?;
+    rate_gate::start_clock();
     #[cfg(feature = "desktop")]
     if !opts.headless {
         return desktop_app::run_desktop(&opts).inspect_err(|error| {
@@ -220,6 +226,7 @@ mod desktop_app {
         WindowAction(WindowCommand),
         SetDarkChrome(bool),
         ShowWindow,
+        NotifyReply(String),
         TrayCheckUpdates,
         TrayRestartToUpdate,
         QuitApp,
@@ -599,15 +606,31 @@ mod desktop_app {
             attach_window_icon(hwnd);
         }
 
-        let initial_path = if server.runtime.is_ready()
-            || server.runtime.set_up_before()
-            || std::env::var_os("NOD_START_ON_MAIN").is_some()
-        {
+        let first_run = !api::onboarding_completed(&server.store);
+        let welcomed = first_run
+            && server
+                .runtime
+                .get_settings()
+                .pointer("/welcome/continued")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        let initial_path = if std::env::var_os("NOD_START_ON_MAIN").is_some() {
+            "/"
+        } else if welcomed {
+            "/onboarding?welcome=complete"
+        } else if first_run {
+            "/setup.html?firstSetup=true"
+        } else if server.runtime.is_ready() || server.runtime.set_up_before() {
             "/"
         } else {
             "/setup.html"
         };
-        let in_setup_view = Arc::new(AtomicBool::new(initial_path == "/setup.html"));
+        let in_setup_view = Arc::new(AtomicBool::new(initial_path.starts_with("/setup.html")));
+        let behind_page = Arc::new(AtomicBool::new(
+            !server.runtime.is_ready()
+                && (initial_path == "/onboarding?welcome=complete"
+                    || (initial_path == "/" && server.runtime.set_up_before())),
+        ));
         let initial_url = server.bootstrap_url(initial_path);
 
         let init_script = build_init_script(&server.origin, &server.auth_token)?;
@@ -618,6 +641,7 @@ mod desktop_app {
         let ipc_updater = Arc::clone(&updater);
         let ipc_owner = server.owner_id.clone();
         let ipc_setup_flag = Arc::clone(&in_setup_view);
+        let ipc_behind_flag = Arc::clone(&behind_page);
         let ipc_proxy = proxy.clone();
         let ipc_origin = server.origin.clone();
 
@@ -700,6 +724,7 @@ mod desktop_app {
                 let upd = Arc::clone(&ipc_updater);
                 let owner = ipc_owner.clone();
                 let setup_flag = Arc::clone(&ipc_setup_flag);
+                let behind_flag = Arc::clone(&ipc_behind_flag);
                 let proxy = ipc_proxy.clone();
                 let origin = ipc_origin.clone();
 
@@ -713,6 +738,7 @@ mod desktop_app {
                         &upd,
                         &owner,
                         &setup_flag,
+                        &behind_flag,
                         &proxy,
                         &origin,
                     );
@@ -742,7 +768,7 @@ mod desktop_app {
         let loop_proxy = proxy.clone();
         let main_origin = server.origin.clone();
         let loop_setup_flag = Arc::clone(&in_setup_view);
-        let mut starting_behind_chat = initial_path == "/" && server.runtime.set_up_before();
+        let loop_behind_flag = Arc::clone(&behind_page);
 
         event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -801,6 +827,16 @@ mod desktop_app {
                 window.set_minimized(false);
                 window.set_visible(true);
                 window.set_focus();
+            }
+            Event::UserEvent(BridgeEvent::NotifyReply(body)) => {
+                let preferences = shutdown_runtime.get_preferences();
+                let on = |key: &str| preferences.get(key).and_then(Value::as_bool).unwrap_or(false);
+                if let Some(tray) = loop_tray.as_ref()
+                    && (!window.is_focused() || window.is_minimized() || !window.is_visible())
+                    && on("notifications")
+                {
+                    tray.show_notification("Nod", &body, on("notificationSound"));
+                }
             }
             Event::UserEvent(BridgeEvent::TrayCheckUpdates) => {
                 loop_updater.trigger_check(true);
@@ -870,9 +906,9 @@ mod desktop_app {
                 {
                     let _ = webview.load_url(&format!("{main_origin}/"));
                 }
-                if channel == "nod:status" && starting_behind_chat {
+                if channel == "nod:status" && loop_behind_flag.load(Ordering::SeqCst) {
                     let failed = payload.get("phase").and_then(Value::as_str) == Some("error");
-                    starting_behind_chat = !ready_now && !failed;
+                    loop_behind_flag.store(!ready_now && !failed, Ordering::SeqCst);
                     if failed {
                         loop_setup_flag.store(true, Ordering::SeqCst);
                         let _ = webview.load_url(&format!("{main_origin}/setup.html"));
@@ -897,6 +933,7 @@ mod desktop_app {
         updater: &Arc<updater::UpdateManager>,
         owner: &str,
         in_setup_view: &Arc<AtomicBool>,
+        behind_page: &Arc<AtomicBool>,
         proxy: &tao::event_loop::EventLoopProxy<BridgeEvent>,
         origin: &str,
     ) -> Result<Value, String> {
@@ -918,6 +955,31 @@ mod desktop_app {
                 rt.warmup();
                 Ok(runtime.status_json())
             }
+            "desktop:begin-onboarding" => {
+                let mut choice = runtime
+                    .get_settings()
+                    .get("welcome")
+                    .cloned()
+                    .filter(Value::is_object)
+                    .unwrap_or_else(|| json!({}));
+                choice["continued"] = json!(true);
+                runtime.save_settings(json!({ "welcome": choice }))?;
+                Arc::clone(runtime).warmup();
+                let status = runtime.status_json();
+                let failed = status.get("phase").and_then(Value::as_str) == Some("error");
+                if !failed {
+                    let ready = status
+                        .get("engineReady")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    in_setup_view.store(false, Ordering::SeqCst);
+                    behind_page.store(!ready, Ordering::SeqCst);
+                    let _ = proxy.send_event(BridgeEvent::Navigate(format!(
+                        "{origin}/onboarding?welcome=complete"
+                    )));
+                }
+                Ok(status)
+            }
             "desktop:prepare" => {
                 let retry = args
                     .first()
@@ -928,6 +990,16 @@ mod desktop_app {
             }
             "desktop:install-wsl" => Ok(runtime.install_wsl().to_json()),
             "desktop:import-runtime" => Ok(runtime.import_runtime(None).to_json()),
+            "desktop:dismiss-runtime-notice" => runtime.dismiss_runtime_notice(),
+            "desktop:check-image-update" | "desktop:update-images"
+                if api::computer_in_use(store) =>
+            {
+                Ok(json!({ "inUse": true }))
+            }
+            "desktop:check-image-update" => runtime
+                .image_update_download_bytes()
+                .map(|bytes| json!({ "downloadBytes": bytes })),
+            "desktop:update-images" => Ok(runtime.preload_update_images().to_json()),
             "desktop:reset-computer" => {
                 if !windows::confirm(
                     "Reset private computer",
@@ -1046,12 +1118,6 @@ mod desktop_app {
             }
             "desktop:complete-preferences" => {
                 let _ = runtime.save_settings(json!({ "onboardingPreferenceStep": "complete" }))?;
-                let mut session = api::session_state(store);
-                if let Some(obj) = session.as_object_mut() {
-                    obj.insert("onboardingCompleted".to_string(), json!(true));
-                }
-                store.set_setting("session", &session);
-                live.notify("session");
                 Ok(json!({ "preferenceStep": "complete" }))
             }
             "desktop:reconcile-setup" => {
@@ -1087,6 +1153,19 @@ mod desktop_app {
             }
             "desktop:window-close" => {
                 let _ = proxy.send_event(BridgeEvent::WindowAction(WindowCommand::Close));
+                Ok(json!({ "ok": true }))
+            }
+            "desktop:notify-reply" => {
+                let body: String = args
+                    .first()
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .take(200)
+                    .collect();
+                if !body.is_empty() {
+                    let _ = proxy.send_event(BridgeEvent::NotifyReply(body));
+                }
                 Ok(json!({ "ok": true }))
             }
             "desktop:window-drag" => {
@@ -1327,10 +1406,14 @@ mod desktop_app {
     restartUpdate: function() {{ return invoke('desktop:update-restart', []); }},
     prepare: function(options) {{ return invoke('desktop:prepare', [options || {{}}]); }},
     warmup: function() {{ return invoke('desktop:warmup', []); }},
+    beginOnboarding: function() {{ return invoke('desktop:begin-onboarding', []); }},
     installWsl: function() {{ return invoke('desktop:install-wsl', []); }},
     importRuntime: function() {{ return invoke('desktop:import-runtime', []); }},
     chooseComputerDirectory: function() {{ return invoke('desktop:choose-computer-directory', []); }},
     resetComputer: function() {{ return invoke('desktop:reset-computer', []); }},
+    dismissRuntimeNotice: function() {{ return invoke('desktop:dismiss-runtime-notice', []); }},
+    checkImageUpdate: function() {{ return invoke('desktop:check-image-update', []); }},
+    updateImages: function() {{ return invoke('desktop:update-images', []); }},
     showStartupLog: function() {{ return invoke('desktop:show-startup-log', []); }},
     getSettings: function() {{ return invoke('desktop:get-settings', []); }},
     saveSettings: function(input) {{ return invoke('desktop:save-settings', [input || {{}}]); }},
@@ -1357,6 +1440,7 @@ mod desktop_app {
     toggleMaximizeWindow: function() {{ return invoke('desktop:window-toggle-maximize', []); }},
     closeWindow: function() {{ return invoke('desktop:window-close', []); }},
     dragWindow: function() {{ return invoke('desktop:window-drag', []); }},
+    notifyReply: function(body) {{ return invoke('desktop:notify-reply', [body]); }},
     dragResizeWindow: function(direction) {{ return invoke('desktop:window-resize', [direction || '']); }},
     getWindowState: function() {{ return invoke('desktop:window-state', []); }},
     onWindowState: function(fn) {{ return subscribe('nod:window-state', fn); }},

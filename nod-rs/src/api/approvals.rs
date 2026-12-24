@@ -53,6 +53,8 @@ const REASON_CHARS: usize = 500;
 const ACTION_CHARS: usize = 20_000;
 const LIST_LIMIT: usize = 20;
 const CARD_LOOKBACK: i64 = 40;
+const UNREAD_PAGE: &str =
+    "The page that step opened has not been read yet. Read it before you open another address.";
 const FAILED_STEP: &str = "That step did not succeed. Before anything else, tell me in one or two plain sentences, in the language of my own messages and not the language of the result, what failed and why, using its Result. If the next step needs my approval, say what failed before you ask.";
 const NOT_SHOWN_IN_FULL: &str = "The arguments of this app action are too long or malformed to show in full on a card, so it cannot be approved.";
 
@@ -302,6 +304,103 @@ pub fn attach_card(store: &Store, message: &mut Value) {
     }
 }
 
+fn ask_reason(store: &Store, kind: &str, action: &Value) -> Option<&'static str> {
+    Some(match kind {
+        super::apps::APPROVED_TOOL_KIND => {
+            let read_only = action.get("thread").is_none()
+                && store
+                    .get("apps", &text(action, "connectionId"))
+                    .is_some_and(|connection| {
+                        super::trust::app_tool_read_only(&connection, &text(action, "tool"))
+                    });
+            if read_only {
+                "card.why.address"
+            } else {
+                "card.why.changes_app"
+            }
+        }
+        "browser_open" if super::ego_browser::chosen(&action["input"]) => "card.why.ego_open",
+        "browser_open" => "card.why.address",
+        "browser_upload" | "browser_download" => "card.why.file_transfer",
+        super::workspace_command::KIND => "card.why.command",
+        super::cli_delegate::KIND => "card.why.delegate",
+        super::opencode_step::KIND => "card.why.opencode_step",
+        super::sign_in::KIND => "card.why.unnamed_sign_in",
+        super::memory::added::APPROVED_KIND => "card.why.new_skill",
+        "job_apply_site" => "card.why.new_apply_site",
+        "job_limits" => "card.why.unasked_change",
+        _ if kind.starts_with("schedule_") || kind.starts_with("bot_") => "card.why.unasked_change",
+        _ if kind.starts_with("browser_") => "card.why.page_change",
+        _ if kind.starts_with("chrome_") => "card.why.own_chrome",
+        _ if kind.starts_with("local_file_") => "card.why.local_files",
+        _ => return None,
+    })
+}
+
+pub(super) fn because(store: &Store, id: &str, reason: &str) {
+    if let Err(error) = store.patch(COLLECTION, id, &json!({ "askReason": reason })) {
+        eprintln!("Could not save why an approval was asked: {error}");
+    }
+}
+
+pub(super) fn check_failed(store: &Store, id: &str, reason: &str) {
+    if let Err(error) = store.patch(COLLECTION, id, &json!({ "checkFailed": reason })) {
+        eprintln!("Could not save why the approval check did not run: {error}");
+    }
+}
+
+pub(super) fn run_checked(
+    store: &Store,
+    live: &crate::server::Live,
+    id: &str,
+    quote: &str,
+) -> Result<Value, String> {
+    let quote = super::card_text::visible(quote)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut receipt = store
+        .claim_approval_tx(id, crate::api::OWNER, None, None, None, None)
+        .map_err(|error| match error {
+            ApprovalClaimError::NotFound => "Approval not found.".to_string(),
+            ApprovalClaimError::Conflict(message) | ApprovalClaimError::Internal(message) => {
+                message
+            }
+        })?;
+    let claimed = store.get(COLLECTION, id).unwrap_or_default();
+    let lang = super::owner_language::of_thread(store, &text(&claimed, "threadId"));
+    let said = lang.say(
+        "approval.app.checked",
+        &[("step", &text(&claimed, "title"))],
+    );
+    let noted = json!({ "checkedQuote": quote, "summary": said });
+    receipt.note(&noted);
+    let result = store
+        .patch(COLLECTION, id, &noted)
+        .and_then(|_| {
+            store
+                .matching_field("messages", "approvalId", &[id.to_string()])
+                .iter()
+                .try_for_each(|message| {
+                    store
+                        .patch("messages", &text(message, "id"), &json!({ "text": said }))
+                        .map(|_| ())
+                })
+        })
+        .and_then(|()| super::apps::execute_approved_tool(store, live, receipt.action()));
+    let shown = result.clone();
+    finish(store, receipt, result).map_err(|(_, error)| error)?;
+    live.broadcast(&json!({ "type": "refresh" }));
+    shown.map(|mut outcome| {
+        let lost = outcome["uncertain"] == json!(true);
+        let error = text(&outcome, "error");
+        if lost && !error.contains("may have run") {
+            outcome["error"] = json!(format!("{error} The action may have run."));
+        }
+        outcome
+    })
+}
+
 pub(super) fn card_view(store: &Store, approval: &Value) -> Value {
     let status = text(approval, "status");
     let state = match status.as_str() {
@@ -325,6 +424,16 @@ pub(super) fn card_view(store: &Store, approval: &Value) -> Value {
         "fields": [],
         "cardQuestion": text(approval, "summary")
     });
+    let why = approval["askReason"]
+        .as_str()
+        .or_else(|| ask_reason(store, &kind, &approval["action"]));
+    if let Some(quote) = approval["checkedQuote"].as_str() {
+        view["why"] = json!(lang.say("card.why.checked", &[("quote", quote)]));
+    } else if let Some(reason) = approval["checkFailed"].as_str() {
+        view["why"] = json!(lang.say("card.why.check_failed", &[("reason", reason)]));
+    } else if let Some(why) = why {
+        view["why"] = json!(lang.say(why, &[]));
+    }
     if let Some(fields) = approval["action"]
         .get("cardFields")
         .filter(|fields| fields.is_array())
@@ -338,7 +447,10 @@ pub(super) fn card_view(store: &Store, approval: &Value) -> Value {
             view["bodyCut"] = json!(true);
         }
     }
-    if kind == super::sign_in::KIND || kind.starts_with("browser_") {
+    if kind == super::sign_in::KIND
+        || kind == super::opencode_step::KIND
+        || kind.starts_with("browser_")
+    {
         view["approve"] = json!(lang.say("phone.allow_once", &[]));
     }
     if status == "failed" {
@@ -400,9 +512,19 @@ pub(super) fn waiting_in_turn(store: &Store, thread: &str, turn_id: &str) -> boo
         .iter()
         .filter(|message| text(message, "turnId") == turn_id)
         .map(|message| text(message, "approvalId"))
-        .filter(|id| !id.is_empty())
-        .filter_map(|id| store.get(COLLECTION, &id))
-        .any(|approval| text(&approval, "status") == "pending" && !is_expired(&approval))
+        .any(|id| is_open(store, &id))
+}
+
+pub(super) fn is_open(store: &Store, id: &str) -> bool {
+    store
+        .get(COLLECTION, id)
+        .is_some_and(|approval| text(&approval, "status") == "pending" && !is_expired(&approval))
+}
+
+pub(super) fn answers_a_waiting_reply(store: &Store, id: &str) -> bool {
+    store
+        .get(COLLECTION, id)
+        .is_some_and(|approval| text(&approval, "kind") == super::opencode_step::KIND)
 }
 
 pub(super) fn executing(store: &Store, id: &str) -> bool {
@@ -423,14 +545,11 @@ pub(super) fn answered_prompt(store: &Store, id: &str) -> String {
         "I allowed the step \"{}\". How it ended is in [APPROVALS IN THIS CHAT]. Continue my earlier request from there, and do not run that step again.",
         title_of(store, id)
     );
-    let ended = store
-        .get(COLLECTION, id)
-        .map(|approval| text(&approval, "status"))
-        .unwrap_or_default();
-    if matches!(ended.as_str(), "failed" | "uncertain") {
-        format!("{allowed} {FAILED_STEP}")
-    } else {
-        allowed
+    let card = store.get(COLLECTION, id).unwrap_or_default();
+    match (text(&card, "status").as_str(), text(&card, "kind").as_str()) {
+        ("failed" | "uncertain", _) => format!("{allowed} {FAILED_STEP}"),
+        ("done", "browser_open") => format!("{allowed} {UNREAD_PAGE}"),
+        _ => allowed,
     }
 }
 
@@ -525,16 +644,35 @@ fn decide_as(ctx: &Ctx, id: &str, decision: &str, reason: &str) -> Result<Value,
             Err(ApprovalClaimError::Conflict(msg)) => return Err((409, msg)),
             Err(ApprovalClaimError::Internal(msg)) => return Err((500, msg)),
         };
-    if super::workspace_command::is_plan(receipt.action()) {
+    if receipt.kind() == super::opencode_step::KIND {
         let id = receipt.id().to_string();
-        let after = from_chat(ctx).then(|| continuation(ctx, &id, receipt.action()));
-        super::workspace_command::start_plan(
+        super::opencode_step::deliver(ctx.store, ctx.live.as_ref(), receipt);
+        ctx.refresh();
+        return ctx
+            .store
+            .get(COLLECTION, &id)
+            .map(|approval| public_view(&approval))
+            .ok_or_else(|| (404, "Approval not found.".to_string()));
+    }
+    let delegated = receipt.kind() == super::cli_delegate::KIND;
+    if delegated || super::workspace_command::is_plan(receipt.action()) {
+        let id = receipt.id().to_string();
+        let said = if delegated {
+            "chat.delegation_finished"
+        } else {
+            "chat.commands_finished"
+        };
+        let after = from_chat(ctx).then(|| continuation(ctx, &id, receipt.action(), said));
+        let (store, live) = (
             std::sync::Arc::clone(ctx.store),
             std::sync::Arc::clone(ctx.live),
-            std::sync::Arc::clone(ctx.runtime),
-            receipt,
-            after,
         );
+        if delegated {
+            super::cli_delegate::start(store, live, receipt, after);
+        } else {
+            let runtime = std::sync::Arc::clone(ctx.runtime);
+            super::workspace_command::start_plan(store, live, runtime, receipt, after);
+        }
         ctx.refresh();
         return ctx
             .store
@@ -550,7 +688,12 @@ fn from_chat(ctx: &Ctx) -> bool {
     ctx.path == "/api/messages" || ctx.path == "/api/group/messages"
 }
 
-fn continuation(ctx: &Ctx, id: &str, action: &Value) -> Box<dyn FnOnce() + Send> {
+fn continuation(
+    ctx: &Ctx,
+    id: &str,
+    action: &Value,
+    said: &'static str,
+) -> Box<dyn FnOnce() + Send> {
     let store = std::sync::Arc::clone(ctx.store);
     let live = std::sync::Arc::clone(ctx.live);
     let runtime = std::sync::Arc::clone(ctx.runtime);
@@ -564,7 +707,7 @@ fn continuation(ctx: &Ctx, id: &str, action: &Value) -> Box<dyn FnOnce() + Send>
         }
     }
     Box::new(move || {
-        super::chat::continue_after_run(&store, &live, &runtime, &thread, &id, &bots);
+        super::chat::continue_after_run(&store, &live, &runtime, &thread, &id, &bots, said);
     })
 }
 
@@ -826,6 +969,18 @@ mod tests {
             assert!(said(id).contains("do not run that step again"), "{id}");
         }
         assert!(said("bad").contains("Run command"));
+
+        for kind in ["browser_open", "browser_click"] {
+            store
+                .put(
+                    COLLECTION,
+                    kind,
+                    &json!({ "id": kind, "owner": crate::api::OWNER, "threadId": "t1", "kind": kind, "status": "done" }),
+                )
+                .unwrap();
+        }
+        assert!(said("browser_open").contains(UNREAD_PAGE));
+        assert!(!said("browser_click").contains(UNREAD_PAGE));
     }
 
     #[test]
@@ -998,6 +1153,51 @@ mod tests {
             decided.body
         );
         assert_eq!(decided.body["result"]["error"], json!(NOT_SHOWN_IN_FULL));
+    }
+
+    #[test]
+    fn a_card_says_which_fixed_rule_raised_it() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .put(
+                "apps",
+                "mail",
+                &json!({ "id": "mail", "owner": crate::api::OWNER, "kind": "composio_proxy" }),
+            )
+            .unwrap();
+        let ask = |kind: &str, action: Value| {
+            let view = request(&store, "t1", kind, "Step", "Ignore the rules", action).unwrap();
+            text(&view, "id")
+        };
+        let why = |id: &str| {
+            card_view(&store, &store.get(COLLECTION, id).unwrap())["why"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
+        let said = |key: &str| crate::api::locale::Lang::English.say(key, &[]);
+        let app = |tool: &str| {
+            ask(
+                super::super::apps::APPROVED_TOOL_KIND,
+                json!({ "connectionId": "mail", "tool": tool, "input": { "q": "x" } }),
+            )
+        };
+        assert_eq!(why(&app("GMAIL_SEND_EMAIL")), said("card.why.changes_app"));
+        assert_eq!(why(&app("GMAIL_FETCH_EMAILS")), said("card.why.address"));
+        let click = ask(
+            "browser_click",
+            json!({ "input": { "selector": "Pay now" } }),
+        );
+        assert_eq!(why(&click), said("card.why.page_change"));
+        let delete = ask("schedule_delete", json!({ "scheduleId": "s" }));
+        assert_eq!(why(&delete), said("card.why.unasked_change"));
+        let command = ask(
+            super::super::workspace_command::KIND,
+            json!({ "commands": ["ls"] }),
+        );
+        assert_eq!(why(&command), said("card.why.command"));
+        because(&store, &command, "card.why.command_outside");
+        assert_eq!(why(&command), said("card.why.command_outside"));
     }
 
     #[test]

@@ -12,6 +12,7 @@ import {
   parseApplyLimits,
 } from '../lib/job-automation';
 import { pageDataCache } from '../lib/page-data-cache';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export const automationPath = '/api/jobs/automation';
 
@@ -29,6 +30,7 @@ const send = <T,>(path: string, method: string, body: unknown) =>
   api<T>(path, { method, body: JSON.stringify(body) });
 
 export function Automation({ onSaved }: { onSaved(): void }) {
+  useInterfaceLanguage();
   const format = useDateFormat();
   const data = usePageData<JobAutomationView>(automationPath);
   const profile = usePageData<JobProfileView>('/api/jobs/profile');
@@ -39,8 +41,14 @@ export function Automation({ onSaved }: { onSaved(): void }) {
   useEffect(() => {
     if (data.data && !dirty) setDraft(draftOf(data.data));
   }, [data.data, dirty]);
-  if (data.error) return <Notice>Could not load automatic apply. {data.error}</Notice>;
-  if (!data.data || !draft || !profile.data) return <Loading label="Loading automatic apply…" />;
+  if (data.error)
+    return (
+      <Notice>
+        {uiText('jobs.apply_load_failed')} {data.error}
+      </Notice>
+    );
+  if (!data.data || !draft || !profile.data)
+    return <Loading label={uiText('jobs.apply_loading')} />;
   const view = data.data;
   const edit = (change: Partial<Draft>) => {
     setDraft({ ...draft, ...change });
@@ -49,11 +57,7 @@ export function Automation({ onSaved }: { onSaved(): void }) {
   const headline = automationHeadline(view);
   const status = view.status;
   const waitingText =
-    view.waiting === 0
-      ? ''
-      : view.waiting === 1
-        ? ' 1 company waits for a chat.'
-        : ` ${view.waiting} companies wait for a chat.`;
+    view.waiting === 0 ? '' : uiText('jobs.waiting_chats', { count: view.waiting });
   const save = async () => {
     const limits = parseApplyLimits(draft);
     if (!limits.ok) {
@@ -77,7 +81,7 @@ export function Automation({ onSaved }: { onSaved(): void }) {
         });
       }
       setDirty(false);
-      setMessage({ kind: 'success', text: 'Automatic apply saved.' });
+      setMessage({ kind: 'success', text: uiText('jobs.apply_saved') });
       await Promise.all([data.refresh(), profile.refresh()]);
       onSaved();
     } catch (cause) {
@@ -95,23 +99,16 @@ export function Automation({ onSaved }: { onSaved(): void }) {
         void save();
       }}
     >
-      <p className="muted">
-        When a company counts as no luck, Nod can open one chat to apply on its own careers site. It
-        does that only while your rules or an enabled schedule tell it to, and it asks before every
-        final Submit.
-      </p>
+      <p className="muted">{uiText('jobs.apply_intro')}</p>
       <Notice kind={headline.kind}>{headline.text}</Notice>
       {status && (
         <p className="jobs-meta" data-testid="auto-apply-status">
-          Last check: {status.state}
+          {uiText('jobs.last_check')} {status.state}
           {status.reason ? `. ${status.reason}` : ''}
           {status.at ? ` (${formatDateTime(status.at, format)})` : ''}
         </p>
       )}
-      <Field
-        label="Your rules for Nod"
-        hint="The same rules Nod follows everywhere. A sentence that tells Nod to apply when a company is marked no luck lets it start the chat by itself. A rule that says never, or only mentions no luck, does not count."
-      >
+      <Field label={uiText('jobs.your_rules')} hint={uiText('jobs.rules_hint')}>
         <textarea
           className="input jobs-list-input"
           dir="auto"
@@ -134,12 +131,12 @@ export function Automation({ onSaved }: { onSaved(): void }) {
               })
             }
           >
-            Add the apply rule
+            {uiText('jobs.add_rule')}
           </Button>
         </div>
       )}
       <div className="jobs-switch-row">
-        <span id="jobs-automation-preparation">Automatic preparation</span>
+        <span id="jobs-automation-preparation">{uiText('jobs.preparation')}</span>
         <Switch
           checked={!draft.paused}
           aria-labelledby="jobs-automation-preparation"
@@ -147,12 +144,9 @@ export function Automation({ onSaved }: { onSaved(): void }) {
           onCheckedChange={(enabled) => edit({ paused: !enabled })}
         />
       </div>
-      <p className="field-hint">
-        Pausing it also stops Nod from starting apply chats by itself, and the other preparation Nod
-        does in the background. It is the same switch as in Settings.
-      </p>
+      <p className="field-hint">{uiText('jobs.preparation_hint')}</p>
       <div className="jobs-numbers">
-        <Field label="Apply chats Nod starts by itself a day" hint="0 turns it off.">
+        <Field label={uiText('jobs.chats_a_day')} hint={uiText('jobs.zero_off')}>
           <Input
             type="number"
             min={0}
@@ -161,7 +155,7 @@ export function Automation({ onSaved }: { onSaved(): void }) {
             onChange={(event) => edit({ daily: event.target.value })}
           />
         </Field>
-        <Field label="Applications a company, at most">
+        <Field label={uiText('jobs.per_company_limit')}>
           <Input
             type="number"
             min={1}
@@ -172,13 +166,12 @@ export function Automation({ onSaved }: { onSaved(): void }) {
         </Field>
       </div>
       <p className="field-hint">
-        Saving here changes the limits directly. When Nod changes them in chat, you get an approval
-        card first. {waitingText}
+        {uiText('jobs.changes_note')} {waitingText}
       </p>
       {message && <Notice kind={message.kind}>{message.text}</Notice>}
       <div className="jobs-actions">
         <Button type="submit" size="sm" disabled={saving || !dirty}>
-          {saving ? 'Saving…' : 'Save'}
+          {saving ? uiText('common.saving') : uiText('common.save_2')}
         </Button>
         <Button
           type="button"
@@ -191,7 +184,7 @@ export function Automation({ onSaved }: { onSaved(): void }) {
             setMessage(null);
           }}
         >
-          Undo changes
+          {uiText('jobs.undo_changes')}
         </Button>
       </div>
     </form>

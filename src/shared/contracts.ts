@@ -101,6 +101,7 @@ export interface MessageApproval {
   body?: string;
   bodyCut?: true;
   cardQuestion?: string;
+  why?: string;
 }
 export interface SubmitMessageResponse {
   threadId: string;
@@ -339,6 +340,7 @@ export interface CurrentBrowser {
 }
 export type TaskStatus =
   'queued' | 'working' | 'needs_you' | 'waiting' | 'scheduled' | 'failed' | 'done' | 'cancelled';
+export type TaskCancelReason = 'owner_stopped' | 'nod_stopped' | 'bot_removed';
 export interface TaskWait {
   who: string;
   via: string;
@@ -366,6 +368,7 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
   closedAt: string | null;
+  cancelReason?: TaskCancelReason | null;
   archivedAt?: string;
   unread?: number;
   messageId?: string | null;
@@ -449,6 +452,11 @@ export interface ScheduleRun {
   quiet?: boolean;
   seen?: string | null;
   costUsd?: number | null;
+  delivery?: {
+    target: 'web' | 'telegram' | 'whatsapp';
+    result: 'sent' | 'blocked' | 'not_routed' | 'waiting' | 'not_confirmed';
+    reason: string | null;
+  } | null;
 }
 export interface ScheduleHistory {
   runs: ScheduleRun[];
@@ -471,6 +479,8 @@ export interface Preferences {
   localFilesEnabled: boolean;
   commandsWithoutAsking?: boolean;
   commandsAvailable?: boolean;
+  approvalCheck?: boolean;
+  approvalCheckAvailable?: boolean;
 }
 export type ChannelProvider = 'telegram' | 'whatsapp';
 export interface ChannelLinkStatus {

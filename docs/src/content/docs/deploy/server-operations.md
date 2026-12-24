@@ -107,6 +107,8 @@ A restore returns data to the backup's point in time. It does not undo messages 
 
 4. Open Nod, confirm its history and files, and check channel status.
 
+An update from 0.4.9 to 0.5.0 adds a `scripts` container. `compose.yaml`, `docker-proxy.mjs` and the `browser_run_sandbox.js` file they mount change together, and the images must be rebuilt, so update the whole checkout with the steps above rather than single files. Keep your `.env`; it needs no new setting. With the bundled HTTPS, add `--profile https` to both `docker compose` commands.
+
 The images build from the checked-out source and report its version. A server never downloads its own updates. Pin a release or commit so you can identify what runs on the server. The setup command preserves your existing `.env`.
 
 Database migrations run when Nod starts. Don't point an older application version at an already upgraded database. To roll back, restore the pre-update backup into a fresh installation using its recorded revision.

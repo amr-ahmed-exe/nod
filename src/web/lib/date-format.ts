@@ -6,6 +6,7 @@ import {
   localeRegion,
   regionTimeZones,
 } from '../../shared/date-locale';
+import { currentInterfaceLanguage, subscribeLanguage } from './chat-language';
 
 export interface DateFormat {
   locale: string;
@@ -79,12 +80,30 @@ function validTimeZone(value: string | null | undefined) {
   }
 }
 
-let current: DateFormat = {
+function localized(format: DateFormat): DateFormat {
+  return currentInterfaceLanguage() === 'ar' ? { ...format, locale: 'ar-EG-u-nu-latn' } : format;
+}
+
+let base: DateFormat = {
   locale: savedFormattingLocale(null),
   hourCycle: 'auto',
   timeZone: validTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone) ?? 'UTC',
 };
+let current = localized(base);
 const listeners = new Set<() => void>();
+
+function show(next: DateFormat) {
+  if (
+    next.locale === current.locale &&
+    next.hourCycle === current.hourCycle &&
+    next.timeZone === current.timeZone
+  )
+    return;
+  current = next;
+  for (const listener of listeners) listener();
+}
+
+subscribeLanguage(() => show(localized(base)));
 
 function browserTimeZone() {
   return validTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone) ?? current.timeZone;
@@ -115,6 +134,12 @@ export function* resolveBrowserRegion() {
 export function dateFormatFrom(
   preferences: Pick<Preferences, 'locale' | 'hourCycle' | 'timeZone'>,
 ): DateFormat {
+  return localized(preferredFormat(preferences));
+}
+
+function preferredFormat(
+  preferences: Pick<Preferences, 'locale' | 'hourCycle' | 'timeZone'>,
+): DateFormat {
   return {
     locale: savedFormattingLocale(preferences.locale),
     hourCycle: preferences.hourCycle ?? 'auto',
@@ -127,15 +152,8 @@ export function browserDateFormat(format: DateFormat, timeZone = browserTimeZone
 }
 
 export function setDateFormat(preferences: Pick<Preferences, 'locale' | 'hourCycle' | 'timeZone'>) {
-  const next = dateFormatFrom(preferences);
-  if (
-    next.locale === current.locale &&
-    next.hourCycle === current.hourCycle &&
-    next.timeZone === current.timeZone
-  )
-    return;
-  current = next;
-  for (const listener of listeners) listener();
+  base = preferredFormat(preferences);
+  show(localized(base));
 }
 
 function subscribe(listener: () => void) {

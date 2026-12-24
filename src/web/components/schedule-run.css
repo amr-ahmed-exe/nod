@@ -19,8 +19,8 @@
   content: '';
   position: absolute;
   top: 5px;
-  left: 14px;
-  right: 2px;
+  inset-inline-start: 14px;
+  inset-inline-end: 2px;
   height: 2px;
   border-radius: 1px;
   background: var(--color-border-secondary);
@@ -55,7 +55,7 @@
   font-size: 12px;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
-  padding-right: 6px;
+  padding-inline-end: 6px;
 }
 [data-state='failed'] > .schedule-run-time {
   color: var(--error);

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from
 import { NodGlyph, prefersReducedMotion } from '../../components/motion';
 import { Button } from '../../components/ui';
 import { clsx as cn } from 'clsx';
+import { useOnboardingText } from './text';
 
 export type RevealStep = { wait?: number; typing?: number };
 
@@ -71,12 +72,13 @@ export function Bubble({ className, ...props }: HTMLAttributes<HTMLDivElement>) 
 }
 
 function Typing({ on = true }: { on?: boolean }) {
+  const t = useOnboardingText();
   return (
     <div
       className="ob-bubble ob-typing"
       data-on={on}
       role={on ? 'status' : undefined}
-      aria-label={on ? 'Nod is typing' : undefined}
+      aria-label={on ? t('typing') : undefined}
       aria-hidden={!on}
     >
       <span />
@@ -171,11 +173,11 @@ export function Messages({
 export function Footer({
   show = true,
   onBack,
-  backLabel = 'Back',
+  backLabel,
   onSkip,
-  skipLabel = 'Skip for now',
+  skipLabel,
   onNext,
-  nextLabel = 'Continue',
+  nextLabel,
   nextDisabled = false,
   busy = false,
   summary,
@@ -191,23 +193,24 @@ export function Footer({
   busy?: boolean;
   summary?: ReactNode;
 }) {
+  const t = useOnboardingText();
   return (
     <div className="ob-footer">
       {onBack && (
         <Button variant="ghost" onClick={onBack} disabled={busy}>
-          {backLabel}
+          {backLabel ?? t('back')}
         </Button>
       )}
       <div className="ob-footer-end">
         {summary && <div className="ob-footer-summary">{summary}</div>}
         {onSkip && (
           <Button variant="ghost" onClick={onSkip} disabled={!show || busy}>
-            {skipLabel}
+            {skipLabel ?? t('skip')}
           </Button>
         )}
         {onNext && (
           <Button className="ob-next" onClick={onNext} disabled={!show || nextDisabled || busy}>
-            {nextLabel}
+            {nextLabel ?? t('continue')}
           </Button>
         )}
       </div>

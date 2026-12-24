@@ -1,3 +1,4 @@
+import { uiText } from '../lib/chat-language';
 import type { ReactNode } from 'react';
 import { Slider } from '@base-ui/react/slider';
 
@@ -27,7 +28,7 @@ export default function RecordingSeek({
     >
       <Slider.Control className="recording-preview-seek">
         {children}
-        <Slider.Thumb aria-label="Seek recording" getAriaValueText={() => label} />
+        <Slider.Thumb aria-label={uiText('voice.seek')} getAriaValueText={() => label} />
       </Slider.Control>
     </Slider.Root>
   );

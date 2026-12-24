@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 
@@ -5,11 +6,27 @@ export function createRuntimeProxy({
   socketPath = '/var/run/docker.sock',
   workspace = process.env.WORKSPACE_CONTAINER,
   browser = process.env.BROWSER_CONTAINER,
+  scripts = process.env.SCRIPTS_CONTAINER,
+  scriptSource = process.env.SCRIPTS_SOURCE,
 } = {}) {
   if (!/^nod-workspace-[a-zA-Z0-9_-]+$/.test(workspace || ''))
     throw new Error('A workspace container is required.');
   if (!/^nod-browser-[a-zA-Z0-9_-]+$/.test(browser || ''))
     throw new Error('A browser container is required.');
+  if (scripts && !/^nod-scripts-[a-zA-Z0-9_-]+$/.test(scripts))
+    throw new Error('The scripts container name is invalid.');
+  const script =
+    scripts &&
+    JSON.stringify([
+      'node',
+      '--disable-sigusr1',
+      '--permission',
+      '--disallow-code-generation-from-strings',
+      '--max-old-space-size=64',
+      '-e',
+      readFileSync(scriptSource, 'utf8'),
+    ]);
+  const containers = scripts ? [workspace, browser, scripts] : [workspace, browser];
   const executions = new Map();
   const denied = (response) => response.writeHead(403).end('Runtime operation refused.');
   const handle = async (request, response, source = request) => {
@@ -32,9 +49,9 @@ export function createRuntimeProxy({
       const create = path.match(/^\/containers\/([^/]+)\/exec$/);
       const inspect = path.match(/^\/containers\/([^/]+)\/json$/);
       const execute = path.match(/^\/exec\/([a-f0-9]{64})\/(start|json)$/);
-      if (method === 'GET' && inspect && [workspace, browser].includes(inspect[1])) {
+      if (method === 'GET' && inspect && containers.includes(inspect[1])) {
         inspecting = inspect[1];
-      } else if (method === 'POST' && create && [workspace, browser].includes(create[1])) {
+      } else if (method === 'POST' && create && containers.includes(create[1])) {
         if (executions.size >= 4096) return response.writeHead(503).end();
         body = await readJson(await source);
         const allowed = new Set([
@@ -75,7 +92,14 @@ export function createRuntimeProxy({
           body.Cmd.some((part) => typeof part !== 'string' || part.includes('\0'))
         )
           return denied(response);
-        if (create[1] === browser) {
+        if (create[1] === scripts) {
+          if (
+            body.User !== '65534:65534' ||
+            (body.WorkingDir !== undefined && body.WorkingDir !== '') ||
+            JSON.stringify(body.Cmd) !== script
+          )
+            return denied(response);
+        } else if (create[1] === browser) {
           if (
             body.User !== 'node' ||
             (body.WorkingDir !== undefined && body.WorkingDir !== '') ||

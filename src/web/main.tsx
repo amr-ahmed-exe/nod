@@ -1,4 +1,5 @@
 import { accessReady } from './bootstrap';
+import { interfaceReady } from './lib/chat-language';
 import { configureAnalytics } from './lib/analytics';
 import { sessionStore } from './lib/session';
 import { StrictMode } from 'react';
@@ -58,7 +59,7 @@ function updateAnalytics() {
 sessionStore.subscribe(updateAnalytics);
 updateAnalytics();
 
-void accessReady.finally(() =>
+void Promise.allSettled([accessReady, interfaceReady]).then(() =>
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <AppRoot>{(sessionState) => <App sessionState={sessionState} />}</AppRoot>

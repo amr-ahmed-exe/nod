@@ -148,6 +148,8 @@ const EXPORT_LIMIT: usize = 3;
 const TRASH_LIMIT: usize = 200;
 const LIST_LIMIT: usize = 500;
 const MAX_PATH_CHARS: usize = 4_096;
+const SEARCHED_ENTRIES: usize = 20_000;
+const WINDOWS_METADATA: [&str; 2] = ["desktop.ini", "thumbs.db"];
 const KEEP_OUT_LIMIT: usize = 100;
 const ROOT_NAMES: [&str; 3] = ["Desktop", "Documents", "Downloads"];
 const OUTSIDE_ROOTS: &str = "That path is outside Desktop, Documents and Downloads.";
@@ -299,6 +301,25 @@ pub(super) fn is_secret_name(name: &str) -> bool {
             .any(|suffix| lower.ends_with(&format!(".{suffix}")))
 }
 
+pub(super) fn secret_pathspecs() -> Vec<String> {
+    let excluded = |pattern: String| format!(":(top,exclude,icase,glob)**/{pattern}");
+    SECRET_NAMES
+        .iter()
+        .chain([&".*"])
+        .flat_map(|name| {
+            [
+                excluded((*name).to_string()),
+                excluded(format!("{name}/**")),
+            ]
+        })
+        .chain(
+            SECRET_SUFFIXES
+                .iter()
+                .map(|suffix| excluded(format!("*.{suffix}"))),
+        )
+        .collect()
+}
+
 fn is_binary_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     BINARY_SUFFIXES
@@ -311,7 +332,7 @@ pub(super) fn is_program_name(name: &str) -> bool {
         .is_some_and(|(_, suffix)| PROGRAM_SUFFIXES.contains(&suffix.to_ascii_lowercase().as_str()))
 }
 
-fn is_secret_component(name: &str) -> bool {
+pub(super) fn is_secret_component(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     name.starts_with('.') || SECRET_NAMES.contains(&lower.as_str())
 }
@@ -330,6 +351,175 @@ fn secret_under_root(path: &Path, roots: &[PathBuf]) -> bool {
                     _ => false,
                 })
     })
+}
+
+pub(super) enum ProgramPath {
+    Own,
+    Allowed(String),
+    Outside(String),
+    Refused,
+}
+
+pub(super) fn program_path(store: &crate::db::Store, own: &Path, requested: &str) -> ProgramPath {
+    classify_for_program(
+        &program_roots(store),
+        &closed_to_programs(store),
+        own,
+        requested,
+    )
+}
+
+fn classify_for_program(
+    roots: &[PathBuf],
+    closed: &[PathBuf],
+    own: &Path,
+    requested: &str,
+) -> ProgramPath {
+    let Some(real) = real_target(own, requested) else {
+        return ProgramPath::Refused;
+    };
+    if inside(&real, &canonical_or(own)) {
+        return ProgramPath::Own;
+    }
+    let root = roots.iter().find(|root| inside(&real, root));
+    let below = root.map_or(0, |root| root.components().count());
+    let secret = real.components().skip(below).any(|component| {
+        matches!(component, Component::Normal(name) if name.to_str().is_some_and(is_secret_component))
+    }) || real
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_secret_name);
+    if secret || closed.iter().any(|closed| inside(&real, closed)) {
+        return ProgramPath::Refused;
+    }
+    if root.is_some() {
+        ProgramPath::Allowed(shown_path(&real))
+    } else {
+        ProgramPath::Outside(shown_path(&real))
+    }
+}
+
+fn program_roots(store: &crate::db::Store) -> Vec<PathBuf> {
+    if tool_available(store) {
+        allowed_roots()
+    } else {
+        Vec::new()
+    }
+}
+
+pub(super) fn program_folders(store: &crate::db::Store) -> Vec<String> {
+    program_roots(store)
+        .iter()
+        .map(|root| shown_path(root))
+        .collect()
+}
+
+pub(super) fn program_search(store: &crate::db::Store, folder: &str) -> Option<bool> {
+    search_for_program(&closed_to_programs(store), folder)
+}
+
+fn search_for_program(closed: &[PathBuf], folder: &str) -> Option<bool> {
+    let folder = Path::new(folder).canonicalize().ok()?;
+    if closed.iter().any(|closed| inside(closed, &folder)) {
+        return None;
+    }
+    let mut pending = if folder.is_dir() {
+        vec![folder]
+    } else {
+        Vec::new()
+    };
+    let mut seen = 0;
+    while let Some(next) = pending.pop() {
+        let Ok(entries) = fs::read_dir(next) else {
+            return Some(true);
+        };
+        for entry in entries {
+            seen += 1;
+            let Ok((entry, kind)) =
+                entry.and_then(|entry| entry.file_type().map(|kind| (entry, kind)))
+            else {
+                return Some(true);
+            };
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if seen > SEARCHED_ENTRIES
+                || kind.is_symlink()
+                || (is_secret_name(&name) && !WINDOWS_METADATA.contains(&name.as_str()))
+            {
+                return Some(true);
+            }
+            if kind.is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Some(false)
+}
+
+pub(super) fn closed_to_programs(store: &crate::db::Store) -> Vec<PathBuf> {
+    let home = home_directory().unwrap_or_default();
+    kept_out_paths(store, crate::api::OWNER)
+        .into_iter()
+        .map(|value| canonical_or(&expand_home(&home, &value)))
+        .chain([canonical_or(&store.directory)])
+        .collect()
+}
+
+fn real_target(own: &Path, requested: &str) -> Option<PathBuf> {
+    if requested.is_empty()
+        || requested.starts_with('~')
+        || requested.chars().count() > MAX_PATH_CHARS
+        || requested.contains('\0')
+    {
+        return None;
+    }
+    let path = Path::new(requested);
+    for component in path.components() {
+        match component {
+            Component::ParentDir => return None,
+            Component::Normal(name) => {
+                let name = name.to_str()?;
+                if name.contains(':') || name.ends_with('.') || name.ends_with(' ') {
+                    return None;
+                }
+            }
+            Component::Prefix(prefix) => {
+                if !matches!(
+                    prefix.kind(),
+                    std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+                ) {
+                    return None;
+                }
+            }
+            Component::RootDir | Component::CurDir => {}
+        }
+    }
+    let rooted = path.has_root() || matches!(path.components().next(), Some(Component::Prefix(_)));
+    if rooted && !path.is_absolute() {
+        return None;
+    }
+    let joined = own.join(path);
+    let mut base = joined.as_path();
+    let mut missing = Vec::new();
+    loop {
+        match base.canonicalize() {
+            Ok(real) => {
+                return Some(
+                    missing
+                        .iter()
+                        .rev()
+                        .fold(real, |path: PathBuf, name| path.join(name)),
+                );
+            }
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && fs::symlink_metadata(base).is_err() =>
+            {
+                missing.push(base.file_name()?);
+                base = base.parent()?;
+            }
+            Err(_) => return None,
+        }
+    }
 }
 
 pub(crate) fn home_directory() -> Option<PathBuf> {
@@ -390,7 +580,7 @@ fn canonical_or(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn shown_path(path: &Path) -> String {
+pub(super) fn shown_path(path: &Path) -> String {
     let text = path.to_string_lossy().to_string();
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
@@ -804,6 +994,118 @@ fn argument_string(args: &Value, key: &str) -> String {
 
 fn shown(value: &str) -> String {
     value.chars().take(160).collect()
+}
+
+pub(super) fn working_folder(
+    store: &crate::db::Store,
+    requested: &str,
+    owner_words: &str,
+) -> Result<PathBuf, String> {
+    let home = home_directory().ok_or("Nod could not find your user folder.")?;
+    let roots = if tool_available(store) {
+        allowed_roots()
+    } else {
+        Vec::new()
+    };
+    let keep_out: Vec<PathBuf> = kept_out_paths(store, crate::api::OWNER)
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    checked_working_folder(
+        &roots,
+        &keep_out,
+        &crate::db::data_directory(),
+        &home,
+        requested,
+        owner_words,
+    )
+}
+
+fn checked_working_folder(
+    roots: &[PathBuf],
+    keep_out: &[PathBuf],
+    data: &Path,
+    home: &Path,
+    requested: &str,
+    owner_words: &str,
+) -> Result<PathBuf, String> {
+    let requested = requested.trim();
+    if requested.chars().count() > MAX_PATH_CHARS || requested.contains('\0') {
+        return Err("That path is not valid.".to_string());
+    }
+    let expanded = expand_home(home, requested);
+    if !expanded.is_absolute()
+        || expanded
+            .components()
+            .any(|part| part == Component::ParentDir)
+    {
+        return Err("Use the full folder path.".to_string());
+    }
+    let folder = expanded
+        .canonicalize()
+        .map_err(|_| format!("The folder {requested} does not exist."))?;
+    if !folder.is_dir() {
+        return Err(format!("{requested} is not a folder."));
+    }
+    let overlaps = |other: &Path| {
+        let other = canonical_or(other);
+        inside(&folder, &other) || inside(&other, &folder)
+    };
+    if overlaps(data) {
+        return Err(
+            "That folder holds Nod's own data, so no tool is run there. Name a folder inside it that is yours."
+                .to_string(),
+        );
+    }
+    if keep_out.iter().any(|kept| overlaps(kept)) {
+        return Err("The owner keeps Nod out of that folder.".to_string());
+    }
+    if inside(&canonical_or(home), &folder) {
+        return Err("That folder is too wide. Name a folder inside your user folder.".to_string());
+    }
+    if folder.components().any(|part| match part {
+        Component::Normal(name) => name.to_str().is_some_and(is_secret_component),
+        _ => false,
+    }) {
+        return Err("Access to sensitive files is blocked.".to_string());
+    }
+    let allowed = roots
+        .iter()
+        .any(|root| inside(&folder, &canonical_or(root)))
+        || names_folder(owner_words, requested)
+        || names_folder(owner_words, &expanded.to_string_lossy());
+    if !allowed {
+        return Err(
+            "That folder is not one of the allowed local folders and your message does not name it. Write its full path in your message, or turn on local files and use a folder in Desktop, Documents or Downloads."
+                .to_string(),
+        );
+    }
+    Ok(PathBuf::from(shown_path(&folder)))
+}
+
+fn names_folder(words: &str, path: &str) -> bool {
+    let plain = |text: &str| text.replace('\\', "/").to_lowercase();
+    let words = plain(words);
+    let path = plain(path);
+    let path = path.trim_end_matches('/');
+    if !path.contains('/') {
+        return false;
+    }
+    let ends = |rest: &str| {
+        let mut next = rest.chars();
+        match next.next() {
+            None => true,
+            Some('.' | '/') => next.next().is_none_or(char::is_whitespace),
+            Some(found) => found.is_whitespace() || "\"'`),;:!?\u{60c}\u{61f}".contains(found),
+        }
+    };
+    words.match_indices(path).any(|(at, _)| {
+        words[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|before| !before.is_alphanumeric() && before != '/')
+            && ends(&words[at + path.len()..])
+    })
 }
 
 pub fn tool_available(store: &crate::db::Store) -> bool {
@@ -2907,7 +3209,7 @@ fn read_value(path: &Path) -> Result<Value, String> {
     }))
 }
 
-fn read_text_file(path: &Path, limit: u64) -> Result<String, String> {
+pub(super) fn read_text_file(path: &Path, limit: u64) -> Result<String, String> {
     let name = path
         .file_name()
         .and_then(|value| value.to_str())
@@ -3165,6 +3467,44 @@ mod tests {
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    #[test]
+    fn a_delegated_tool_works_only_in_an_allowed_folder_or_one_the_owner_named() {
+        let tree = Home::new();
+        let shown = |path: &Path| path.display().to_string();
+        let check = |folder: &Path, words: &str| {
+            checked_working_folder(
+                &tree.roots,
+                &tree.keep_out,
+                &tree.data,
+                &tree.home,
+                &shown(folder),
+                words,
+            )
+        };
+        let inside_root = tree.home.join("Downloads").join("job");
+        let elsewhere = tree.home.join("other").join("project");
+        for folder in [&inside_root, &elsewhere] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        assert!(check(&inside_root, "").is_ok());
+        assert!(
+            check(&elsewhere, "")
+                .unwrap_err()
+                .contains("does not name it")
+        );
+        let named = format!("delegate this in {}, please", shown(&elsewhere));
+        assert!(check(&elsewhere, &named).is_ok());
+        assert!(check(&elsewhere.parent().unwrap().join("."), &named).is_err());
+        let longer = format!("use {}-old", shown(&elsewhere));
+        assert!(check(&elsewhere, &longer).is_err());
+        for refused in [&tree.data, &tree.keep_out[0], &tree.home, &tree.base] {
+            let words = format!("work in {}", shown(refused));
+            assert!(check(refused, &words).is_err(), "{}", shown(refused));
+        }
+        assert!(check(Path::new("project"), "work in project").is_err());
+        fs::remove_dir_all(&tree.base).unwrap();
+    }
+
     struct Home {
         base: PathBuf,
         home: PathBuf,
@@ -3265,6 +3605,77 @@ mod tests {
         assert!(text.chars().count() <= READ_CHARS);
         assert!(value["truncated"].as_bool().unwrap());
         assert!(value["totalLines"].as_u64().unwrap() > value["returnedLines"].as_u64().unwrap());
+    }
+
+    #[test]
+    fn another_program_reads_only_what_the_owner_opened_without_a_card() {
+        let base = std::env::temp_dir().join(format!("nod-program-{}", uuid()));
+        let folder = |name: &str| {
+            let path = base.join(name);
+            fs::create_dir_all(&path).unwrap();
+            path.canonicalize().unwrap()
+        };
+        let (root, outside, own) = (folder("root"), folder("outside"), folder("own"));
+        let (clean, kept) = (folder("root/clean"), folder("root/kept"));
+        for file in [
+            root.join("plain.txt"),
+            root.join(".env"),
+            root.join("clean/desktop.ini"),
+            outside.join("far.txt"),
+        ] {
+            fs::write(file, "x").unwrap();
+        }
+        let link = base.join("root").join("link");
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(base.join("outside"))
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let (roots, closed) = (vec![root.clone()], vec![kept.clone()]);
+        let at = |path: &Path| {
+            let shown = shown_path(path);
+            match classify_for_program(&roots, &closed, &own, &shown) {
+                ProgramPath::Own => "own",
+                ProgramPath::Allowed(_) => "allowed",
+                ProgramPath::Outside(_) => "outside",
+                ProgramPath::Refused => "refused",
+            }
+        };
+        assert_eq!(at(&root.join("plain.txt")), "allowed");
+        assert_eq!(at(&root.join("new.txt")), "allowed");
+        assert_eq!(at(&own.join("notes.txt")), "own");
+        assert_eq!(at(Path::new("notes.txt")), "own");
+        assert_eq!(at(&outside.join("far.txt")), "outside");
+        assert_eq!(
+            at(&base.join("root").join("link").join("far.txt")),
+            "outside"
+        );
+        for refused in [
+            root.join(".env"),
+            kept.join("note.txt"),
+            base.join("root").join("..").join("outside").join("far.txt"),
+            outside.join("id_rsa"),
+            PathBuf::from("~/plain.txt"),
+        ] {
+            assert_eq!(at(&refused), "refused", "{}", refused.display());
+        }
+        let search = |path: &Path| search_for_program(&closed, &shown_path(path));
+        assert_eq!(search(&root), None);
+        assert_eq!(search(&clean), Some(false));
+        fs::write(clean.join("passwords.txt"), "x").unwrap();
+        assert_eq!(search(&clean), Some(true));
+        assert_eq!(search_for_program(&[], &shown_path(&root)), Some(true));
+        #[cfg(windows)]
+        fs::remove_dir(&link).unwrap();
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -3687,6 +4098,7 @@ mod tests {
 
         let run = |prompt: &str, owner_started: bool, scheduled: bool| -> String {
             let history = vec![("user".to_string(), prompt.to_string())];
+            crate::api::tool_search::keep_everything(store.as_ref(), "thread-local");
             let result = chat::run_agent_with_tools(
                 store.as_ref(),
                 &live,

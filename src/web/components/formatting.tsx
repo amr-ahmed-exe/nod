@@ -6,6 +6,7 @@ import { isPrimaryModifier } from '../lib/navigation';
 import { Popover } from '@base-ui/react/popover';
 import { PopoverPositioner, PopoverRoot, Notice } from './ui';
 import { EditorLink } from './editor-link';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export type FormattingCommand = 'link' | 'focus';
 
@@ -24,6 +25,7 @@ export function EditorFormatting({
   active?: boolean;
   underlineShortcut?: boolean;
 }) {
+  useInterfaceLanguage();
   const controls = useRef<FormattingControls>({ dismissed: false }).current;
   const [Menu, setMenu] = useState<typeof import('./editor-formatting').FormattingMenu>();
   const [failure, setFailure] = useState('');
@@ -142,7 +144,7 @@ export function EditorFormatting({
               className="editor-formatting"
               initialFocus={false}
               finalFocus={false}
-              aria-label="Link"
+              aria-label={uiText('common.link')}
             >
               <EditorLink
                 editor={editor}
@@ -157,11 +159,7 @@ export function EditorFormatting({
       </PopoverRoot>
     );
   if (failure)
-    return (
-      <Notice onDismiss={() => setFailure('')}>
-        Could not load the formatting controls. {failure}
-      </Notice>
-    );
+    return <Notice onDismiss={() => setFailure('')}>{uiText('chat.could_4', { failure })}</Notice>;
   return Menu && editor ? (
     <Menu
       editor={editor}

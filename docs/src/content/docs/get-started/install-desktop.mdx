@@ -29,13 +29,13 @@ The app and runtime are about 1.3 GB to download.
 
 3. At Welcome, choose **Get started**.
 
-   Setup offers an optional email connection, a few optional questions about you, a model if none works yet, and a choice about local conversation traces. Nod sends no usage data. Other apps can be connected later from the first chat or **Apps**.
+   Setup opens at once. It offers an optional email connection, a few optional questions about you, a model if none works yet and a choice about notifications, while the runtime downloads and unpacks in the background. Connecting email doesn't wait for that download. Nod sends no usage data. Other apps can be connected later from the first chat or **Apps**.
 
 4. If Nod needs WSL, select **Install WSL** and approve the administrator request. If Windows needs a restart, open Nod again afterwards. Your saved connections and settings are kept.
 
-5. Keep your internet connection on. Nod downloads about 1.13 GB for its private Linux computer, verifies it, and imports it as a new WSL 2 distribution. Setup shows the download size and time left; it can take several minutes.
+5. Keep your internet connection on. Nod downloads about 1.13 GB for its private Linux computer, verifies it, and imports it as a new WSL 2 distribution. A small line in setup shows the progress and time left; it can take several minutes. A partly saved download is replaced if the server sends the whole file again. If it fails, Nod shows the reason and its recovery buttons.
 
-6. When setup is ready, Nod opens your chat. See [Your first conversation](/get-started/first-conversation/).
+6. When you finish the last step, Nod opens your chat. If the computer is still preparing, chat says so until it is ready. See [Your first conversation](/get-started/first-conversation/).
 
 </Steps>
 
@@ -77,7 +77,7 @@ If a check or download fails, Nod shows the failed step and its error reason. Yo
 
 In-app updates keep your profile, chats, saved keys and private computer. Restarting to update replaces `nod.exe` and removes the downloaded file.
 
-Installing a newer release by hand over an existing installation also keeps your data. Don't uninstall first.
+Installing a newer release by hand over an existing installation also keeps your data. Don't uninstall first. It does not change the images of a private computer that is already set up; Nod offers to update them, see [Updating the private browser](/deploy/desktop-app/#updating-the-private-browser).
 
 ## Where your data lives
 
@@ -112,16 +112,16 @@ Apps you connected may still list Nod until you remove it there.
 
 If a setup error shows **Details**, select it to read more information.
 
-| Problem                                           | Try this                                                                                                                                                                                                 |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Setup stops with an error                         | Select **Try again**, or **Report bug** to restart Nod and open a report once it's back. If Nod can't restart, select **Show startup log**.                                                              |
-| Nod asks for a runtime file                       | Select **Choose runtime file** and pick `nod-Runtime-win32-x64.tar.gz` from the same release.                                                                                                            |
-| WSL says `Invalid distribution name: 'Alpine'`    | Alpine is not in WSL's online list or installed distros. Nod imports its own Alpine 3.21 runtime as `nod-<id>`. Don't run `wsl --install -d Alpine`; open Nod and let its private-computer setup finish. |
-| Windows can't download the runtime                | Put `nod-Runtime-win32-x64.tar.gz` and `runtime-win32-x64.json` from the same release next to `nod-Setup-x64.exe` and run the installer again.                                                           |
-| Windows says WSL is missing                       | Select **Install WSL** in Nod, approve the administrator request, restart the PC and open Nod again. If firmware virtualization is off, turn it on first.                                                |
-| Windows setup says Nod needs more free disk space | Allow at least 20 GB, or edit **Choose folder** to put the private computer on another drive. The download and unpack still need system-drive space.                                                     |
-| Windows keeps offering the same update            | Choose **Turn Off Nod** in the tray menu, then download and run the newest installer over the existing app. Don't uninstall or delete your data first.                                                   |
-| A scheduled task didn't run                       | Check that the computer was awake and Nod was running.                                                                                                                                                   |
+| Problem                                           | Try this                                                                                                                                                                                                                  |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Setup stops with an error                         | Select **Try again**, or **Report bug** to restart Nod and open a report once it's back. If Nod can't restart, select **Show startup log**.                                                                               |
+| Nod asks for a runtime file                       | Select **Choose runtime file** and pick `nod-Runtime-win32-x64.tar.gz` from the same release.                                                                                                                             |
+| WSL says `Invalid distribution name: 'Alpine'`    | Alpine is not in WSL's online list or installed distros. Nod imports its own Alpine 3.21 runtime as `nod-<id>`. Don't run `wsl --install -d Alpine`; open Nod and let its private-computer setup finish.                  |
+| Windows can't download the runtime                | Put `nod-Runtime-win32-x64.tar.gz` and `runtime-win32-x64.json` from the same release next to `nod-Setup-x64.exe` and run the installer again.                                                                            |
+| Windows says WSL is missing                       | Select **Install WSL** in Nod, approve the administrator request, restart the PC and open Nod again. If firmware virtualization is off, turn it on first.                                                                 |
+| Windows setup says Nod needs more free disk space | Allow at least 20 GB, or edit **Choose folder** to put the private computer on another drive. The download needs system-drive space; Nod unpacks the private computer on the chosen drive when the system drive is short. |
+| Windows keeps offering the same update            | Choose **Turn Off Nod** in the tray menu, then download and run the newest installer over the existing app. Don't uninstall or delete your data first.                                                                    |
+| A scheduled task didn't run                       | Check that the computer was awake and Nod was running.                                                                                                                                                                    |
 
 :::caution
 Don't delete the profile or the private computer to fix a problem. You'd lose your conversations, workspace and saved keys.

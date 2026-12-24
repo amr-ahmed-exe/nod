@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NodGlyph } from './motion';
 import { desktopRuntimeAvailable } from '../lib/desktop';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function useUnchanged(value: number | undefined, milliseconds: number) {
   const [unchanged, setUnchanged] = useState<number>();
@@ -15,14 +16,19 @@ function useUnchanged(value: number | undefined, milliseconds: number) {
 
 function downloadLine(fraction: number, secondsLeft: number | undefined, waiting: boolean) {
   const percent = `${Math.floor(fraction * 100)}%`;
-  if (waiting) return `${percent} · Waiting for the network…`;
+  if (waiting) return uiText('shell.waiting', { percent });
   if (fraction >= 1 || secondsLeft === undefined || !Number.isFinite(secondsLeft)) return percent;
-  if (secondsLeft < 45) return `${percent} · Less than a minute left`;
+  if (secondsLeft < 45) return uiText('shell.less', { percent });
   const minutes = Math.round(secondsLeft / 60);
   const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
   const left =
-    hours > 0 ? `${hours} hr${minutes % 60 ? ` ${minutes % 60} min` : ''}` : `${minutes} min`;
-  return `${percent} · About ${left} left`;
+    hours === 0
+      ? uiText('time.minutes', { minutes })
+      : rest
+        ? uiText('time.hours_2', { hours, minutes: rest })
+        : uiText('time.hours', { hours });
+  return uiText('shell.about', { percent, left });
 }
 
 export function SetupProgress({
@@ -46,6 +52,7 @@ export function SetupProgress({
   footer?: ReactNode;
   local?: boolean;
 }) {
+  useInterfaceLanguage();
   const panel = useRef<HTMLElement>(null);
   const fraction =
     typeof progress === 'number' && Number.isFinite(progress) && !error
@@ -76,13 +83,17 @@ export function SetupProgress({
           >
             <h1>{title}</h1>
             {description && <p>{description}</p>}
-            {error && <p data-analytics-private>{error}</p>}
+            {error && (
+              <p dir="auto" data-analytics-private>
+                {error}
+              </p>
+            )}
           </div>
           {line && <p className="setup-progress-meta">{line}</p>}
         </div>
         {error && details && (
           <details className="setup-progress-details" data-analytics-private>
-            <summary>Details</summary>
+            <summary>{uiText('common.details')}</summary>
             <pre>{details}</pre>
           </details>
         )}
@@ -90,7 +101,7 @@ export function SetupProgress({
           <div
             role="progressbar"
             className="setup-progress-download"
-            aria-label="Download progress"
+            aria-label={uiText('common.download_3')}
             aria-valuetext={line}
             aria-valuemin={0}
             aria-valuemax={1}
@@ -100,11 +111,7 @@ export function SetupProgress({
         {children && <div className="setup-progress-actions">{children}</div>}
       </div>
       <footer className="setup-progress-footer">
-        <p className="setup-progress-note">
-          Your workspace, browser and data stay on {local ? 'this computer' : 'your server'}. Your
-          chosen AI providers process requests; browsing and connected apps contact external
-          services.
-        </p>
+        <p className="setup-progress-note">{uiText(local ? 'setup.stays' : 'setup.hosted')}</p>
         {footer}
       </footer>
     </main>

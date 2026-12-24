@@ -1,7 +1,8 @@
 import { appPages } from '../../shared/app-links';
-import type { ModelFailureSummary } from '../../shared/model-quota';
+import type { ModelFailureSummary } from '../lib/model-quota';
 import { CircleAlert, ExternalLink } from './common-icons';
 import { Button } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function modelFailureBlocksRetry(failure: ModelFailureSummary | undefined) {
   return ['credits_depleted', 'sign_in', 'zero_quota'].includes(failure?.kind ?? '');
@@ -14,6 +15,7 @@ export function ModelFailureFix({
   failure: ModelFailureSummary;
   onFollow?: () => void;
 }) {
+  useInterfaceLanguage();
   if (failure.kind === 'credits_depleted')
     return (
       <a
@@ -22,17 +24,17 @@ export function ModelFailureFix({
         {...(failure.billingUrl ? { target: '_blank', rel: 'noreferrer' } : {})}
         onClick={onFollow}
       >
-        Add credits
+        {uiText('common.add_3')}
         {failure.billingUrl && <ExternalLink size={14} aria-hidden="true" />}
       </a>
     );
   const label =
     failure.kind === 'sign_in'
-      ? 'Reconnect'
+      ? uiText('common.reconnect')
       : failure.kind === 'zero_quota'
-        ? 'Choose another model'
+        ? uiText('chat.choose_2')
         : failure.kind === 'at_capacity'
-          ? 'Choose a backup model'
+          ? uiText('chat.choose_a')
           : undefined;
   if (!label) return null;
   return (
@@ -43,9 +45,10 @@ export function ModelFailureFix({
 }
 
 export function NoticeDetails({ children }: { children: string }) {
+  useInterfaceLanguage();
   return (
     <details className="model-failure-details" data-analytics-private>
-      <summary>Details</summary>
+      <summary>{uiText('common.details')}</summary>
       <pre>{children}</pre>
     </details>
   );
@@ -73,6 +76,7 @@ export function ModelFailureCard({
   useAlternative?: ModelRecovery['alternative'];
   retryDisabled?: boolean;
 }) {
+  useInterfaceLanguage();
   const blocked = modelFailureBlocksRetry(failure);
   return (
     <section className="chat-notice model-failure-card" aria-label={failure.sentence}>
@@ -88,7 +92,7 @@ export function ModelFailureCard({
         <ModelFailureFix failure={failure} />
         {onContinue && !blocked && (
           <Button type="button" size="sm" disabled={retryDisabled} onClick={onContinue}>
-            Continue
+            {uiText('common.continue')}
           </Button>
         )}
         {onRetry && !blocked && (
@@ -99,7 +103,7 @@ export function ModelFailureCard({
             disabled={retryDisabled}
             onClick={onRetry}
           >
-            Try again
+            {uiText('common.try')}
           </Button>
         )}
         {useAlternative && (
@@ -110,7 +114,7 @@ export function ModelFailureCard({
             disabled={retryDisabled}
             onClick={useAlternative.use}
           >
-            Use {useAlternative.label}
+            {uiText('common.use', { label: useAlternative.label })}
           </Button>
         )}
         {!blocked && (
@@ -135,6 +139,7 @@ export function ModelFailureInline({
   code?: string;
   showDetails?: boolean;
 }) {
+  useInterfaceLanguage();
   return (
     <div className="model-failure-inline">
       <p className="model-failure-inline-lead">
@@ -145,7 +150,7 @@ export function ModelFailureInline({
       </p>
       {showDetails && (
         <details className="model-failure-details" data-analytics-private>
-          <summary>Provider details</summary>
+          <summary>{uiText('common.provider')}</summary>
           <pre>{failure.details}</pre>
         </details>
       )}

@@ -1,4 +1,5 @@
-import { modelProviderNames, usesServerAddress, type ModelProvider } from './models.ts';
+import { modelProviderNames, usesServerAddress, type ModelProvider } from '../../shared/models';
+import { uiText } from './chat-language';
 
 const keyFormats: { prefix: string; providers: ModelProvider[]; name?: string }[] = [
   { prefix: 'sk-ant-', providers: ['anthropic'] },
@@ -15,16 +16,13 @@ const keyFormats: { prefix: string; providers: ModelProvider[]; name?: string }[
 export function modelKeyError(provider: ModelProvider, key: string) {
   const value = key.trim();
   const server = usesServerAddress(provider);
-  if (!server && (value.length < 8 || value.length > 32000))
-    return 'Paste the complete API key from your provider.';
-  if (/[\s\x00-\x1f\x7f-\x9f]/.test(value))
-    return 'API keys cannot contain spaces or control characters. Paste the key again.';
+  if (!server && (value.length < 8 || value.length > 32000)) return uiText('key.paste');
+  if (/[\s\x00-\x1f\x7f-\x9f]/.test(value)) return uiText('key.no');
   if (server) return;
   const format = keyFormats.find(({ prefix }) => value.startsWith(prefix));
-  if (format && value.length < format.prefix.length + 8)
-    return 'Paste the complete API key from your provider.';
+  if (format && value.length < format.prefix.length + 8) return uiText('key.paste');
   if (format && !format.providers.includes(provider)) {
     const name = format.name ?? modelProviderNames[format.providers[0]!];
-    return `This looks like a key for ${name}. Choose ${name} or enter a key for ${modelProviderNames[provider]}.`;
+    return uiText('key.wrong', { name, provider: modelProviderNames[provider] });
   }
 }

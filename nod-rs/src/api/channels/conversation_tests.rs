@@ -75,6 +75,7 @@ impl Telegram {
 fn phone(answers: Vec<Answer>) -> (Script, Telegram) {
     let script = script_model::serve(answers);
     configure_telegram(&script.store, "42");
+    crate::api::tool_search::keep_everything(&script.store, &main_thread(&script.store).unwrap());
     let telegram = Telegram::start(Vec::new());
     (script, telegram)
 }
@@ -566,7 +567,7 @@ fn commands_help_tasks_stop_and_clear_answer_in_the_owners_language() {
             .texts()
             .last()
             .unwrap()
-            .contains("\u{0627}\u{0628}\u{0639}\u{062a}\u{0644}\u{064a}")
+            .contains("\u{0631}\u{0627}\u{0633}\u{0644}\u{0646}\u{064a}")
     );
 }
 

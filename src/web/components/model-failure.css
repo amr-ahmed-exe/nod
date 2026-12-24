@@ -47,7 +47,7 @@
   overflow-wrap: anywhere;
 }
 .model-failure-inline-lead .model-failure-badge {
-  margin-left: 6px;
+  margin-inline-start: 6px;
 }
 .chat-notice {
   display: flex;
@@ -83,7 +83,7 @@
 }
 .chat-notice-text {
   margin: 0;
-  padding-left: 24px;
+  padding-inline-start: 24px;
   font-size: 14px;
   line-height: 20px;
   overflow-wrap: anywhere;
@@ -98,11 +98,11 @@
   align-items: center;
   gap: 8px 12px;
   margin-top: 4px;
-  padding-left: 24px;
+  padding-inline-start: 24px;
 }
 .chat-notice > .model-failure-details,
 .chat-notice > .bug-report-notice-report {
-  padding-left: 24px;
+  padding-inline-start: 24px;
 }
 .chat-notice-link {
   display: inline-flex;

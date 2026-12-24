@@ -6,6 +6,7 @@ import {
 import type { AppState } from '../../shared/contracts';
 import { shorten } from '../../shared/text.ts';
 import { api, ApiError, apiResponse, responseError, errorMessage, setRequestAccount } from './api';
+import { uiText } from './language-store';
 import { pageDataCache } from './page-data-cache';
 import { applyAccountTheme } from './theme-state';
 
@@ -154,7 +155,7 @@ function createSessionStore(
       });
       if (controller.signal.aborted || current !== version) return false;
       if (!validSession(data) || (snapshot.locked && !data.user)) {
-        invalidate('Your account could not be opened. Try again.', snapshot.locked);
+        invalidate(uiText('session.account_failed'), snapshot.locked);
         return false;
       }
       const { initialState: state, ...session } = data;
@@ -179,8 +180,8 @@ function createSessionStore(
   }
   async function update(change: AccountUpdate) {
     const user = snapshot.session?.user;
-    if (!user) throw new Error('Sign in again to save your changes.');
-    if (mutation) throw new Error('Wait for your changes to finish saving.');
+    if (!user) throw new Error(uiText('session.sign_in_again'));
+    if (mutation) throw new Error(uiText('session.wait_changes'));
     if (change.usageData === false) revokeUsageData(user.id);
     const controller = new AbortController();
     mutation = controller;
@@ -197,7 +198,7 @@ function createSessionStore(
       if (controller.signal.aborted || epoch !== snapshot.epoch) return;
       if (!validSession(session) || session.user?.id !== user.id) {
         invalidate();
-        throw new Error('Sign in again to save your changes.');
+        throw new Error(uiText('session.sign_in_again'));
       }
       read?.abort();
       version++;
@@ -281,15 +282,15 @@ export async function connectToServer(value: string, onConnected: () => Promise<
   try {
     const response = await requestAccess(key);
     if (!response.ok) {
-      if (response.status === 401) return 'Check your token and try again.';
+      if (response.status === 401) return uiText('access.check_token');
       const { message } = await responseError(response);
-      return `Could not connect (HTTP ${response.status}): ${reason(message)}`;
+      return uiText('access.http_failed', { status: response.status, reason: reason(message) });
     }
-    if (!(await onConnected())) return 'The server session could not be opened.';
+    if (!(await onConnected())) return uiText('access.no_session');
     return '';
   } catch (cause) {
     return cause instanceof Error
-      ? `Could not connect: ${reason(cause.message)}`
-      : 'Could not connect. Try again.';
+      ? uiText('access.failed_reason', { reason: reason(cause.message) })
+      : uiText('access.failed');
   }
 }

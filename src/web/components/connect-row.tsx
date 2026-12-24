@@ -3,6 +3,7 @@ import type { useAppSignIn } from '../hooks/use-app-sign-in';
 import { desktopLinksAvailable } from '../lib/desktop';
 import { clsx as cn } from 'clsx';
 import { Button } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type SignIn = ReturnType<typeof useAppSignIn>;
 
@@ -46,22 +47,23 @@ export function ConnectRow({
 }
 
 export function signInIssue(signIn: SignIn) {
-  return signIn.pending && signIn.pollFailing ? 'Can’t check sign-in right now.' : '';
+  return signIn.pending && signIn.pollFailing ? uiText('chat.cant') : '';
 }
 
 export function SignInActions({ signIn, onRestart }: { signIn: SignIn; onRestart(): void }) {
+  useInterfaceLanguage();
   const recovery = signIn.stale || signIn.pollFailing;
   return (
     <div className="connect-row-actions" data-recovery={recovery ? true : undefined}>
       <span className="sr-only" role="status">
-        {signIn.pending === 'opening' ? 'Opening sign-in…' : 'Waiting for sign-in…'}
+        {signIn.pending === 'opening' ? uiText('common.opening_4') : uiText('chat.waiting_3')}
       </span>
       <Button variant="ghost" size="sm" onClick={signIn.cancel}>
-        Cancel
+        {uiText('common.cancel')}
       </Button>
       {recovery ? (
         <Button variant="secondary" size="sm" onClick={onRestart}>
-          Start again
+          {uiText('common.start')}
         </Button>
       ) : signIn.pending === 'waiting' &&
         signIn.signInUrl &&
@@ -95,11 +97,11 @@ export function SignInActions({ signIn, onRestart }: { signIn: SignIn; onRestart
             />
           }
         >
-          Open sign-in
+          {uiText('common.open_7')}
         </Button>
       ) : (
         <Button variant="secondary" size="sm" disabled>
-          Connecting…
+          {uiText('common.connecting')}
         </Button>
       )}
     </div>

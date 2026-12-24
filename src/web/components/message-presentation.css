@@ -54,7 +54,7 @@
 .presentation-expand.button {
   position: absolute;
   top: 8px;
-  right: 8px;
+  inset-inline-end: 8px;
   z-index: 2;
   width: 32px;
   height: 32px;
@@ -72,7 +72,7 @@
 }
 .presentation-flights .flight-actions > .presentation-expand {
   top: 2px;
-  right: 12px;
+  inset-inline-end: 12px;
 }
 .presentation-flights .flight-airline-symbol > .presentation-expand,
 .presentation-booking .booking-symbol > .presentation-expand {
@@ -83,7 +83,7 @@
 }
 .presentation-booking .booking-photo-frame > .presentation-expand {
   top: auto;
-  right: 6px;
+  inset-inline-end: 6px;
   bottom: 6px;
 }
 .presentation-booking .booking-actions > .presentation-expand {
@@ -210,7 +210,8 @@
 }
 .diagram-canvas {
   position: absolute;
-  inset: 0 auto auto 0;
+  inset-block: 0 auto;
+  inset-inline: 0 auto;
   transform-origin: top left;
 }
 .diagram-canvas svg {

@@ -6,6 +6,7 @@ import { fileBytes } from '../../shared/files.ts';
 
 export const browserSocketPath = '/data/control.sock';
 export const browserEntryCheck: number = browserProtocolFile.entryCheck;
+export const browserImageNumber: number = browserProtocolFile.image;
 export const responseBytes = 17 * 1024 * 1024;
 export const imageBytes = 12 * 1024 * 1024;
 export const transferBytes = 4 * 1024 * 1024;
@@ -193,8 +194,10 @@ export const browserRequest = z.discriminatedUnion('method', [
       method: z.literal('screenshot'),
       threadId: thread,
       input: z
-        .object({ format: z.enum(['png', 'jpeg']) })
-        .strict()
+        .union([
+          z.object({ format: z.enum(['png', 'jpeg']) }).strict(),
+          z.object({ marks: z.literal(true) }).strict(),
+        ])
         .optional(),
     })
     .strict(),

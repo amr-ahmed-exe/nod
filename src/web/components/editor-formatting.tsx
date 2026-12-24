@@ -20,14 +20,15 @@ import { EditorLink } from './editor-link';
 import { Tooltip } from './tooltip';
 import { useUnmountOnClose } from './unmount-on-close';
 import { isPrimaryModifier, shortcutLabel } from '../lib/navigation';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const styles = [
-  ['paragraph', 'Text', 'T'],
-  ['heading1', 'Heading 1', 'H₁'],
-  ['heading2', 'Heading 2', 'H₂'],
-  ['heading3', 'Heading 3', 'H₃'],
-  ['orderedList', 'Numbered list', ListOrdered],
-  ['bulletList', 'Bulleted list', List],
+  ['paragraph', () => uiText('common.text'), 'T'],
+  ['heading1', () => uiText('editor.heading', { level: 1 }), 'H₁'],
+  ['heading2', () => uiText('editor.heading', { level: 2 }), 'H₂'],
+  ['heading3', () => uiText('editor.heading', { level: 3 }), 'H₃'],
+  ['orderedList', () => uiText('editor.numbered'), ListOrdered],
+  ['bulletList', () => uiText('editor.bulleted'), List],
 ] as const;
 
 function activeBlock(editor: Editor) {
@@ -49,6 +50,7 @@ export function FormattingMenu({
   controls: FormattingControls;
   underlineShortcut: boolean;
 }) {
+  useInterfaceLanguage();
   const id = useId();
   const pluginKey = `formatting-${id}`;
   const [panel, setPanel] = useState<'styles' | 'link' | null>(null);
@@ -269,11 +271,11 @@ export function FormattingMenu({
       {panel === 'link' ? (
         <EditorLink editor={editor} closePanel={closePanel} />
       ) : (
-        <Toolbar.Root ref={bar} className="editor-format-bar" aria-label="Text formatting">
-          <Tooltip content="Link" shortcut={shortcutLabel('k', mac)}>
+        <Toolbar.Root ref={bar} className="editor-format-bar" aria-label={uiText('common.text_2')}>
+          <Tooltip content={uiText('common.link')} shortcut={shortcutLabel('k', mac)}>
             <Toolbar.Button
               className="editor-format-tool"
-              aria-label="Link"
+              aria-label={uiText('common.link')}
               aria-pressed={state.link}
               onMouseDown={(event) => event.preventDefault()}
               onClick={openLink}
@@ -283,9 +285,9 @@ export function FormattingMenu({
           </Tooltip>
           {(
             [
-              ['bold', 'Bold', 'B', Bold, 'toggleBold'],
-              ['italic', 'Italic', 'I', Italic, 'toggleItalic'],
-              ['underline', 'Underline', 'U', Underline, 'toggleUnderline'],
+              ['bold', uiText('common.bold'), 'B', Bold, 'toggleBold'],
+              ['italic', uiText('common.italic'), 'I', Italic, 'toggleItalic'],
+              ['underline', uiText('common.underline'), 'U', Underline, 'toggleUnderline'],
             ] as const
           ).map(([mark, label, key, Icon, command]) => (
             <Tooltip
@@ -332,16 +334,16 @@ export function FormattingMenu({
             <Toolbar.Button
               render={<Menu.Trigger />}
               className="editor-style-trigger"
-              aria-label="Text style"
+              aria-label={uiText('common.text_3')}
               onMouseDown={(event) => event.preventDefault()}
             >
-              {styles.find(([value]) => value === state.block)?.[1] ?? 'Text'}
+              {styles.find(([value]) => value === state.block)?.[1]() ?? uiText('common.text')}
               <ChevronDown size={13} />
             </Toolbar.Button>
             <Menu.Portal container={toolbar}>
               <Menu.Positioner anchor={bar} side="top" align="end" sideOffset={6}>
                 <Menu.Popup
-                  aria-label="Text style"
+                  aria-label={uiText('common.text_3')}
                   className="editor-style-menu"
                   data-keyboard-focus={keyboardFocus}
                   finalFocus={false}
@@ -359,7 +361,7 @@ export function FormattingMenu({
                         <span className="editor-style-icon">
                           {typeof Icon === 'string' ? Icon : <Icon size={17} />}
                         </span>
-                        <span>{label}</span>
+                        <span>{label()}</span>
                         {state.block === value && <Check size={14} />}
                       </Menu.RadioItem>
                     ))}

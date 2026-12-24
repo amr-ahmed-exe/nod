@@ -1,54 +1,38 @@
 import type { Connection } from './contracts.ts';
 
-export const onboardingSteps = [
-  'welcome',
-  'email',
-  'about',
-  'brain',
-  'notifications',
-  'privacy',
-  'join',
-] as const;
+export const onboardingSteps = ['welcome', 'email', 'about', 'brain', 'notifications'] as const;
 export const onboardingEmailProviders = ['gmail', 'outlook'] as const;
 export const onboardingCalendarProviders = ['googlecalendar', 'outlook'] as const;
 export const onboardingVersion = 5;
 export type OnboardingStep = (typeof onboardingSteps)[number];
 
-export const profileScopes = [
-  { id: 'work', label: 'Mostly work' },
-  { id: 'personal', label: 'Mostly personal life' },
-  { id: 'both', label: 'Both' },
-] as const;
+export const profileScopes = [{ id: 'work' }, { id: 'personal' }, { id: 'both' }] as const;
 export const profileRoles = [
-  { id: 'owner', label: 'I run my own business' },
-  { id: 'freelance', label: 'Freelance or consulting' },
-  { id: 'agency', label: 'Agency' },
-  { id: 'engineering', label: 'Engineering' },
-  { id: 'product', label: 'Product or design' },
-  { id: 'gtm', label: 'Sales, marketing or ops' },
-  { id: 'manager', label: 'Manager or executive' },
-  { id: 'student', label: 'Student', personal: true },
-  { id: 'not_working', label: 'Not working right now', personal: true },
+  { id: 'owner' },
+  { id: 'freelance' },
+  { id: 'agency' },
+  { id: 'engineering' },
+  { id: 'product' },
+  { id: 'gtm' },
+  { id: 'manager' },
+  { id: 'student', personal: true },
+  { id: 'not_working', personal: true },
 ] as const;
-export const profileWhoFor = [
-  { id: 'me', label: 'For me' },
-  { id: 'clients', label: 'For my clients' },
-  { id: 'both', label: 'Both' },
-] as const;
+export const profileWhoFor = [{ id: 'me' }, { id: 'clients' }, { id: 'both' }] as const;
 export const profileCompanySizes = [
-  { id: 'solo', label: 'Just me' },
-  { id: '2_10', label: '2–10' },
-  { id: '11_100', label: '11–100' },
-  { id: '101_1000', label: '101–1,000' },
-  { id: '1000_plus', label: 'More than 1,000' },
+  { id: 'solo' },
+  { id: '2_10' },
+  { id: '11_100' },
+  { id: '101_1000' },
+  { id: '1000_plus' },
 ] as const;
 export const profileJobs = [
-  { id: 'email', label: 'Stay on top of email and Slack' },
-  { id: 'calendar', label: 'Manage my calendar' },
-  { id: 'meetings', label: 'Prep my meetings and day' },
-  { id: 'errands', label: 'Handle bookings and errands online' },
-  { id: 'research', label: 'Research things for me' },
-  { id: 'routines', label: 'Take care of recurring tasks' },
+  { id: 'email' },
+  { id: 'calendar' },
+  { id: 'meetings' },
+  { id: 'errands' },
+  { id: 'research' },
+  { id: 'routines' },
 ] as const;
 export const profileTextChars = 200;
 export type ProfileScope = (typeof profileScopes)[number]['id'];

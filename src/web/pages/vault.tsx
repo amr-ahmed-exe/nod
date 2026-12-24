@@ -1,9 +1,15 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionMenu, ActionMenuItem } from '../components/action-menu';
-import { ChevronRight, CreditCard, Globe, Import, KeyRound, Plus } from '../components/icons';
+import {
+  ChevronRight,
+  CreditCard,
+  Globe,
+  Import,
+  Plus,
+  Vault as VaultIcon,
+} from '../components/icons';
 import type { VaultListEntry } from '../../shared/contracts';
 import { usePageData } from '../hooks/use-page-data';
-import { usePhone } from '../hooks/use-phone';
 import { VaultDetails } from '../components/vault-details';
 import { VaultSiteAccess } from '../components/vault-site';
 import { VaultEntryIcon, VaultSurface } from '../components/vault-surface';
@@ -12,12 +18,13 @@ import { VaultCardPayments } from '../components/vault-card';
 import { VaultImportDialog } from '../components/vault-import-dialog';
 import { originLabel } from '../lib/vault-name';
 import { clsx as cn } from 'clsx';
-import { Loading, Notice, SearchField } from '../components/ui';
+import { Loading, Notice, SearchField, Toggle, ToggleGroup } from '../components/ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function subtitle(item: VaultListEntry) {
   if (item.kind === 'card')
     return `${item.brand} •••• ${item.last4} · ${formatCardExpiry(item.expiryMonth, item.expiryYear)}`;
-  if (item.unreadable) return 'Can’t be opened';
+  if (item.unreadable) return uiText('vault.cant_be');
   return item.username || originLabel(item.origin);
 }
 
@@ -31,6 +38,7 @@ function requested() {
 }
 
 export function Vault({ hidden = false }: { hidden?: boolean }) {
+  useInterfaceLanguage();
   const {
     data: entries,
     error: loadError,
@@ -38,9 +46,9 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
     refresh,
     update,
   } = usePageData<VaultListEntry[]>('/api/vault');
-  const phone = usePhone();
   const [request] = useState(requested);
   const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<VaultListEntry['kind'] | null>(null);
   const [menu, setMenu] = useState(false);
   const [importing, setImporting] = useState(false);
   const [adding, setAdding] = useState<'login' | 'card' | null>(request.add);
@@ -54,17 +62,6 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
   const returnFromImportMenu = useRef(false);
   const items = entries ?? [];
   const empty = Boolean(entries) && !items.length;
-  const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    if (!root || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry.contentRect.width) setNarrow(entry.contentRect.width < 640);
-    });
-    observer.observe(root);
-    return () => observer.disconnect();
-  }, [root]);
-  const split = !phone && !narrow && !empty;
   const deferredQuery = useDeferredValue(query);
   const indexed = useMemo(
     () =>
@@ -85,15 +82,16 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
   const search = deferredQuery.trim().toLowerCase();
   const visible = useMemo(
     () =>
-      search
-        ? indexed.filter((entry) => entry.haystack.includes(search)).map((entry) => entry.item)
-        : indexed.map((entry) => entry.item),
-    [indexed, search],
+      indexed
+        .filter(
+          (entry) =>
+            (!kind || entry.item.kind === kind) && (!search || entry.haystack.includes(search)),
+        )
+        .map((entry) => entry.item),
+    [indexed, search, kind],
   );
-  const selected =
-    items.find((item) => item.id === selectedId) ??
-    (selectedId === undefined && split && !adding ? visible[0] : undefined);
-  const pageMode = Boolean(adding || selected) && !split;
+  const selected = items.find((item) => item.id === selectedId);
+  const pageMode = Boolean(adding || selected);
   const backToUsage = Boolean(fromUsage) && selected?.id === fromUsage;
 
   useEffect(() => {
@@ -141,7 +139,6 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
   }
 
   function closeDetail() {
-    if (split) return false;
     if (backToUsage) {
       setChosen(false);
       setSelectedId(null);
@@ -184,14 +181,12 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
   }
 
   function row(item: VaultListEntry) {
-    const current = split && selected?.id === item.id;
     return (
       <button
         key={item.id}
         type="button"
-        className={cn('button vault-item', current ? 'button-secondary' : 'button-ghost')}
+        className="button button-ghost vault-item"
         data-vault-item={item.id}
-        aria-current={current ? 'true' : undefined}
         onClick={() => open(item)}
       >
         <span className="vault-item-icon" aria-hidden="true">
@@ -201,7 +196,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
           <strong>{item.label}</strong>
           <span>{subtitle(item)}</span>
         </span>
-        {!split && <ChevronRight className="vault-item-chevron" size={16} aria-hidden="true" />}
+        <ChevronRight className="vault-item-chevron" size={16} aria-hidden="true" />
       </button>
     );
   }
@@ -209,7 +204,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
   const detail = adding ? (
     <VaultSurface
       key={`new-${adding}`}
-      label={adding === 'card' ? 'New payment card' : 'New login'}
+      label={adding === 'card' ? uiText('vault.new') : uiText('common.new_6')}
       autoFocus={false}
       onClose={closeAdd}
     >
@@ -250,19 +245,14 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
 
   return (
     <div
-      ref={setRoot}
-      className={cn(
-        'content-page secondary-page vault-page',
-        split && 'is-split',
-        pageMode && 'is-detail',
-      )}
+      className={cn('content-page secondary-page vault-page', pageMode && 'is-detail')}
       hidden={hidden}
     >
       {!pageMode && (
         <header className="page-heading secondary-heading">
           <div className="secondary-heading-actions">
             <ActionMenu
-              label="Add to Vault"
+              label={uiText('vault.add_to')}
               open={menu}
               onOpenChange={(next) => {
                 if (next) openingDialog.current = false;
@@ -273,17 +263,17 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
               trigger={
                 <button ref={newTrigger} type="button" className="button button-primary button-sm">
                   <Plus size={16} aria-hidden="true" />
-                  Add
+                  {uiText('common.add')}
                 </button>
               }
             >
               <ActionMenuItem onClick={() => start('login')}>
                 <Globe size={16} aria-hidden="true" />
-                Login
+                {uiText('common.login')}
               </ActionMenuItem>
               <ActionMenuItem onClick={() => start('card')}>
                 <CreditCard size={16} aria-hidden="true" />
-                Payment card
+                {uiText('common.payment')}
               </ActionMenuItem>
               <ActionMenuItem
                 onClick={() => {
@@ -294,7 +284,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
                 }}
               >
                 <Import size={16} aria-hidden="true" />
-                Import passwords
+                {uiText('common.import_2')}
               </ActionMenuItem>
             </ActionMenu>
           </div>
@@ -303,42 +293,9 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
       {loadError && <Notice>{loadError}</Notice>}
       <div className="vault-layout">
         {!pageMode && empty && (
-          <div className="statement vault-start">
-            <p className="statement-summary">
-              Nod has <b>no logins</b> and <b>no cards</b> yet.
-            </p>
-            <div className="vault-doors">
-              {[
-                {
-                  icon: Import,
-                  label: 'Import passwords',
-                  detail: 'From Chrome, 1Password or another manager',
-                  run: () => setImporting(true),
-                },
-                {
-                  icon: KeyRound,
-                  label: 'Add a login',
-                  detail: 'Nod signs in when a task needs it',
-                  run: () => start('login'),
-                },
-                {
-                  icon: CreditCard,
-                  label: 'Add a card',
-                  detail: 'You approve each payment with its security code',
-                  run: () => start('card'),
-                },
-              ].map(({ icon: Icon, label, detail, run }) => (
-                <button key={label} type="button" className="vault-door" onClick={run}>
-                  <span className="vault-door-icon" aria-hidden="true">
-                    <Icon size={20} />
-                  </span>
-                  <span className="vault-door-text">
-                    <strong>{label}</strong>
-                    <span>{detail}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
+          <div className="vault-empty">
+            <VaultIcon size={32} aria-hidden="true" />
+            <p>{uiText('vault.no')}</p>
           </div>
         )}
         {!pageMode && !empty && (
@@ -347,17 +304,42 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
               className="vault-search"
               type="search"
               value={query}
-              placeholder="Search"
-              aria-label="Search logins and cards"
+              placeholder={uiText('common.search_2')}
+              aria-label={uiText('vault.search')}
               onChange={(event) => setQuery(event.target.value)}
             />
+            <ToggleGroup
+              className="filter-chips vault-kinds"
+              aria-label={uiText('vault.show')}
+              value={[kind ?? 'all']}
+              onValueChange={([value]) => {
+                if (value) setKind(value === 'all' ? null : (value as VaultListEntry['kind']));
+              }}
+            >
+              <Toggle value="all" className="filter-chip">
+                {uiText('common.all')}
+              </Toggle>
+              <span className="filter-chips-divider" aria-hidden="true" />
+              <Toggle value="login" className="filter-chip">
+                {uiText('common.logins')}
+              </Toggle>
+              <Toggle value="card" className="filter-chip">
+                {uiText('common.payments')}
+              </Toggle>
+            </ToggleGroup>
             {!entries ? (
-              loading && <Loading label="Opening logins and cards…" />
+              loading && <Loading label={uiText('vault.opening')} />
             ) : visible.length ? (
               <div className="vault-items">{visible.map(row)}</div>
             ) : (
               items.length > 0 && (
-                <p className="vault-no-results">No items match “{query.trim()}”.</p>
+                <p className="vault-no-results">
+                  {search
+                    ? uiText('vault.no_4', { query: query.trim() })
+                    : kind === 'card'
+                      ? uiText('vault.no_2')
+                      : uiText('vault.no_3')}
+                </p>
               )
             )}
           </div>

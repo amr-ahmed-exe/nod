@@ -3,6 +3,7 @@ import { ExternalLink } from './icons';
 import { NodGlyph } from './motion';
 import { ServiceLogo } from './service-logo';
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export type AppSignIn = {
   service: string;
@@ -38,6 +39,7 @@ export function AppConnectionDialog({
   onClosed?(): void;
   fallbackOnly?: boolean;
 }) {
+  useInterfaceLanguage();
   const title = useRef<HTMLHeadingElement>(null);
   const outcome = signIn?.outcome ?? (error ? 'failed' : undefined);
   const connected = outcome === 'connected';
@@ -48,31 +50,31 @@ export function AppConnectionDialog({
   }, [connected, onClose]);
   const heading =
     outcome === 'unavailable'
-      ? 'Use a new sign-in link'
+      ? uiText('apps.new_link')
       : outcome === 'cancelled'
-        ? 'Sign-in cancelled'
+        ? uiText('apps.sign_in_cancelled')
         : outcome === 'failed'
-          ? 'Sign-in didn’t finish'
-          : `Connect ${signIn?.name}`;
+          ? uiText('apps.sign_in_unfinished')
+          : uiText('common.connect', { name: signIn?.name ?? '' });
   const description =
     error ||
     (outcome === 'unavailable'
       ? onRetry
-        ? 'This sign-in is no longer active. Try again to open a new window.'
-        : 'This link is no longer available. Ask Nod for a new sign-in link.'
+        ? uiText('apps.inactive_retry')
+        : uiText('apps.link_gone')
       : outcome === 'cancelled'
-        ? 'You can try again when you’re ready to connect this account.'
+        ? uiText('apps.retry_later')
         : outcome === 'failed'
           ? onRetry
-            ? 'Sign-in couldn’t be confirmed. Try again with a new window.'
-            : 'Ask Nod for a new sign-in link to try again.'
+            ? uiText('apps.unconfirmed')
+            : uiText('apps.ask_new_link')
           : signIn?.reopened && !onRetry
-            ? 'Sign-in is already open in your browser. If you closed it, ask Nod for a new sign-in link.'
+            ? uiText('apps.already_open')
             : signIn?.broker
-              ? 'Finish connecting in the sign-in window.'
+              ? uiText('apps.finish_window')
               : opening || !signIn?.url
-                ? 'Your browser will open when sign-in is ready.'
-                : 'Review what Nod can access in your browser.');
+                ? uiText('apps.will_open')
+                : uiText('apps.review_access'));
   return (
     <Dialog
       open={Boolean(
@@ -113,29 +115,29 @@ export function AppConnectionDialog({
             {!outcome && (
               <p className="app-connect-waiting" role="status">
                 {opening || !signIn.url
-                  ? 'Preparing sign-in…'
+                  ? uiText('apps.preparing')
                   : signIn.opened || signIn.pairingConfirmed
-                    ? 'Waiting for sign-in'
-                    : 'Ready to open sign-in'}
+                    ? uiText('apps.waiting')
+                    : uiText('apps.ready')}
               </p>
             )}
             <div className="app-connect-actions">
               <Button variant="ghost" onClick={onClose}>
-                {recovery ? 'Not now' : 'Close'}
+                {recovery ? uiText('common.not_now') : uiText('common.close')}
               </Button>
               {recovery && onRetry ? (
-                <Button onClick={onRetry}>Try again</Button>
+                <Button onClick={onRetry}>{uiText('common.try')}</Button>
               ) : canOpen ? (
                 <Button
                   render={
                     <a href={signIn.url} target="_blank" rel="noreferrer" onClick={onOpened} />
                   }
                 >
-                  Open sign-in window <ExternalLink size={16} aria-hidden="true" />
+                  {uiText('apps.open_window')} <ExternalLink size={16} aria-hidden="true" />
                 </Button>
               ) : !outcome && onRetry && !opening ? (
                 <Button variant="outline" onClick={onRetry}>
-                  Start again
+                  {uiText('common.start')}
                 </Button>
               ) : null}
             </div>

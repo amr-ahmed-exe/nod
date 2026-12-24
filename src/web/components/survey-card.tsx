@@ -8,6 +8,7 @@ import {
 import { BrandMark } from './brand';
 import { X } from './icons';
 import { Button } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 function withBrand(text: string) {
   return text.split(/\b(Nod)\b/).map((part, index) =>
@@ -48,6 +49,7 @@ export function SurveyCard() {
 }
 
 function SurveyForm({ survey, onClose }: { survey: AnalyticsSurvey; onClose(): void }) {
+  useInterfaceLanguage();
   const card = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const shown = useRef(false);
@@ -119,12 +121,17 @@ function SurveyForm({ survey, onClose }: { survey: AnalyticsSurvey; onClose(): v
 
   return (
     <aside ref={card} className="survey-card" aria-labelledby={title} data-analytics-private>
-      <button type="button" className="survey-card-close" aria-label="Close" onClick={dismiss}>
+      <button
+        type="button"
+        className="survey-card-close"
+        aria-label={uiText('common.close')}
+        onClick={dismiss}
+      >
         <X size={14} aria-hidden="true" />
       </button>
       {sent ? (
         <p id={title} className="survey-card-thanks" role="status">
-          Thanks, that helps.
+          {uiText('shell.thanks')}
         </p>
       ) : question.kind === 'rating' ? (
         <fieldset key={question.id} className="survey-question">
@@ -167,12 +174,12 @@ function SurveyForm({ survey, onClose }: { survey: AnalyticsSurvey; onClose(): v
               value={text}
               onChange={(event) => setText(event.target.value)}
             />
-            <small className="survey-card-hint">Please do not enter personal data.</small>
+            <small className="survey-card-hint">{uiText('shell.please')}</small>
           </label>
           <div className="survey-card-footer">
-            <span>Your answer goes to the Nod team.</span>
+            <span>{uiText('shell.your')}</span>
             <Button type="submit" size="sm" disabled={!question.optional && !text.trim()}>
-              {last ? 'Send' : 'Next'}
+              {last ? uiText('common.send') : uiText('common.next')}
             </Button>
           </div>
         </form>

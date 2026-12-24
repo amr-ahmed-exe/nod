@@ -9,6 +9,7 @@ import { errorMessage } from '../lib/api';
 import { analyticsForCurrentSession, observeAnalyticsView } from '../lib/analytics';
 import { ChoiceBadge, ChoiceCopy, ChoiceAnswer } from './choice';
 import { PenLine } from './common-icons';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export interface AnswerChoicesProps {
   choices: AnswerChoicesValue;
@@ -35,6 +36,7 @@ export function AnswerChoices({
   onAnswer,
   onDismiss,
 }: AnswerChoicesProps) {
+  useInterfaceLanguage();
   const id = useId();
   const root = useRef<HTMLElement>(null);
   const mounted = useRef(true);
@@ -108,7 +110,7 @@ export function AnswerChoices({
           );
         return;
       }
-      if (mounted.current) setError('Your answer could not be sent. Try again.');
+      if (mounted.current) setError(uiText('chat.your_2'));
     } catch (cause) {
       if (mounted.current) setError(errorMessage(cause));
     }
@@ -142,7 +144,7 @@ export function AnswerChoices({
         if (mounted.current) setSubmitted('unavailable');
         return;
       }
-      if (mounted.current) setError('Could not dismiss this prompt. Try again.');
+      if (mounted.current) setError(uiText('message.could_3'));
     } catch (cause) {
       if (mounted.current) setError(errorMessage(cause));
     }
@@ -171,7 +173,7 @@ export function AnswerChoices({
           )}
           {multiple && (
             <p className="choice-card-count" aria-live="polite">
-              {count ? `${count} selected` : 'Pick one or more'}
+              {count ? uiText('common.selected', { count }) : uiText('chat.pick')}
             </p>
           )}
         </div>
@@ -213,8 +215,8 @@ export function AnswerChoices({
             className="answer-choices-write"
             value={text}
             maxLength={4000}
-            placeholder="Type your own answer"
-            aria-label="Type your own answer"
+            placeholder={uiText('chat.type')}
+            aria-label={uiText('chat.type')}
             readOnly={locked}
             onChange={(event) => {
               setText(event.target.value);
@@ -241,7 +243,7 @@ export function AnswerChoices({
             aria-disabled={locked || undefined}
             onClick={() => void dismiss()}
           >
-            Dismiss
+            {uiText('common.dismiss')}
           </button>
         )}
         {(multiple || typed) && (
@@ -251,7 +253,7 @@ export function AnswerChoices({
             aria-disabled={locked || !count}
             onClick={finish}
           >
-            Send
+            {uiText('common.send')}
           </button>
         )}
       </div>

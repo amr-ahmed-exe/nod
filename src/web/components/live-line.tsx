@@ -113,7 +113,7 @@ export function LiveLine({
   const recent = item?.recent ?? [];
   if (!history || !item || !(recent.length || (clipped && described))) return current;
   return (
-    <details className="live-line" key={item.turnId}>
+    <details className="live-line" dir="auto" key={item.turnId}>
       <summary aria-labelledby={labelId}>
         {current}
         <ChevronDown size={14} aria-hidden="true" />

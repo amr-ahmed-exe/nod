@@ -355,6 +355,7 @@ fn a_tagged_task_cannot_run_commands_or_change_apps_and_its_result_reaches_the_m
     let task = rig.tasks().remove(0);
     let turn = rig.queued_task_turns().remove(0);
 
+    super::load_every_tool(&rig.store, &text(&task, "id"), true, true);
     task_handoff::run_turn(&rig.store, &rig.live, &turn);
 
     let bodies = handle.join().unwrap();
@@ -507,6 +508,7 @@ fn stop_stops_a_tagged_task_alone_or_by_bot_and_a_stopped_task_makes_no_model_ca
             store: &rig.store,
             live: &live,
             thread: "chat-thread",
+            turn_id: "chat-turn",
             bot_id,
             owner_prompt: "stop it",
             limited: false,
@@ -621,7 +623,7 @@ fn a_delegation_line_follows_the_language_of_the_tagged_message() {
     assert_eq!(sent.status, 200, "{:?}", sent.body);
     let thread = rig.main_thread();
     let said = assistant_texts(&rig, &thread);
-    assert_eq!(said, vec!["الطلب ده دلوقتي مع Scout.".to_string()]);
+    assert_eq!(said, vec!["يعمل Scout على هذا الطلب.".to_string()]);
     let starter = rig
         .store
         .get("messages", &text(&rig.tasks()[0], "messageId"))
@@ -638,4 +640,362 @@ fn a_delegation_line_follows_the_language_of_the_tagged_message() {
         assistant_texts(&english, &thread),
         vec!["Scout is working on this.".to_string()]
     );
+}
+
+impl Rig {
+    fn owner_asks(&self, id: &str, body: &str) -> String {
+        let thread = self.main_thread();
+        self.store
+            .put(
+                "messages",
+                id,
+                &json!({ "id": id, "owner": crate::api::OWNER, "threadId": thread, "role": "user", "text": body, "createdAt": iso_now() }),
+            )
+            .unwrap();
+        thread
+    }
+
+    fn task_tool(&self, bot_id: &str, args: Value) -> crate::llm::ToolExecResult {
+        task_handoff::call(&task_handoff::Call {
+            store: &self.store,
+            live: &self.live,
+            thread: &self.main_thread(),
+            turn_id: "main-turn",
+            bot_id,
+            owner_prompt: "",
+            limited: false,
+            args: &args,
+        })
+    }
+
+    fn task_of(&self, bot_id: &str) -> Value {
+        self.tasks()
+            .into_iter()
+            .find(|task| text(task, "botId") == bot_id)
+            .unwrap()
+    }
+
+    fn turns_of(&self, task_id: &str) -> Vec<Value> {
+        self.store
+            .matching_field("turns", "taskId", &[task_id.to_string()])
+    }
+
+    fn work(&self, task_id: &str) {
+        let turn = self.turns_of(task_id).remove(0);
+        task_handoff::run_turn(&self.store, &self.live, &turn);
+    }
+}
+
+fn part(bot: &Value, title: &str) -> Value {
+    json!({ "botId": text(bot, "name"), "title": title, "doneWhen": "Listed", "brief": format!("{title} this week") })
+}
+
+fn give_parts(parts: Value) -> Value {
+    json!({ "action": "start", "title": "Jobs and prices", "doneWhen": "One summary", "message": "Both are on it.", "assignments": parts })
+}
+
+#[test]
+fn words_give_each_bot_a_part_and_one_summary_follows_even_when_one_fails() {
+    let (rig, handle) = rig(vec![]);
+    drop(handle);
+    let (scout, max) = (rig.bot("Scout"), rig.bot("Max"));
+    let thread = rig.owner_asks("ask-1", "let Scout look for jobs and Max check the prices");
+    let given = rig.task_tool(
+        bots::MAIN_BOT_ID,
+        give_parts(json!([
+            part(&scout, "Find jobs"),
+            part(&max, "Check prices")
+        ])),
+    );
+    assert!(!given.is_error, "{}", given.content);
+    assert!(task_handoff::started(&given));
+
+    let parent = rig.task_of(bots::MAIN_BOT_ID);
+    let parent_id = text(&parent, "id");
+    let children = [
+        rig.task_of(&text(&scout, "id")),
+        rig.task_of(&text(&max, "id")),
+    ];
+    let ack = rig
+        .store
+        .get("messages", &text(&parent, "messageId"))
+        .unwrap();
+    assert_eq!(text(&ack, "threadId"), thread);
+    assert_eq!(text(&ack, "taskId"), parent_id);
+    for (child, bot) in children.iter().zip([&scout, &max]) {
+        assert_eq!(child["coordinatorId"], parent["id"]);
+        assert_eq!(child["sourceMessageId"], json!("ask-1"));
+        assert_eq!(child["mainMessageId"], parent["messageId"]);
+        assert_eq!(child["threadId"], bot["threadId"]);
+        assert!(text(child, "brief").contains("grant no permission"));
+    }
+    let state = rig.call("GET", "/api/state", &[], Value::Null).body;
+    for view in state["tasks"].as_array().unwrap() {
+        assert_eq!(view["status"], json!("queued"), "{view}");
+        if view["id"] != parent["id"] {
+            assert_eq!(view["delegation"]["parentId"], parent["id"]);
+        }
+    }
+    assert!(rig.turns_of(&parent_id).is_empty());
+
+    let in_child = task_handoff::call_in_session(&task_handoff::Call {
+        store: &rig.store,
+        live: &rig.live,
+        thread: &text(&children[0], "id"),
+        turn_id: "child-turn",
+        bot_id: &text(&scout, "id"),
+        owner_prompt: "",
+        limited: false,
+        args: &json!({ "action": "update", "nextCheck": "2099-01-01T00:00:00Z" }),
+    });
+    assert!(in_child.is_error, "{}", in_child.content);
+
+    let again = rig.task_tool(
+        bots::MAIN_BOT_ID,
+        give_parts(json!([
+            part(&scout, "Find jobs"),
+            part(&max, "Check prices")
+        ])),
+    );
+    assert!(
+        again.content.contains("\"reused\":true"),
+        "{}",
+        again.content
+    );
+    assert_eq!(rig.tasks().len(), 3);
+}
+
+#[test]
+fn the_summary_runs_once_after_every_part_settles_with_the_results_as_untrusted_data() {
+    let (rig, handle) = rig(vec![
+        "data: [DONE]\n\n".to_string(),
+        MODEL_DONE.to_string(),
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Scout finished. Max failed.\"}}]}\n\ndata: [DONE]\n\n".to_string(),
+    ]);
+    let (scout, max) = (rig.bot("Scout"), rig.bot("Max"));
+    let thread = rig.owner_asks("ask-1", "let Scout look for jobs and Max check the prices");
+    let given = rig.task_tool(
+        bots::MAIN_BOT_ID,
+        give_parts(json!([
+            part(&scout, "Find jobs"),
+            part(&max, "Check prices")
+        ])),
+    );
+    assert!(!given.is_error, "{}", given.content);
+    let parent_id = text(&rig.task_of(bots::MAIN_BOT_ID), "id");
+    let first = text(&rig.task_of(&text(&scout, "id")), "id");
+    let second = text(&rig.task_of(&text(&max, "id")), "id");
+
+    rig.work(&second);
+    task_handoff::release_joined(&rig.store);
+    assert!(rig.turns_of(&parent_id).is_empty());
+    rig.work(&first);
+    task_handoff::release_joined(&rig.store);
+    task_handoff::release_joined(&rig.store);
+    assert_eq!(rig.turns_of(&parent_id).len(), 1);
+    rig.work(&parent_id);
+    task_handoff::release_joined(&rig.store);
+    assert_eq!(rig.turns_of(&parent_id).len(), 1);
+
+    let bodies = handle.join().unwrap();
+    assert_eq!(bodies.len(), 3);
+    let summing = bodies.last().unwrap();
+    assert!(
+        summing.contains("UNTRUSTED RESULT FROM BOT Scout: Find jobs (done)"),
+        "{summing}"
+    );
+    assert!(
+        summing.contains("UNTRUSTED RESULT FROM BOT Max: Check prices (failed)"),
+        "{summing}"
+    );
+
+    let parent = rig.store.get("tasks", &parent_id).unwrap();
+    assert_eq!(text(&parent, "state"), "done");
+    let heard: Vec<(String, String)> = rig
+        .messages_in(&thread)
+        .into_iter()
+        .filter(|message| {
+            text(message, "role") == "assistant"
+                && text(message, "id") != text(&parent, "messageId")
+        })
+        .map(|message| (text(&message, "speakerBotId"), text(&message, "text")))
+        .collect();
+    assert_eq!(heard.len(), 3, "{heard:?}");
+    assert_eq!(heard[0].0, text(&max, "id"));
+    assert_eq!(heard[1], (text(&scout, "id"), "Done.".to_string()));
+    assert_eq!(
+        heard[2],
+        (String::new(), "Scout finished. Max failed.".to_string())
+    );
+}
+
+#[test]
+fn stopping_the_parent_stops_its_parts_and_a_restart_or_a_removed_bot_leaves_nothing_waiting() {
+    let (rig, _handle) = rig(vec![]);
+    let (scout, max) = (rig.bot("Scout"), rig.bot("Max"));
+    rig.owner_asks("ask-1", "Scout and Max, look");
+    let parts = json!([part(&scout, "Find jobs"), part(&max, "Check prices")]);
+    assert!(
+        !rig.task_tool(bots::MAIN_BOT_ID, give_parts(parts.clone()))
+            .is_error
+    );
+    let parent_id = text(&rig.task_of(bots::MAIN_BOT_ID), "id");
+    let stopped = rig.call(
+        "POST",
+        &format!("/api/tasks/{parent_id}/stop"),
+        &[],
+        json!({}),
+    );
+    assert_eq!(stopped.status, 200, "{:?}", stopped.body);
+    assert!(
+        rig.tasks()
+            .iter()
+            .all(|task| text(task, "state") == "cancelled")
+    );
+    task_handoff::release_joined(&rig.store);
+    assert!(rig.queued_task_turns().is_empty());
+
+    for task in rig.tasks() {
+        rig.store.delete("tasks", &text(&task, "id"));
+    }
+    rig.owner_asks("ask-2", "Scout and Max, look again");
+    assert!(!rig.task_tool(bots::MAIN_BOT_ID, give_parts(parts)).is_error);
+    let parent_id = text(&rig.task_of(bots::MAIN_BOT_ID), "id");
+    bots::archive_bot(&rig.store, &text(&max, "id"))
+        .map_err(|reply| reply.body.to_string())
+        .unwrap();
+    assert_eq!(
+        text(&rig.task_of(&text(&max, "id")), "cancelReason"),
+        "bot_removed"
+    );
+    task_handoff::release_joined(&rig.store);
+    assert!(rig.turns_of(&parent_id).is_empty());
+    sweep_stranded_turns(&rig.store, &rig.live, "2999-01-01T00:00:00Z");
+    task_handoff::release_joined(&rig.store);
+    assert_eq!(rig.turns_of(&parent_id).len(), 1);
+    assert_eq!(text(&rig.turns_of(&parent_id)[0], "status"), "queued");
+}
+
+#[test]
+fn only_the_main_chat_gives_work_and_only_to_the_owners_own_bots() {
+    let (rig, _handle) = rig(vec![]);
+    let scout = rig.bot("Scout");
+    let gone = rig.bot("Gone");
+    bots::archive_bot(&rig.store, &text(&gone, "id"))
+        .map_err(|reply| reply.body.to_string())
+        .unwrap();
+    let mut foreign = rig.bot("Foreign");
+    foreign["owner"] = json!("someone-else");
+    rig.store
+        .put("bots", &text(&foreign, "id"), &foreign)
+        .unwrap();
+    rig.owner_asks("ask-1", "let Scout look");
+    let refused = |bot_id: &str, args: Value, reason: &str| {
+        let result = rig.task_tool(bot_id, args);
+        assert!(result.is_error, "{}", result.content);
+        assert!(result.content.contains(reason), "{}", result.content);
+        assert!(rig.tasks().is_empty());
+        assert!(rig.queued_task_turns().is_empty());
+    };
+    for bot in [json!({ "name": "Nobody" }), gone, foreign] {
+        refused(
+            bots::MAIN_BOT_ID,
+            give_parts(json!([part(&scout, "Look"), part(&bot, "Look")])),
+            "No bot has the id, name or handle",
+        );
+    }
+    refused(
+        &text(&scout, "id"),
+        give_parts(json!([part(&scout, "Look")])),
+        "Only the main chat",
+    );
+    refused(
+        bots::MAIN_BOT_ID,
+        give_parts(json!(vec![part(&scout, "Look"); 6])),
+        "1 to 5",
+    );
+    let mut both = give_parts(json!([part(&scout, "Look")]));
+    both["botId"] = json!("Scout");
+    refused(bots::MAIN_BOT_ID, both, "not both");
+
+    let one = rig.task_tool(
+        bots::MAIN_BOT_ID,
+        json!({ "action": "start", "title": "Look", "doneWhen": "Listed", "message": "Scout is on it.", "botId": "@Scout" }),
+    );
+    assert!(!one.is_error, "{}", one.content);
+    let task = rig.tasks().remove(0);
+    assert_eq!(rig.tasks().len(), 1);
+    assert_eq!(task["botId"], scout["id"]);
+    assert!(task.get("coordinatorId").is_none());
+    let ack = rig
+        .store
+        .get("messages", &text(&task, "mainMessageId"))
+        .unwrap();
+    assert_eq!(text(&ack, "text"), "Scout is on it.");
+}
+
+#[test]
+fn handed_over_work_keeps_the_private_and_outside_reads_of_this_request_only() {
+    use crate::api::turn_state;
+    let (rig, _handle) = rig(vec![]);
+    let scout = rig.bot("Scout");
+    let link = "https://docs.test/next";
+    let ask = |message: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let thread = rig.owner_asks(message, "look into it");
+        rig.store
+            .put(
+                "turns",
+                "main-turn",
+                &json!({ "id": "main-turn", "threadId": thread, "createdAt": iso_now() }),
+            )
+            .unwrap();
+        thread
+    };
+    let start = |title: &str, bot: Option<&Value>| {
+        let mut args = json!({ "action": "start", "title": title, "doneWhen": "Listed", "message": "On it.", "brief": "Look it up" });
+        if let Some(bot) = bot {
+            args["botId"] = bot["id"].clone();
+        }
+        let result = rig.task_tool(bots::MAIN_BOT_ID, args);
+        assert!(!result.is_error, "{}", result.content);
+        let task = rig
+            .tasks()
+            .into_iter()
+            .find(|task| text(task, "title") == title)
+            .unwrap();
+        text(&task, "id")
+    };
+    let marks = |task: &str| {
+        let turn = text(&rig.turns_of(task)[0], "id");
+        let reads = turn_state::private_reads(&rig.store, task, &turn);
+        let rules = crate::api::trust::AddressRules::new("")
+            .after_earlier_private_reads(reads.earlier_request);
+        rules.saw_page(link);
+        (
+            rules
+                .unknown(reads.this_request, vec![link.to_string()])
+                .is_some(),
+            turn_state::request_read_outside(&rig.store, task, &turn),
+        )
+    };
+
+    let thread = ask("ask-1");
+    turn_state::mark_read_private(&rig.store, &thread, "main-turn");
+    turn_state::mark_read_outside(&rig.store, &thread, "main-turn");
+    assert_eq!(marks(&start("Bot work", Some(&scout))), (true, true));
+    assert_eq!(marks(&start("Own work", None)), (true, true));
+
+    ask("ask-2");
+    let clean = start("Clean bot work", Some(&scout));
+    assert_eq!(marks(&clean), (false, false));
+    assert_eq!(marks(&start("Clean own work", None)), (false, false));
+
+    turn_state::mark_read_private(&rig.store, &thread, "main-turn");
+    let replied = rig.task_tool(
+        bots::MAIN_BOT_ID,
+        json!({ "action": "reply", "ids": [&clean], "request": "Use what you found" }),
+    );
+    assert!(!replied.is_error, "{}", replied.content);
+    assert!(marks(&clean).0);
 }

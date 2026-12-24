@@ -10,15 +10,40 @@ import {
 } from '../lib/slash-commands';
 import { RotateCcw, Sparkles } from './icons';
 import { EditorPicker, type PickerEntry } from './editor-picker';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type SlashEntry = PickerEntry & { command: SlashCommand };
 
 type Skills = Pick<MemoryView, 'skills' | 'addedSkills' | 'builtInSkills'>;
 
+const sectionName = (section: string) =>
+  section === 'Commands'
+    ? uiText('slash.commands')
+    : section === 'Your skills'
+      ? uiText('slash.your')
+      : uiText('slash.built');
+
 function SkillSource({ onLoad }: { onLoad(skills: Skills): void }) {
   const { data } = usePageData<MemoryView>('/api/memory');
   useEffect(() => {
     if (data) onLoad(data);
+  }, [data, onLoad]);
+  return null;
+}
+
+const ego: SlashCommand = {
+  name: 'ego-browser',
+  get description() {
+    return uiText('slash.ego');
+  },
+  kind: 'skill',
+  section: 'Commands',
+};
+
+function EgoSource({ onLoad }: { onLoad(on: boolean): void }) {
+  const { data } = usePageData<{ available: boolean; enabled: boolean }>('/api/ego-browser');
+  useEffect(() => {
+    if (data) onLoad(data.available && data.enabled);
   }, [data, onLoad]);
   return null;
 }
@@ -32,15 +57,18 @@ export function SlashPicker({
   skills: boolean;
   onRun(text: string, send: boolean): void;
 }) {
+  useInterfaceLanguage();
   const [wanted, setWanted] = useState(false);
   const [skills, setSkills] = useState<Skills | null>(null);
-  const commands = slashCommands(withSkills ? skills : null);
+  const [egoOn, setEgoOn] = useState(false);
+  const commands = [...(egoOn ? [ego] : []), ...slashCommands(withSkills ? skills : null)];
   return (
     <>
       {withSkills && wanted && <SkillSource onLoad={setSkills} />}
+      {withSkills && wanted && <EgoSource onLoad={setEgoOn} />}
       <EditorPicker
         editor={editor}
-        label="Commands"
+        label={uiText('common.commands')}
         onOpen={() => setWanted(true)}
         find={(current) => {
           const { doc } = current.state;
@@ -52,7 +80,7 @@ export function SlashPicker({
         entries={(query): SlashEntry[] =>
           visibleCommands(commands, query).shown.map((command) => ({
             key: command.name,
-            section: command.section,
+            section: sectionName(command.section),
             label: `/${command.name}`,
             hint: command.description,
             icon:
@@ -66,9 +94,13 @@ export function SlashPicker({
         }
         footer={(query) => {
           const { more } = visibleCommands(commands, query);
-          return more > 0 ? `Type to search ${more} more` : undefined;
+          return more > 0 ? uiText('chat.type_to', { more }) : undefined;
         }}
-        onPick={(entry) => onRun(commandText(entry.command), entry.command.kind === 'skill')}
+        onPick={(entry) =>
+          entry.command === ego
+            ? onRun('/ego-browser ', false)
+            : onRun(commandText(entry.command), entry.command.kind === 'skill')
+        }
       />
     </>
   );

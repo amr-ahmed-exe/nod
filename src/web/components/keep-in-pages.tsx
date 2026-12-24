@@ -7,8 +7,10 @@ import type { ImagePreview } from './attachment-images';
 import { artifactFromPreview } from './attachment-files';
 import { LayoutDashboard } from './icons';
 import { Button } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function KeepInPages({ item }: { item: ImagePreview }) {
+  useInterfaceLanguage();
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState<PageView | null>(null);
   const artifact = artifactFromPreview(item);
@@ -16,7 +18,7 @@ export function KeepInPages({ item }: { item: ImagePreview }) {
   if (page)
     return (
       <Button variant="ghost" size="sm" onClick={() => navigate(`/pages?page=${page.id}`)}>
-        Open in Pages
+        {uiText('chat.open_in')}
       </Button>
     );
   return (
@@ -24,8 +26,8 @@ export function KeepInPages({ item }: { item: ImagePreview }) {
       variant="ghost"
       size="icon"
       disabled={busy}
-      aria-label={`Keep ${item.name} in Pages`}
-      title="Keep in Pages"
+      aria-label={uiText('chat.keep_in', { name: item.name })}
+      title={uiText('chat.keep_in_2')}
       onClick={async () => {
         setBusy(true);
         try {
@@ -33,7 +35,7 @@ export function KeepInPages({ item }: { item: ImagePreview }) {
         } catch (cause) {
           window.dispatchEvent(
             new CustomEvent('nod:file-notice', {
-              detail: `Nod couldn't keep ${item.name} in Pages: ${errorMessage(cause)}`,
+              detail: uiText('files.keep', { name: item.name, reason: errorMessage(cause) }),
             }),
           );
         } finally {

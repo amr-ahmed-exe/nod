@@ -5,6 +5,7 @@ import { errorMessage, post } from '../lib/api';
 import { navigate } from '../lib/navigation';
 import { ChoiceBadge, ChoiceCopy } from './choice';
 import { ChevronRight } from './common-icons';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const names: Record<ChannelProvider, string> = { telegram: 'Telegram', whatsapp: 'WhatsApp' };
 
@@ -19,6 +20,7 @@ export function PhoneOfferCard({
   viewKey: string;
   onAnswered?(): void;
 }) {
+  useInterfaceLanguage();
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -52,7 +54,7 @@ export function PhoneOfferCard({
     >
       <div className="choice-card-heading">
         <div id={`${id}-question`} className="choice-card-title">
-          Get the result on your phone too?
+          {uiText('shell.get_the')}
         </div>
       </div>
       <div className="choice-card-list" role="group" aria-labelledby={`${id}-question`}>
@@ -84,7 +86,7 @@ export function PhoneOfferCard({
           aria-disabled={busy || undefined}
           onClick={() => void answer('not_now')}
         >
-          Not now
+          {uiText('common.not_now')}
         </button>
       </div>
     </section>

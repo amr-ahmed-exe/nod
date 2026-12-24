@@ -56,8 +56,14 @@ for (const image of images) {
   compose.services[image.service].pull_policy = 'never';
   await run('docker', ['tag', image.id, image.reference]);
 }
-compose.services['workspace-network'].image = compose.services.workspace.image;
-compose.services['workspace-network'].pull_policy = 'never';
+for (const service of ['workspace-network', 'scripts']) {
+  compose.services[service].image = compose.services.workspace.image;
+  compose.services[service].pull_policy = 'never';
+}
+const scriptSource = 'browser_run_sandbox.js';
+compose.services.runtime.volumes = compose.services.runtime.volumes.map((volume) =>
+  volume.replace('../../nod-rs/src/runtime/', './'),
+);
 await writeFile(join(bundle, 'compose.yaml'), stringify(compose));
 const files = [
   '.env.example',
@@ -69,6 +75,8 @@ const files = [
   'install.sh',
 ];
 await Promise.all(files.map((file) => copyFile(join(directory, file), join(bundle, file))));
+await copyFile(join(root, 'nod-rs/src/runtime', scriptSource), join(bundle, scriptSource));
+files.push(scriptSource);
 await writeFile(join(bundle, 'source-revision'), `${revision}\n`);
 await writeFile(join(bundle, 'architecture'), `${architecture}\n`);
 const save = spawn('docker', ['image', 'save', ...images.map((image) => image.reference)], {

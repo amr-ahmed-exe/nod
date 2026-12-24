@@ -18,7 +18,7 @@
   min-height: 0;
   padding: 20px 12px;
   overflow-y: auto;
-  border-right: 1px solid var(--color-border-tertiary);
+  border-inline-end: 1px solid var(--color-border-tertiary);
   background: var(--color-bg-sidebar);
 }
 .settings-nav ul {
@@ -52,7 +52,7 @@
   flex: none;
   width: 8px;
   height: 8px;
-  margin-left: auto;
+  margin-inline-start: auto;
   border-radius: 50%;
   background: var(--warning);
 }
@@ -83,24 +83,21 @@
 .account-settings-body {
   width: 100%;
   max-width: 1080px;
-  padding: 30px 64px 36px clamp(24px, 4vw, 56px);
+  padding-block: 30px 36px;
+  padding-inline: clamp(24px, 4vw, 56px) 64px;
   container: account-settings / inline-size;
 }
 .settings-category[hidden] {
   display: none;
 }
-.settings-category > h2 {
+.settings-category > h2,
+.settings-page-title {
   margin: 0 0 28px;
   font-size: 24px;
   font-weight: 550;
   line-height: 1.4;
   letter-spacing: -0.65px;
   outline: none;
-}
-.account-settings-body .statement-summary {
-  font-size: var(--text-body);
-  line-height: 1.6;
-  letter-spacing: normal;
 }
 .settings-page {
   position: relative;
@@ -109,24 +106,22 @@
   max-width: none;
   padding: 0;
 }
-.settings-page .vault-doors {
-  grid-template-columns: minmax(0, 560px);
+.settings-scroll:has(.settings-page:not([hidden]) .vault-empty),
+.account-settings-body:has(.settings-page:not([hidden]) .vault-empty),
+.settings-page:not([hidden]):has(.vault-empty),
+.settings-page .vault-page:has(.vault-empty),
+.settings-page .vault-layout:has(.vault-empty) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
 }
-.settings-page .vault-page.is-split .vault-layout {
-  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
-  gap: 24px;
-  min-height: 0;
-}
-.settings-page .vault-page.is-split .vault-detail-column {
-  padding-left: 24px;
-}
-.settings-page .vault-page.is-split .vault-hero {
-  padding-right: 88px;
+.settings-page:has(.vault-page.is-detail) > h2 {
+  display: none;
 }
 .settings-page .secondary-heading {
   position: absolute;
   top: 0;
-  right: 0;
+  inset-inline-end: 0;
   min-height: 0;
   margin: 0;
 }
@@ -160,47 +155,6 @@
   margin-top: 0;
   border-top: 1px solid var(--color-border-secondary);
 }
-.setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 32px;
-  min-height: 64px;
-  padding: 14px 0;
-}
-.setting-row + .setting-row {
-  border-top: 1px solid var(--color-border-secondary);
-}
-.setting-row-text {
-  flex: 1;
-  min-width: 0;
-}
-.setting-row-label {
-  display: block;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-.setting-row-description {
-  margin: 2px 0 0;
-  max-width: 560px;
-  color: var(--color-text-tertiary);
-  font-size: 13px;
-  line-height: 1.5;
-}
-.setting-row-control {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  max-width: 60%;
-}
-.setting-row-stacked {
-  min-height: 0;
-  padding-bottom: 12px;
-}
 .account-theme-row {
   flex-direction: column;
   align-items: stretch;
@@ -210,16 +164,6 @@
   flex: 1;
   max-width: none;
   justify-content: stretch;
-}
-.setting-row-description a {
-  display: inline;
-  color: var(--link);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.setting-row-description a:hover {
-  color: var(--link-hover);
-  background: none;
 }
 .account-region > h3,
 .settings-subheading {
@@ -232,9 +176,6 @@
   font-size: 15px;
   font-weight: 550;
   line-height: 1.5;
-}
-.setting-row-control svg {
-  flex: none;
 }
 .account-settings-body .search-picker-trigger {
   width: 260px;
@@ -348,7 +289,7 @@
   background: transparent;
   color: var(--color-text);
   cursor: pointer;
-  text-align: left;
+  text-align: start;
 }
 .account-theme-previews > button:hover:not([data-disabled]) {
   background: var(--hover);
@@ -371,7 +312,7 @@
   flex: none;
   width: 18px;
   height: 18px;
-  margin-left: auto;
+  margin-inline-start: auto;
   border-radius: var(--radius-full);
 }
 .account-theme-check:has(svg) {
@@ -433,7 +374,8 @@
 .account-theme-scene b:first-child {
   height: 12px;
   width: 52%;
-  margin: 0 0 4px auto;
+  margin-block: 0 4px;
+  margin-inline: auto 0;
   background: #ffd0de;
 }
 .account-theme-scene b:nth-child(3) {
@@ -550,7 +492,7 @@
   width: min(560px, calc(100vw - 32px));
 }
 .settings-review-dialog > h2 {
-  padding-right: 28px;
+  padding-inline-end: 28px;
   outline: none;
 }
 .settings-review-dialog > p {
@@ -614,27 +556,29 @@
   }
   .settings-nav {
     flex-direction: row;
-    margin-right: 52px;
+    margin-inline-end: 52px;
     padding: 10px 12px;
     overflow-x: auto;
-    border-right: 0;
+    border-inline-end: 0;
     border-bottom: 1px solid var(--color-border-secondary);
   }
   .settings-nav ul {
     flex-direction: row;
   }
   .settings-nav-ruled {
-    margin: 0 0 0 8px !important;
-    padding: 0 0 0 8px !important;
+    margin-block: 0 !important;
+    margin-inline: 8px 0 !important;
+    padding-block: 0 !important;
+    padding-inline: 8px 0 !important;
     border-top: 0;
-    border-left: 1px solid var(--color-border-secondary);
+    border-inline-start: 1px solid var(--color-border-secondary);
   }
   .settings-nav-item {
     white-space: nowrap;
   }
   .settings-dialog > .dialog-close {
     top: 0;
-    right: 0;
+    inset-inline-end: 0;
     width: 52px;
     height: 55px;
     border-bottom: 1px solid var(--color-border-secondary);
@@ -644,19 +588,20 @@
 }
 @media (max-width: 900px) {
   .account-settings-body {
-    padding-left: 28px;
+    padding-inline-start: 28px;
   }
 }
 @media (max-width: 760px) {
   .account-settings-body {
-    padding-right: 28px;
+    padding-inline-end: 28px;
   }
 }
 @media (max-width: 640px) {
   .account-settings-body {
     padding: 24px 20px 28px;
   }
-  .settings-category > h2 {
+  .settings-category > h2,
+  .settings-page-title {
     font-size: 21px;
     margin-bottom: 20px;
   }
@@ -668,17 +613,6 @@
   .settings-subheading {
     flex-wrap: wrap;
     gap: 6px;
-  }
-}
-@container account-settings (max-width: 560px) {
-  .setting-row {
-    flex-wrap: wrap;
-    gap: 10px 16px;
-  }
-  .setting-row-control:not(:has(> .switch:only-child)) {
-    flex-basis: 100%;
-    max-width: none;
-    justify-content: flex-start;
   }
 }
 @container account-settings (max-width: 400px) {
@@ -777,7 +711,7 @@
   display: grid;
   gap: 2px;
   min-width: 0;
-  text-align: left;
+  text-align: start;
 }
 .voice-picker-label > span,
 .voice-picker-label > small {
@@ -833,7 +767,7 @@
   display: grid;
   flex: none;
   gap: 4px;
-  padding-right: 24px;
+  padding-inline-end: 24px;
 }
 .voice-picker-heading h2 {
   margin: 0;
@@ -847,7 +781,7 @@
 .voice-picker-options {
   flex: 1;
   min-height: 0;
-  padding-right: 2px;
+  padding-inline-end: 2px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -987,7 +921,8 @@
 }
 .voice-provider-connection {
   width: min(340px, 62%);
-  margin: -4px 0 8px auto;
+  margin-block: -4px 8px;
+  margin-inline: auto 0;
 }
 @container account-settings (max-width: 400px) {
   .voice-settings-choice,
@@ -1031,7 +966,7 @@
 }
 .voice-provider-name {
   flex: 1;
-  text-align: left;
+  text-align: start;
 }
 .voice-picker-saving {
   flex: none;
@@ -1045,7 +980,7 @@
 }
 .account-region .chrome-steps {
   margin: 8px 0 4px;
-  padding-left: 20px;
+  padding-inline-start: 20px;
   font-size: 13px;
   line-height: 1.6;
   color: var(--color-text-secondary);

@@ -183,6 +183,8 @@ const QUOTA: &[&str] = &[
     "billing hard limit",
     "spending limit",
     "usage limit",
+    "usage_limit_exceeded",
+    "usage_limit_reached",
     "perday",
     "per day",
     "daily limit",

@@ -62,14 +62,18 @@ pub struct LocalServer {
     pub runtime: Arc<RuntimeManager>,
 }
 
+const BROWSERS_REMEMBERED: usize = 100;
+
 pub struct Live {
     subscribers: Mutex<Vec<(u64, Sender<String>)>>,
     active_sse: AtomicUsize,
     next_id: AtomicU64,
     origin: OnceLock<String>,
     runtime: OnceLock<Weak<RuntimeManager>>,
-    browser: Mutex<Option<Value>>,
+    browsers: Mutex<Vec<Value>>,
     revision: Mutex<Option<String>>,
+    #[cfg(feature = "desktop")]
+    phone: OnceLock<Arc<crate::phone::Phone>>,
 }
 
 impl Default for Live {
@@ -86,9 +90,21 @@ impl Live {
             next_id: AtomicU64::new(1),
             origin: OnceLock::new(),
             runtime: OnceLock::new(),
-            browser: Mutex::new(None),
+            browsers: Mutex::new(Vec::new()),
             revision: Mutex::new(None),
+            #[cfg(feature = "desktop")]
+            phone: OnceLock::new(),
         }
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn set_phone(&self, phone: Arc<crate::phone::Phone>) {
+        let _ = self.phone.set(phone);
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn phone(&self) -> Option<&Arc<crate::phone::Phone>> {
+        self.phone.get()
     }
 
     pub fn set_runtime(&self, runtime: Weak<RuntimeManager>) {
@@ -109,40 +125,54 @@ impl Live {
             return;
         }
         let thread: String = thread.chars().take(100).collect();
-        let previous = self
-            .browser
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone())
-            .and_then(|state| {
-                (state.get("browserId").and_then(Value::as_str) == Some(thread.as_str())).then(
-                    || {
-                        state
-                            .get("title")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string()
-                    },
-                )
-            })
-            .unwrap_or_default();
+        let Ok(mut browsers) = self.browsers.lock() else {
+            return;
+        };
+        let previous = browsers
+            .iter()
+            .position(|state| state["browserId"] == json!(thread))
+            .map(|at| browsers.remove(at));
         let title = title
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(|value| value.chars().take(100).collect::<String>())
-            .unwrap_or(previous);
-        if let Ok(mut guard) = self.browser.lock() {
-            *guard = Some(json!({
-                "browserId": thread,
-                "title": title,
-                "status": "running",
-                "lastActivityAt": storage::now_iso(),
-            }));
+            .unwrap_or_else(|| {
+                previous
+                    .as_ref()
+                    .and_then(|state| state["title"].as_str())
+                    .unwrap_or_default()
+                    .to_string()
+            });
+        browsers.push(json!({
+            "browserId": thread,
+            "title": title,
+            "status": "running",
+            "lastActivityAt": storage::now_iso(),
+        }));
+        if browsers.len() > BROWSERS_REMEMBERED {
+            browsers.remove(0);
         }
     }
 
+    pub fn close_browser_state(&self, thread: &str) {
+        if let Ok(mut browsers) = self.browsers.lock()
+            && let Some(state) = browsers
+                .iter_mut()
+                .find(|state| state["browserId"] == json!(thread))
+        {
+            state["status"] = json!("closed");
+        }
+    }
+
+    pub fn browser_states(&self) -> Vec<Value> {
+        self.browsers
+            .lock()
+            .map(|browsers| browsers.iter().rev().cloned().collect())
+            .unwrap_or_default()
+    }
+
     pub fn browser_state(&self) -> Option<Value> {
-        self.browser.lock().ok().and_then(|guard| guard.clone())
+        self.browser_states().into_iter().next()
     }
 
     pub fn browser_thread(&self) -> Option<String> {
@@ -224,6 +254,7 @@ impl LocalServer {
         bind_host: &str,
         bind_port: u16,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        crate::api::settle_onboarding(&store);
         let public_origin = configured_public_origin();
         let is_server = mode::server_runtime().is_some();
         let auth_env = std::env::var("NOD_AUTH_TOKEN").ok();
@@ -264,6 +295,10 @@ impl LocalServer {
         let live = Arc::new(Live::new());
         live.set_origin(origin.clone());
         api::chrome_browser::start_if_enabled(&store, &live);
+        #[cfg(feature = "desktop")]
+        if !is_server {
+            api::devices::attach(&store, &live, port, &auth_token);
+        }
         let runtime = RuntimeManager::new(Arc::clone(&live));
         api::channels::ensure_background_listeners(Arc::clone(&store), Arc::clone(&live));
         let owner_id = api::OWNER.to_string();
@@ -334,19 +369,33 @@ impl LocalServer {
 
     pub fn start_scheduler(&self) {
         crate::api::schedules::start_scheduler(Arc::clone(&self.store), Arc::clone(&self.live));
+        crate::api::account::start_catalog_refresh(Arc::clone(&self.store), Arc::clone(&self.live));
     }
 
     pub fn bootstrap_url(&self, next_path: &str) -> String {
-        let safe_next = if next_path == "/setup.html" {
-            "/setup.html"
-        } else {
-            "/"
-        };
+        let safe_next = safe_boot_target(next_path);
         format!(
             "{}/__nod_boot?t={}&next={}",
-            self.origin, self.bootstrap_nonce, safe_next
+            self.origin,
+            self.bootstrap_nonce,
+            crate::util::url_encode_component(safe_next)
         )
     }
+}
+
+const BOOT_TARGETS: [&str; 4] = [
+    "/",
+    "/setup.html",
+    "/setup.html?firstSetup=true",
+    "/onboarding?welcome=complete",
+];
+
+fn safe_boot_target(next: &str) -> &'static str {
+    BOOT_TARGETS
+        .iter()
+        .find(|target| **target == next)
+        .copied()
+        .unwrap_or("/")
 }
 
 fn spawn_worker(rx: Arc<Mutex<Receiver<tiny_http::Request>>>, ctx: Arc<ServerContext>) {
@@ -596,6 +645,17 @@ fn handle_request(mut request: tiny_http::Request, ctx: &ServerContext) {
         );
         return;
     }
+    if request_header(&request, "X-Nod-Phone").is_some()
+        && api::devices::widens_computer_access(&path, &body)
+    {
+        send_json_error(
+            request,
+            403,
+            "This can be turned on only on your computer.",
+            cors_origin,
+        );
+        return;
+    }
     let method = request.method().as_str().to_string();
     let _route_class = route_class_for(&path);
     let _payload_bucket = payload_size_bucket(body_bytes.len());
@@ -697,10 +757,7 @@ fn handle_bootstrap(
         send_json_error(request, 403, "Desktop bootstrap token already used.", None);
         return;
     }
-    let next = match query.get("next").map(String::as_str) {
-        Some("/setup.html") => "/setup.html",
-        _ => "/",
-    };
+    let next = safe_boot_target(query.get("next").map(String::as_str).unwrap_or("/"));
     let cookie = format!(
         "{AUTH_COOKIE_NAME}={}; HttpOnly; SameSite=Strict; Path=/",
         auth_cookie_value(&ctx.auth_token)
@@ -1728,6 +1785,28 @@ mod tests {
         let soon = std::time::Instant::now() + Duration::from_millis(40);
         let slow = read_bounded_body(&mut Trickle(usize::MAX), usize::MAX / 2, soon);
         assert!(matches!(slow, Err(BodyFailure::TooSlow(_))));
+    }
+
+    #[test]
+    fn the_desktop_opens_only_its_own_first_run_pages() {
+        assert_eq!(
+            safe_boot_target("/onboarding?welcome=complete"),
+            "/onboarding?welcome=complete"
+        );
+        assert_eq!(
+            safe_boot_target("/setup.html?firstSetup=true"),
+            "/setup.html?firstSetup=true"
+        );
+        assert_eq!(safe_boot_target("https://evil.example/"), "/");
+        assert_eq!(safe_boot_target("/onboarding?welcome=complete&x=1"), "/");
+        let query = parse_query(&format!(
+            "next={}",
+            crate::util::url_encode_component("/setup.html?firstSetup=true")
+        ));
+        assert_eq!(
+            query.get("next").map(String::as_str),
+            Some("/setup.html?firstSetup=true")
+        );
     }
 
     #[test]

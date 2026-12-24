@@ -4,15 +4,24 @@ import { api, errorMessage } from '../lib/api';
 
 type BrowserState = { currentBrowser: CurrentBrowser | null };
 
-export function useBrowserState() {
+export function useBrowserState(enabled = true, threadId?: string, watching = true) {
   const [data, setData] = useState<BrowserState | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
+    if (!enabled) return;
+    const every = watching ? 2500 : 10_000;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
+      if (document.hidden) {
+        timer = setTimeout(() => void refresh(), every);
+        return;
+      }
       try {
-        const next = await api<BrowserState>('/api/browser', { signal: controller.signal });
+        const next = await api<BrowserState>(
+          threadId ? `/api/browser?thread=${encodeURIComponent(threadId)}` : '/api/browser',
+          { signal: controller.signal },
+        );
         if (!controller.signal.aborted) {
           setData(next);
           setError('');
@@ -23,7 +32,7 @@ export function useBrowserState() {
           setError(errorMessage(cause));
         }
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), 2500);
+        if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), every);
       }
     }
     void refresh();
@@ -31,7 +40,7 @@ export function useBrowserState() {
       controller.abort();
       clearTimeout(timer);
     };
-  }, []);
+  }, [enabled, threadId, watching]);
   function browserStopped(browserId: string) {
     setData((current) =>
       current?.currentBrowser?.browserId === browserId

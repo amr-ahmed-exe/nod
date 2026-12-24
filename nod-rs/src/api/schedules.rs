@@ -271,8 +271,11 @@ fn parse_model(body: &Value, store: &Store) -> Result<Value, String> {
         return Err("Choose a valid model.".to_string());
     }
     let selection = json!({ "connectionId": connection, "modelId": model, "effort": effort });
-    if selected_model_override(store, Some(&selection)).is_none() {
+    let Some((connection, _)) = selected_model_override(store, Some(&selection)) else {
         return Err("Choose a connected model.".to_string());
+    };
+    if connection["provider"] == json!(crate::opencode::PROVIDER) {
+        return Err(crate::opencode::ONLY_MAIN.to_string());
     }
     Ok(selection)
 }
@@ -607,7 +610,7 @@ fn message_preview(text: &str) -> String {
     }
 }
 
-fn run_view(_store: &Store, run: &Value) -> Value {
+fn run_view(store: &Store, run: &Value) -> Value {
     let message_text = run
         .get("messageText")
         .and_then(Value::as_str)
@@ -640,6 +643,7 @@ fn run_view(_store: &Store, run: &Value) -> Value {
         "messagePreview": message_text.map(message_preview),
         "messageText": message_text.map(|value| json!(value)).unwrap_or(Value::Null),
         "attachmentMessageId": run.get("attachmentMessageId").and_then(Value::as_str).map(|value| json!(value)).unwrap_or(Value::Null),
+        "delivery": super::channels::delivery_of(store, &text(run, "messageId")),
         "quiet": text(run, "status") == "succeeded" && message_text.is_none(),
         "seen": run.get("seen").and_then(Value::as_str).filter(|value| !value.is_empty()).map(|value| json!(message_preview(value))),
         "costUsd": run.get("costUsd").and_then(Value::as_f64).map_or(Value::Null, |value| json!(value))

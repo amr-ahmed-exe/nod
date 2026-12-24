@@ -5,8 +5,8 @@ import type { VaultActivity, VaultActivityEntry } from '../../shared/contracts';
 import { api, errorMessage } from '../lib/api';
 import { formatDayLabel, formatTime, useDateFormat, type DateFormat } from '../lib/date-format';
 import { Button, Notice } from './ui';
-import { becauseText } from '../../shared/trust';
-import { vaultActivityTitle, vaultReasons as reasons } from '../../shared/vault-activity';
+import { becauseText, vaultActivityTitle, vaultReason } from '../lib/vault-activity-text';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const icons = {
   sign_in: KeyRound,
@@ -21,12 +21,13 @@ const icons = {
 };
 
 function pill(entry: VaultActivityEntry): [string, string] {
-  if (entry.action === 'asked') return ['Not used', 'is-held'];
-  if (entry.action === 'held') return [`Held: ${reasons[entry.reason].toLowerCase()}`, 'is-held'];
+  if (entry.action === 'asked') return [uiText('common.not_5'), 'is-held'];
+  if (entry.action === 'held')
+    return [uiText('common.held', { reason: vaultReason(entry.reason).toLowerCase() }), 'is-held'];
   if (['always', 'allowed', 'code_typed', 'said_yes'].includes(entry.reason))
-    return [reasons[entry.reason], 'is-approved'];
-  if (entry.reason === 'schedule') return [reasons.schedule, 'is-schedule'];
-  return [reasons[entry.reason], ''];
+    return [vaultReason(entry.reason), 'is-approved'];
+  if (entry.reason === 'schedule') return [vaultReason('schedule'), 'is-schedule'];
+  return [vaultReason(entry.reason), ''];
 }
 
 export function VaultUse({
@@ -110,6 +111,7 @@ export function VaultActivityPages({
   item?: string;
   opener?(entry: VaultActivityEntry): (() => void) | undefined;
 }) {
+  useInterfaceLanguage();
   const [more, setMore] = useState<VaultActivityEntry[]>([]);
   const [next, setNext] = useState(activity.next);
   const [loading, setLoading] = useState(false);
@@ -152,7 +154,7 @@ export function VaultActivityPages({
       {error && <Notice>{error}</Notice>}
       {next && (
         <Button variant="ghost" size="sm" disabled={loading} onClick={() => void load()}>
-          Show earlier
+          {uiText('common.show_3')}
         </Button>
       )}
     </>

@@ -31,25 +31,36 @@ const METHODS: &[&str] = &[
 ];
 const NEWER_METHODS: &[&str] = &["download", "hold", "injectCredentials", "upload"];
 const STOPPED: &str = "The private browser stopped before it answered.";
-const OLDER_IMAGE: &str = " If this keeps happening after an app update, the private browser may be an older version that does not know this step. Reinstalling the private computer from Setup updates it.";
+const OLDER_IMAGE: &str = " If this keeps happening after an app update, the private browser may be an older version that does not know this step. In the desktop app the owner can update an older private browser with Update the private browser in the notice Nod shows; files and sign-ins stay.";
 
-static ENTRY_CHECK: LazyLock<u64> = LazyLock::new(|| {
+fn protocol_number(name: &str) -> u64 {
     serde_json::from_str::<Value>(include_str!("../../../src/shared/browser-protocol.json"))
         .ok()
-        .and_then(|file| file.get("entryCheck")?.as_u64())
-        .expect("browser-protocol.json names the entry check number")
-});
-
-#[cfg(test)]
-pub fn entry_check_number() -> u64 {
-    *ENTRY_CHECK
+        .and_then(|file| file.get(name)?.as_u64())
+        .expect("browser-protocol.json names the protocol numbers")
 }
 
-pub fn has_entry_check(hello: &Value) -> bool {
+static ENTRY_CHECK: LazyLock<u64> = LazyLock::new(|| protocol_number("entryCheck"));
+static IMAGE: LazyLock<u64> = LazyLock::new(|| protocol_number("image"));
+
+#[cfg(test)]
+pub fn image_number() -> u64 {
+    *IMAGE
+}
+
+fn reaches(hello: &Value, number: u64) -> bool {
     hello
         .get("protocol")
         .and_then(Value::as_u64)
-        .is_some_and(|number| number >= *ENTRY_CHECK)
+        .is_some_and(|reported| reported >= number)
+}
+
+pub fn has_entry_check(hello: &Value) -> bool {
+    reaches(hello, *ENTRY_CHECK)
+}
+
+pub fn is_current_image(hello: &Value) -> bool {
+    reaches(hello, *IMAGE)
 }
 
 static ERROR_MESSAGES: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
@@ -346,7 +357,7 @@ fn wait_response(
                     ));
                 }
                 if value.get("ok").and_then(Value::as_bool) == Some(true) {
-                    return Ok(Some(value.get("result").cloned().unwrap_or(Value::Null)));
+                    return Ok(Some(value));
                 }
                 if let Some(error) = value.get("error").and_then(Value::as_str) {
                     let detail = value
@@ -366,6 +377,25 @@ fn wait_response(
             }
         }
     }
+}
+
+fn last_picture(method: &str, input: Option<&Value>, answer: &Value) -> bool {
+    method == "screenshot"
+        && input.is_none_or(|input| input.get("marks").is_none())
+        && answer
+            .pointer("/metadata/screen/state")
+            .and_then(Value::as_str)
+            == Some("last_known")
+}
+
+fn result_of(method: &str, input: Option<&Value>, mut answer: Value) -> Result<Value, BridgeError> {
+    if last_picture(method, input, &answer) {
+        return Err(BridgeError::response("browser_not_open".to_string(), None));
+    }
+    Ok(answer
+        .get_mut("result")
+        .map(Value::take)
+        .unwrap_or(Value::Null))
 }
 
 fn unfinished_message(method: &str, timeout: Duration) -> String {
@@ -507,8 +537,8 @@ pub fn call(
     let _ = child.wait();
 
     match outcome {
-        Ok(Some(result)) => Ok(Answer {
-            result,
+        Ok(Some(answer)) => Ok(Answer {
+            result: result_of(method, input, answer)?,
             bytes: sink.map(|sink| sink.bytes).unwrap_or_default(),
         }),
         Ok(None) => Err(BridgeError::uncertain(unfinished_message(method, timeout))),
@@ -589,6 +619,23 @@ mod tests {
         )
         .expect("reading");
         assert!(reading["request"].get("input").is_none());
+    }
+
+    #[test]
+    fn a_closed_browser_does_not_hand_out_its_last_picture_as_the_screen() {
+        let answer = |state: &str| json!({ "ok": true, "result": "cGljdHVyZQ==", "metadata": { "screen": { "state": state } } });
+        let closed = result_of("screenshot", None, answer("last_known")).unwrap_err();
+        assert_eq!(closed.code.as_deref(), Some("browser_not_open"));
+        let frame = json!({ "format": "jpeg" });
+        assert!(result_of("screenshot", Some(&frame), answer("last_known")).is_err());
+        for (method, input, state) in [
+            ("screenshot", None, "live"),
+            ("screenshot", Some(json!({ "marks": true })), "last_known"),
+            ("act", None, "last_known"),
+        ] {
+            let result = result_of(method, input.as_ref(), answer(state)).unwrap();
+            assert_eq!(result, json!("cGljdHVyZQ=="));
+        }
     }
 
     #[test]
@@ -700,7 +747,7 @@ mod tests {
         let result = wait_response(&rx, "req-1", Instant::now() + Duration::from_secs(1), None)
             .unwrap()
             .expect("result");
-        assert_eq!(result["text"], json!("hello"));
+        assert_eq!(result["result"]["text"], json!("hello"));
     }
 
     #[test]
@@ -850,7 +897,7 @@ mod tests {
         .unwrap()
         .expect("result");
         assert_eq!(sink.bytes, b"hello world");
-        assert_eq!(result["name"], json!("a.txt"));
+        assert_eq!(result["result"]["name"], json!("a.txt"));
 
         let (tx, rx) = mpsc::channel();
         tx.send(Ok(piece("0123456789"))).unwrap();
@@ -916,7 +963,7 @@ mod tests {
         let stopped = BridgeError::uncertain(STOPPED);
         let hinted = with_image_hint("upload", stopped);
         assert!(hinted.message.contains("older version"));
-        assert!(hinted.message.contains("Setup"));
+        assert!(hinted.message.contains("Update the private browser"));
         let plain = with_image_hint("act", BridgeError::uncertain(STOPPED));
         assert!(!plain.message.contains("older version"));
         let coded = with_image_hint(

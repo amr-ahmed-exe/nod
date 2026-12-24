@@ -40,7 +40,7 @@ An assistant that reads your email, calendar and documents holds a copy of your 
 
 ### A check the agent can't skip
 
-Models can be persuaded. A web page or an email can carry instructions written for an AI. Nod's Rust server does not ask a model to judge permission. A browser mutation becomes a card for the exact page and arguments, and runs only when you allow that card. A scheduled run can't allow one. A connected app change becomes a card with its exact arguments, and workspace_bash runs only a command your latest message names. That keeps injected text out of the permission decision; it does not make the model immune to being fooled about what to propose. [See how approvals work](/trust/approvals/).
+Models can be persuaded. A web page or an email can carry instructions written for an AI. Nod's Rust server asks no model to judge permission unless you turn on [fewer approval cards](/trust/approvals/#fewer-approval-cards), which covers only some connected-app actions. A browser mutation becomes a card for the exact page and arguments, and runs only when you allow that card. A scheduled run can't allow one. A connected app change becomes a card with its exact arguments, and workspace_bash runs only a command your latest message names. That keeps injected text out of the permission decision; it does not make the model immune to being fooled about what to propose. [See how approvals work](/trust/approvals/).
 
 ### Checkable, not just promised
 

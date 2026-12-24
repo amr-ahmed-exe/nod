@@ -6,7 +6,7 @@ use std::time::Duration;
 const ENDPOINT: &str = "https://mcp.exa.ai/mcp";
 const QUERY_CHARS: usize = 500;
 const MOST_RESULTS: u64 = 10;
-const RESULT_CHARS: usize = 16_000;
+const RESULT_CHARS: usize = 9_000;
 
 #[cfg(test)]
 pub static LOCAL_SERVICE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);

@@ -9,7 +9,7 @@ import { createAgentBrowserComputer } from '../agent-browser/index.ts';
 import { RuntimeTimeLimitError } from '../process.ts';
 import { containerBrowserOptions } from './config.ts';
 import {
-  browserEntryCheck,
+  browserImageNumber,
   browserFrame,
   browserInputResult,
   browserMetadata,
@@ -81,6 +81,11 @@ async function dispatch(
       return computer.upload(request.threadId, { ...input, bytes: await upload }, signal);
     }
     case 'screenshot': {
+      if (request.input && 'marks' in request.input) {
+        const shot = await computer.markedScreenshot?.(request.threadId, signal);
+        if (shot && shot.image.length > imageBytes) throw new Error();
+        return shot ? { ...shot, image: shot.image.toString('base64') } : null;
+      }
       const image = await computer.screenshot(request.threadId, signal, request.input?.format);
       if (image && image.length > imageBytes) throw new Error();
       return image?.toString('base64') ?? null;
@@ -297,7 +302,7 @@ export async function startContainerBrowserWorker(
           response = {
             id: input.id,
             ok: true,
-            result: { protocol: browserEntryCheck },
+            result: { protocol: browserImageNumber },
             metadata: metadata(),
           };
         } else if (input.method === 'quiesce') {

@@ -5,7 +5,8 @@
   align-items: center;
   gap: 12px;
   min-height: 52px;
-  padding: 10px 12px 10px 16px;
+  padding-block: 10px;
+  padding-inline: 16px 12px;
   padding-inline-end: calc(12px + var(--presentation-actions-inset, 0px));
 }
 .places-toolbar > span {
@@ -56,7 +57,7 @@
 .places-map-label {
   position: absolute;
   bottom: 10px;
-  left: 12px;
+  inset-inline-start: 12px;
   color: var(--color-text-tertiary);
   font-size: 10px;
 }
@@ -140,7 +141,7 @@
   padding: 12px;
   border: 0;
   border-radius: var(--control-radius);
-  text-align: left;
+  text-align: start;
   color: var(--color-text);
   background: transparent;
   cursor: pointer;

@@ -10,6 +10,7 @@ import {
   type ChromeStatus as Status,
 } from '../lib/chrome-connection';
 import { usePageData } from '../hooks/use-page-data';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const path = '/api/chrome-browser';
 const waitMs = 3000;
@@ -20,21 +21,28 @@ function connectionLine(data: Status) {
     case 'error':
       return data.error;
     case 'no-browser':
-      return 'No supported browser was found on this computer. Nod looks for Google Chrome, Chromium, Microsoft Edge and Brave.';
+      return uiText('computer.no');
     case 'connected': {
-      const version = data.extensionVersion ? `, extension ${data.extensionVersion}` : '';
-      return `Connected to ${data.profileName ?? 'Chrome'}${version}. Checked ${checked}.`;
+      const version = data.extensionVersion
+        ? uiText('computer.extension', { extensionVersion: data.extensionVersion })
+        : '';
+      return uiText('computer.connected', {
+        profile: data.profileName ?? 'Chrome',
+        version,
+        checked,
+      });
     }
     case 'disconnected':
-      return 'Disconnected. Nod will not use your browser until you connect.';
+      return uiText('computer.disconnected');
     case 'not-connecting':
-      return `The Nod extension was found in ${checked}, but it is not connected right now. Open chrome://extensions, make sure Nod for Chrome is on, press its reload button, then check again.`;
+      return uiText('computer.the_nod', { checked });
     default:
-      return `Checked ${checked}. The Nod extension has not connected yet. Load it with the steps below.`;
+      return uiText('computer.checked', { checked });
   }
 }
 
 export function ChromeBrowserSettings() {
+  useInterfaceLanguage();
   const { data, error: loadError, update, refresh } = usePageData<Status>(path);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -61,14 +69,11 @@ export function ChromeBrowserSettings() {
 
   return (
     <section className="account-region">
-      <SettingRow
-        label="Use my own Chrome"
-        description="Let Nod work in tabs of your own Chrome, with your sign-ins, in work you start. Nod uses only tabs it opens or a tab you share, and asks on a card before every open, click, typing and key press. Passwords, codes and card numbers are never read or typed."
-      >
+      <SettingRow label={uiText('computer.use_my')} description={uiText('computer.let_nod_4')}>
         <Switch
           checked={data.enabled}
           disabled={busy}
-          aria-label="Use my own Chrome"
+          aria-label={uiText('computer.use_my')}
           onCheckedChange={(enabled) =>
             void save(() =>
               api<Status>(path, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
@@ -80,19 +85,22 @@ export function ChromeBrowserSettings() {
         <>
           <p className="field-hint" role="status">
             {connectionLine(data)}
-            {data.connected && data.activeHost ? ` Working in ${data.activeHost}.` : ''}
+            {data.connected && data.activeHost
+              ? uiText('computer.working', { activeHost: data.activeHost })
+              : ''}
           </p>
           {connectionState(data) === 'not-connecting' && (
             <Button variant="secondary" size="sm" disabled={busy} onClick={() => void refresh()}>
-              Check again
+              {uiText('common.check_2')}
             </Button>
           )}
           {!data.connected && (
             <ol className="chrome-steps">
               <li>
-                In your browser, open <code>chrome://extensions</code> and turn on Developer mode.
+                {uiText('computer.in_your')} <code>chrome://extensions</code>{' '}
+                {uiText('computer.and')}
               </li>
-              <li>Choose Load unpacked and pick this folder:</li>
+              <li>{uiText('computer.choose')}</li>
             </ol>
           )}
           {!data.connected && data.extensionFolder && (
@@ -104,16 +112,11 @@ export function ChromeBrowserSettings() {
                 disabled={busy}
                 onClick={() => void save(() => post<Status>(`${path}/open-folder`))}
               >
-                Open folder
+                {uiText('common.open_6')}
               </Button>
             </div>
           )}
-          {!data.connected && (
-            <p className="field-hint">
-              Nod connects by itself. Chrome shows a developer-mode notice each time it starts,
-              because you load the extension yourself.
-            </p>
-          )}
+          {!data.connected && <p className="field-hint">{uiText('computer.nod')}</p>}
           {(data.connected || data.disconnectedByOwner) && (
             <Button
               variant="secondary"
@@ -125,7 +128,7 @@ export function ChromeBrowserSettings() {
                 )
               }
             >
-              {data.disconnectedByOwner ? 'Connect' : 'Disconnect'}
+              {data.disconnectedByOwner ? uiText('common.connect_2') : uiText('common.disconnect')}
             </Button>
           )}
         </>

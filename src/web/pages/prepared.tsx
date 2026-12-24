@@ -5,20 +5,24 @@ import { navigate } from '../lib/navigation';
 import { safeMessageLink } from '../lib/message-links';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import './prepared.css';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export function PreparedWork({ id }: { id: string }) {
+  useInterfaceLanguage();
   const { data, error, refresh } = usePageData<ProactiveIssue>(`/api/prepared/${id}`);
   const format = useDateFormat();
   return (
     <div className="content-page secondary-page prepared-work" data-analytics-private>
       <Button variant="ghost" onClick={() => navigate('/')}>
-        Back to chat
+        {uiText('pages.back_to_chat')}
       </Button>
       {error ? (
         <>
-          <Notice>Could not load this prepared work. {error}</Notice>
+          <Notice>
+            {uiText('pages.prepared_failed')} {error}
+          </Notice>
           <Button variant="outline" onClick={() => void refresh()}>
-            Try again
+            {uiText('common.try')}
           </Button>
         </>
       ) : !data ? (
@@ -28,23 +32,21 @@ export function PreparedWork({ id }: { id: string }) {
           <header className="page-heading prepared-work-heading">
             <h1 className="page-title">{data.title}</h1>
             <p className="prepared-work-time">
-              Last updated{' '}
+              {uiText('common.last')}{' '}
               <time dateTime={data.updatedAt}>{formatDateTime(data.updatedAt, format)}</time>
             </p>
           </header>
           {(data.state === 'resolved' || data.state === 'dismissed') && (
             <Notice kind="info">
-              {data.state === 'resolved'
-                ? 'This matter is resolved.'
-                : 'You dismissed this matter.'}
+              {data.state === 'resolved' ? uiText('pages.resolved') : uiText('pages.dismissed')}
             </Notice>
           )}
-          <section aria-label="Prepared result">
+          <section aria-label={uiText('pages.prepared_result')}>
             <div className="prepared-work-draft">{data.draft}</div>
           </section>
           {data.unknowns.length > 0 && (
             <section className="prepared-work-notes">
-              <h2>Needs checking</h2>
+              <h2>{uiText('pages.needs_checking')}</h2>
               <ul>
                 {data.unknowns.map((unknown, index) => (
                   <li key={index}>{unknown}</li>
@@ -53,7 +55,7 @@ export function PreparedWork({ id }: { id: string }) {
             </section>
           )}
           <section className="prepared-work-sources">
-            <h2>Sources</h2>
+            <h2>{uiText('pages.sources')}</h2>
             <ul>
               {data.sources.map((source) => {
                 const link = source.url

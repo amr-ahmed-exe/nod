@@ -7,7 +7,7 @@ sidebar:
 
 Nod has a small set of actions that can change something outside the chat. Reading runs directly. A change becomes a card, and the card runs only the exact action it shows.
 
-There is no separate safety classifier in this Rust build. The server decides from the tool, the owner scope, the run type and the exact arguments. The model cannot approve its own call.
+The server decides from the tool, the owner scope, the run type and the exact arguments. The model cannot approve its own call. An [optional approval check](#fewer-approval-cards), off by default, can skip some connected-app cards.
 
 ## What runs directly
 
@@ -15,6 +15,7 @@ These run without an approval card:
 
 - A chat reply, question or [task](/use/tasks/) update.
 - Reading a public web page: `open`, `snapshot`, `scroll`, `back`, `forward`, `reload`, `tab_list`, `tab_switch`, `wait` and `screenshot`.
+- In Nod's browser, in work you start: `hover`, and clicking a plain link to another address. See [Sandbox and browser](/how-it-works/sandbox-and-browser/#browser-mutations) for what counts as one.
 - Handing the private browser to you for a step only you can do. It isn't an action on a page, so it has no card. You press **Return to Nod** or **Cancel**, and what you do there never reaches the model as text. See [Nod's browser](/use/browser/#hand-the-browser-to-you).
 - Saving a public file into the workspace when you wrote its address or a search or page showed it. The file counts as outside content.
 - Reading a workspace file: `workspace_ls`, `workspace_read`, `workspace_find` and `workspace_grep`.
@@ -26,19 +27,22 @@ The workspace has no provider keys and no host files. A read there can't act in 
 
 ## What waits for a card
 
-| Action                                    | What the card shows                                                                                 | Who can approve it         |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------- | -------------------------- |
-| Change a web page                         | The public page, the control and the exact click, text, key, option, script, drag or dialog         | You, in chat or in the app |
-| Click a control that downloads a file     | The page, the control and the name the file will be saved under                                     | You, in chat or in the app |
-| Upload a workspace file to a page         | The page, the field, the file name, its size, type and path, and its SHA-256 hash under **Details** | You, in chat or in the app |
-| Sign in with a saved login                | The website and the name of the saved login                                                         | You, in the app only       |
-| Save, write or edit a file on this PC     | The destination and the complete new text or every exact replacement                                | You, in the desktop app    |
-| Move, trash or create a folder on this PC | The source and destination, or the new folder name                                                  | You, in the desktop app    |
-| Run a command in the private computer     | The whole command, or every command of a plan, and the internet setting it uses                     | You, in chat or in the app |
-| Delete a schedule                         | Its title and the next run                                                                          | You                        |
-| Change data in a connected app            | The app, the action and every argument it will send                                                 | You, in chat or in the app |
-| Enter details on a careers site           | The company and the site (its own address and path) for one apply chat                              | You, in chat or in the app |
-| Change the job search limits              | Each limit with its old and new number                                                              | You, in chat or in the app |
+| Action                                                                                                                                     | What the card shows                                                                                 | Who can approve it                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Change a web page                                                                                                                          | The public page, the control and the exact click, text, key, option, script, drag or dialog         | You, in chat or in the app                    |
+| Click a control that downloads a file                                                                                                      | The page, the control and the name the file will be saved under                                     | You, in chat or in the app                    |
+| Upload a workspace file to a page                                                                                                          | The page, the field, the file name, its size, type and path, and its SHA-256 hash under **Details** | You, in chat or in the app                    |
+| Sign in with a saved login                                                                                                                 | The website and the name of the saved login                                                         | You, in the app only                          |
+| Save, write or edit a file on this PC                                                                                                      | The destination and the complete new text or every exact replacement                                | You, in the desktop app                       |
+| Move, trash or create a folder on this PC                                                                                                  | The source and destination, or the new folder name                                                  | You, in the desktop app                       |
+| Run a command in the private computer                                                                                                      | The whole command, or every command of a plan, and the internet setting it uses                     | You, in chat or in the app                    |
+| Change a file, use the web or read outside your folders with [OpenCode's own tools](/connect/models/#opencodes-own-tools-on-your-computer) | The change, the address, the search words or the path                                               | You, in the desktop app, web app or phone app |
+| Run any other line than the read-only ones in an [OpenCode chat](/connect/models/#commands-on-your-computer)                               | The exact line, the folder and the time limit                                                       | You, in the desktop app, web app or phone app |
+| Delegate a job to a tool on this PC                                                                                                        | The tool, the model, the folder, the time limit and the whole job                                   | You, in chat or in the app                    |
+| Delete a schedule                                                                                                                          | Its title and the next run                                                                          | You                                           |
+| Change data in a connected app                                                                                                             | The app, the action and every argument it will send                                                 | You, in chat or in the app                    |
+| Enter details on a careers site                                                                                                            | The company and the site (its own address and path) for one apply chat                              | You, in chat or in the app                    |
+| Change the job search limits                                                                                                               | Each limit with its old and new number                                                              | You, in chat or in the app                    |
 
 Trashing a local file always waits for a card, even when your message names it. A move runs without one only when your message asks for the move and names both the file and the destination folder.
 
@@ -61,6 +65,24 @@ Your words stop counting once Nod reads outside content for that request, such a
 
 A card for a schedule delete appears when your message doesn't already cover the delete.
 
+## Fewer approval cards
+
+**Fewer approval cards** in **Settings → Privacy & data** is off by default, and only your press on the switch turns it on: no tool and no chat message can. With it on, your chat model looks at one connected-app action that would show a card and answers whether your own words asked for exactly that action. It adds one model request for each such action, counted in **Usage** and against your monthly limit. A model can be wrong.
+
+Fixed code decides first what can be checked at all. Everything else shows its card with no extra request:
+
+- Only Gmail, Outlook, Google Calendar, Slack, Microsoft Teams, Notion, Todoist, Google Tasks, Google Docs, Google Sheets, Linear, Asana, Jira, Trello and ClickUp, and only actions that send, reply, post, create, add, draft, comment or react. Apps of an MCP server, an API or a command on your computer are never checked.
+- Never sending or replying to email. A Gmail or Outlook draft can be checked.
+- Never payments or purchases, passwords or sign-in, deleting or cancelling, sharing, publishing, invitations or calendar guests, access or permissions, files, attachments, uploads or downloads, forwarding, rules, settings or schedules, commands, or bulk actions.
+- Never browser, Chrome or ego lite steps, or commands and files on your computer.
+- Only work you started with a message you typed to Nod in the desktop app, the web app or a paired phone. Never in a bot's own chat, never a task given to a bot, never Telegram, WhatsApp, a schedule or a background task, and never a turn that began from a voice message, a tapped answer, a suggested task or a button that sends text for you.
+- Every address, name, link, number and amount in the arguments must be written in your own messages of the last 24 hours in this chat. An address that only a mail or a page named keeps the card. Forwarded and quoted text is not your words.
+- Nothing once Nod has read private or outside content in this request, such as an email, a web page, a file or a connected app's answer. What an earlier request read doesn't stop the check, and still gives no permission: every address, link and number has to be in your own messages.
+
+The model gets your recent messages, your rules and the exact action as data. The server then checks that the words the model quotes are really in one of your messages. A slow (10 seconds), failed, unclear or doubtful answer shows the card, and the card says why when the check couldn't run. **Stop** during the check runs nothing. The same action is not run a second time on the same words.
+
+An action that runs this way uses the same one-use approval as a card you press. Its card stays in the chat, says your message asked for it, quotes the words it relied on and shows whether it was done, failed or may have run.
+
 ## Job search
 
 A card to **apply at a company on a site** is bound to that company's own apply chat and that one site. Approving it lets Nod ask for individual steps there; each step still gets its own card. A **change the job search limits** card shows exactly the numbers it will save and runs only if the current numbers are still the ones it showed, and Nod skips the card when your message gave those exact new numbers. Nod starts an apply chat by itself only when your rules or an enabled schedule say to; otherwise it refuses and records why. See [Job search](/use/job-search/#nod-starts-one-by-itself).
@@ -73,7 +95,7 @@ A draft that one bot shows for another is a card, not an action. Selecting **Sen
 
 ## What this build doesn't do
 
-- It doesn't fill a saved card into the browser. A saved login goes in only on a sign-in card, on the exact website it was saved for, and never in a schedule, a background run, a helper bot or a phone chat. The card is skipped only when your own message in this request names the website and Nod has not yet read outside content in that request; opening the sign-in page counts as reading, so the card normally appears.
+- It doesn't fill a saved card into the browser. A saved login goes in only on a sign-in card, on the exact website it was saved for, and never in a schedule, a background run, a helper bot or a Telegram or WhatsApp chat. The card is skipped only when your own message in this request names the website and Nod has not yet read outside content in that request; opening the sign-in page counts as reading, so the card normally appears.
 - It doesn't drive native apps. See [Computer use](/connect/computer-use/).
 - It doesn't turn an approval into a lasting rule. Each proposed step gets its own card.
 
@@ -81,7 +103,7 @@ A draft that one bot shows for another is a card, not an action. Selecting **Sen
 
 A scheduled or background run may read public pages, scroll, wait, take a screenshot, run workspace read tools and read a connected app. It may not:
 
-- click, fill, type, press a key, choose an option, drag, run a page script or answer a dialog;
+- click, hover, fill, type, press a key, choose an option, drag, run a page script or answer a dialog;
 - click a download control, upload a file, hand the browser to you, or sign in with a saved login;
 - run `workspace_bash`;
 - read or change a file on your computer;
@@ -96,11 +118,12 @@ Nod shows a short title, the target and the arguments it saved. A card for a con
 
 You can also answer a card by typing in chat, Telegram or WhatsApp. A card for a connected app is the exception: a bare **yes** or **ok** never decides it, so use its button or reply directly to the message that carries the card. A waiting card reaches Telegram or WhatsApp only with [Nod's next reply there](/use/channels/#answer-approvals-and-questions). A short reply goes to the model that reads it: it counts as yes only for an unconditional approval and as no only for a definite refusal, in any language. A conditional answer, a question or an undecided one does nothing, and the model must answer within 10 seconds or the reply is treated as a normal message. A typed reply answers only one card. With exactly one card waiting, it is that card, as long as no message from you came after it. With several waiting, reply directly to the message that carries the card you mean, in chat or in Telegram or WhatsApp, or use its buttons; Nod never guesses. Payment, sign-in and Vault cards can only be answered on the card itself. Text from apps, websites, email and other bots never answers a card, and neither does a message you forward in Telegram or WhatsApp.
 
-Some cards can be allowed only in a Nod client: the desktop app or the web app. A command in the private computer (a single command, a plan of several, or a background job) any change to a file on your computer (moving, writing, editing, exporting or trashing it), a step in your own Chrome, a browser step that uploads a file, runs a script on a page or downloads a file, a skill you add, and an action of a connected app whose server runs on your own computer or network are decided there, never from Telegram or WhatsApp, and so is any kind of card Nod does not know. Nod decides this from the app's record when you answer, so an app that moved to your own computer no longer counts as public, and an app it cannot find, or whose record shows no address, counts as local unless it is a hosted account. The card says in plain words that the tool runs on your own computer. A plan with even one such step is decided in the app as a whole. Telegram or WhatsApp names what is waiting in plain words, says to open Nod, shows no Allow button and accepts no yes, an Allow press or an always-allow choice. You can still decline from the phone. Payment, sign-in and Vault cards stay in the app, with no phone answer at all. Saving a schedule or a bot, an action of a connected app on a public HTTPS address, and a click, a typed value, a key press or a choice in Nod's private browser can still be allowed from the phone.
+Some cards can be allowed only in a Nod client: the desktop app, the web app or the Nod app on your phone. Work you start from a [paired phone](/connect/phone/#work-from-a-paired-phone) counts as started by you in the desktop app. A command in the private computer (a single command, a plan of several, or a background job) any change to a file on your computer (moving, writing, editing, exporting or trashing it), a step in your own Chrome or ego lite browser, a job delegated to a tool on your computer, a request from OpenCode's own tools or a command from an OpenCode chat, a browser step that uploads a file, runs a script on a page or downloads a file, a skill you add, and an action of a connected app whose server runs on your own computer or network are decided there, never from Telegram or WhatsApp, and so is any kind of card Nod does not know. Nod decides this from the app's record when you answer, so an app that moved to your own computer no longer counts as public, and an app it cannot find, or whose record shows no address, counts as local unless it is a hosted account. The card says in plain words that the tool runs on your own computer. A plan with even one such step is decided in the app as a whole. Telegram or WhatsApp names what is waiting in plain words, says to open Nod, shows no Allow button and accepts no yes, an Allow press or an always-allow choice. You can still decline from the phone. Payment, sign-in and Vault cards stay in the app, with no phone answer at all. Saving a schedule or a bot, an action of a connected app on a public HTTPS address, and a click, a typed value, a key press or a choice in Nod's private browser can still be allowed from the phone.
 
 Telegram and WhatsApp show the whole action, with recipients, copies and the subject before the message text. When any of it would be cut or left out, such as a very long command, a private link or a hidden character, the phone message says to open Nod, offers no buttons and accepts no yes.
 
 - The card appears in the chat where Nod asked. Its button names the action; selecting it runs the saved action once. The same action needs a new card the next time you ask for it.
+- A card for [OpenCode's own tools](/connect/models/#opencodes-own-tools-on-your-computer) or for one of its [commands](/connect/models/#commands-on-your-computer) holds the reply that asked. Allowing it lets that reply run the request once, and no new request is started. **Stop**, expiry or a restart closes it without running anything.
 - When you allow the last waiting card of a chat, Nod continues your request with the result. Only your own messages count as your words, so the name on a card never permits anything else. In a group chat or a room, send a message to continue.
 - **Deny** runs nothing and keeps no pending action.
 - An expired card changes nothing.
@@ -108,7 +131,17 @@ Telegram and WhatsApp show the whole action, with recipients, copies and the sub
 
 For a browser step, a page that changed after the card is shown stops the action. Nod does not retry it.
 
+A [browser script](/use/browser/#several-steps-at-once) is checked step by step. A step that needs a card stops the script, and nothing after it runs.
+
+For a job [delegated to a tool on your computer](/connect/delegate-tools/), the card holds the whole job and says it is sent to that tool's own service. It is offered only in work you start in chat in the desktop app. Allowing it runs the tool once in the background; a run that **Stop** or the time limit cut off is shown as uncertain.
+
 For a step in your own Chrome, the card says it runs in your signed-in Chrome and names the page address, the control and the text or key. A page, control, name or link or form target that changed after the card, or a page read again, stops the action. The typed text is shown as one escaped quoted line. Nod does not retry it, and a step with no answer is shown as uncertain.
+
+For [your ego lite browser](/connect/ego-lite/), the first visit to each site in a job waits on a card that says it is your signed-in browser and names the site. Every click, typing, key press, choice, drag, dialog answer and click by position waits on its own card, bound to the page address and control. Nod does nothing if they changed.
+
+### Why Nod asked
+
+In the web and desktop apps each card says in one line which fixed rule raised it, for example that an app action sends or changes data, that a command deletes files or follows outside content, that your message didn't clearly ask for a change to Nod's settings, or that Nod didn't find an address in your messages, a search or a page. The line comes from the rule alone. It never repeats the action's arguments or anything a page, email or model wrote.
 
 ## Usage
 

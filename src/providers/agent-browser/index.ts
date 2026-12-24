@@ -25,7 +25,7 @@ import { isEnterKey } from '../../shared/browser-keys.ts';
 import type { BrowserHandoffInput } from '../../shared/browser-handoff.ts';
 import { threadIdentity } from '../../ports/thread-identity.ts';
 import { runProcess, serviceEnvironment } from '../process.ts';
-import { createBrowserProxy, browserUrl } from './network.ts';
+import { createBrowserProxy, browserUrl, privateAddress } from './network.ts';
 import { credentialFields } from './credentials.ts';
 import { openDevtools, type BoundSignInControl } from './devtools.ts';
 import { entryRefusalError, entryRequest, type EntryRole } from './entry-check.ts';
@@ -553,11 +553,12 @@ export function createAgentBrowserComputer(options: {
   function selector(value: string | undefined): string {
     if (!value?.trim() || value.includes('\0'))
       throw new Error('A valid observed selector or element reference is required.');
-    return value;
+    const ref = referenceOf(value);
+    return ref ? `@${ref}` : value;
   }
 
   const referenceOf = (value: string | undefined) =>
-    /^@?(?:ref=)?(e\d+)$/.exec(value?.trim() ?? '')?.[1];
+    /^@?(?:ref=)?(e\d+)$/.exec(value?.trim().replace(/^\[(ref=e\d+)\]$/, '$1') ?? '')?.[1];
 
   async function shutDown(state: BrowserState) {
     const socket = state.socket ?? (await daemonSocket(state).catch(() => undefined));
@@ -1108,14 +1109,10 @@ export function createAgentBrowserComputer(options: {
       return await command(state, request, options);
     } catch (error) {
       if (!(error instanceof DaemonCommandError)) throw error;
-      const scope = request.action === 'snapshot' ? request.selector : undefined;
-      if (typeof scope === 'string') {
-        if (error.detail === `Selector '${scope}' did not match any element`)
-          throw new BrowserActionError('browser_snapshot_scope_missing');
-        if (error.detail?.startsWith(`Invalid selector '${scope}': SyntaxError:`))
-          throw new BrowserActionError('browser_snapshot_scope_invalid');
-      }
-      throw new BrowserActionError('browser_observation_failed');
+      throw new BrowserActionError(
+        'browser_observation_failed',
+        error.detail && redactBrowserText(error.detail, state.secrets),
+      );
     }
   }
 
@@ -1221,12 +1218,12 @@ export function createAgentBrowserComputer(options: {
         text: 'The page opened a new tab that has not loaded. Take a snapshot again.',
         url,
       };
-    const scope =
+    let scope =
       input?.action === 'snapshot' && input.selector ? selector(input.selector) : undefined;
     const offset = input?.action === 'snapshot' ? (input.offset ?? 0) : 0;
     if (!Number.isInteger(offset) || offset < 0)
       throw new Error('Choose a non-negative page offset.');
-    const snapshot = async () => {
+    const snapshot = async (scope?: string) => {
       const devtools = state.secrets.size ? await inspector(state) : undefined;
       try {
         await devtools?.mask(true, [], false, true);
@@ -1240,7 +1237,21 @@ export function createAgentBrowserComputer(options: {
         devtools?.close();
       }
     };
-    const data = await snapshot();
+    let unscoped = '';
+    let data = await snapshot(scope).catch(async (error: unknown) => {
+      if (!scope || !(error instanceof BrowserActionError)) throw error;
+      unscoped = `The snapshot selector was not used, so this is the whole page. ${error.detail ?? ''}\n`;
+      scope = undefined;
+      return snapshot();
+    });
+    if (!scope && !Object.keys(data.refs ?? {}).length) {
+      await command(
+        state,
+        { action: 'waitforloadstate', state: 'load', timeout: 10_000 },
+        { signal },
+      ).catch(() => {});
+      data = await snapshot();
+    }
     if (await privateDocumentOpen(state, signal)) throw new BrowserLockedError();
     const incoming =
       data.refs && typeof data.refs === 'object' ? (data.refs as Record<string, unknown>) : {};
@@ -1265,9 +1276,10 @@ export function createAgentBrowserComputer(options: {
         });
       }
     const page = redactBrowserText(String(data.snapshot ?? ''), state.secrets);
-    const end = Math.min(page.length, offset + snapshotChars);
+    const start = Math.min(page.length, offset);
+    const end = Math.min(page.length, start + snapshotChars);
     return {
-      text: `Page (${offset}-${end} of ${page.length} characters${end < page.length ? `; snapshot with offset ${end} continues` : ''}):\n${page.slice(offset, end)}`,
+      text: `${unscoped}Page (${start}-${end} of ${page.length} characters${end < page.length ? `; snapshot with offset ${end} continues` : ''}):\n${page.slice(start, end)}`,
       url: redactBrowserUrl(url, state.secrets),
     };
   }
@@ -1384,6 +1396,8 @@ export function createAgentBrowserComputer(options: {
       signal?.throwIfAborted();
       if (input.action === 'open') {
         const url = browserUrl(input.url ?? '');
+        if (!privateNetwork && (await privateAddress(url.hostname)))
+          throw new BrowserActionError('browser_address_refused');
         if (state.closing || disposed) throw new BrowserLockedError();
         signal?.throwIfAborted();
         const resumeUrl = new URL(url);
@@ -2304,7 +2318,7 @@ export function createAgentBrowserComputer(options: {
         )
         .catch(() => undefined);
       return {
-        controls: (resolved?.controls ?? []).map((control) => ({
+        controls: (resolved?.controls ?? []).slice(0, 100).map((control) => ({
           role: control.role,
           name: redactBrowserText(control.name, state.secrets).slice(0, 300),
         })),
@@ -2331,22 +2345,28 @@ export function createAgentBrowserComputer(options: {
     };
   }
 
-  async function submissionOf(
+  async function effectOf(
     state: BrowserState,
     target: { selector?: string; point?: { x: number; y: number }; focused?: boolean },
     enter: boolean,
+    link: boolean,
   ) {
     const ref = referenceOf(target.selector);
-    if (ref && !state.refs.has(ref)) return undefined;
+    if (ref && !state.refs.has(ref)) return {};
     const devtools = await inspector(state).catch(() => undefined);
     try {
-      const found = devtools
-        ? await (ref ? pointOf(state, ref) : Promise.resolve(target))
-            .then((query) => devtools.submits(query, enter))
-            .catch(() => 'unknown' as const)
-        : ('unknown' as const);
-      if (found === 'unknown' || !found) return found ?? undefined;
-      return { method: found.method, to: found.to };
+      const query = ref ? await pointOf(state, ref).catch(() => undefined) : target;
+      if (!devtools || !query) return { rawSubmits: 'unknown' as const };
+      const found = await devtools.submits(query, enter).catch(() => 'unknown' as const);
+      const navigates = link && (await devtools.navigates(query).catch(() => false));
+      return {
+        ...(found
+          ? {
+              rawSubmits: found === 'unknown' ? found : { method: found.method, to: found.to },
+            }
+          : {}),
+        ...(navigates ? { navigates: true as const } : {}),
+      };
     } finally {
       devtools?.close();
     }
@@ -2367,10 +2387,11 @@ export function createAgentBrowserComputer(options: {
     const enter =
       (step.action === 'press' && isEnterKey(step.key)) ||
       (step.action === 'type' && /[\r\n]/.test(step.text ?? ''));
-    const submits =
-      step.action === 'click' || enter ? await submissionOf(state, target, enter) : undefined;
-    if (step.action !== 'drag')
-      return { controls, sourceIdentity, ...(submits ? { rawSubmits: submits } : {}) };
+    const effect =
+      step.action === 'click' || enter
+        ? await effectOf(state, target, enter, controls[0]?.role === 'link')
+        : {};
+    if (step.action !== 'drag') return { controls, sourceIdentity, ...effect };
     const drop = step.targetSelector
       ? { selector: step.targetSelector }
       : step.points && step.points.length > 1
@@ -2392,6 +2413,7 @@ export function createAgentBrowserComputer(options: {
     dialog?: string,
   ) {
     const details = step.action ? await stepControls(state, step) : undefined;
+    const view = step.x !== undefined && !dialog ? await viewOf(state) : undefined;
     const target = createHmac('sha256', targetKey)
       .update(
         JSON.stringify({
@@ -2400,10 +2422,11 @@ export function createAgentBrowserComputer(options: {
           action: step.action,
           key: step.key,
           details,
+          view,
         }),
       )
       .digest('hex');
-    return { target, details };
+    return { target, details, view };
   }
 
   async function onTarget(
@@ -2476,7 +2499,7 @@ export function createAgentBrowserComputer(options: {
       const dialog = answersDialog(step?.action) ? await openDialog(state) : undefined;
       const url = dialog ? await dialogPageUrl(state) : await currentUrl(state);
       const page = { origin: browserUrl(url).origin, url: redactBrowserUrl(url, state.secrets) };
-      const { target, details } = await targetDetails(
+      const { target, details, view } = await targetDetails(
         state,
         step ?? ({ action: 'snapshot' } as BrowserAction),
         url,
@@ -2487,7 +2510,9 @@ export function createAgentBrowserComputer(options: {
       return {
         ...page,
         target,
+        ...(view ? { view: { url: page.url, ...view } } : {}),
         ...(details?.controls ? { controls: details.controls } : {}),
+        ...(details && 'navigates' in details ? { navigates: true } : {}),
         ...(submits
           ? {
               submits:
@@ -2655,6 +2680,7 @@ export function createAgentBrowserComputer(options: {
     state: BrowserState,
     signal?: AbortSignal,
     format: 'png' | 'jpeg' = 'png',
+    annotate = false,
   ): Promise<Buffer> {
     if (state.saved.navigationFailed) throw new BrowserActionError('browser_navigation_failed');
     await currentUrl(state, signal);
@@ -2670,7 +2696,7 @@ export function createAgentBrowserComputer(options: {
           action: 'screenshot',
           path,
           fullPage: false,
-          annotate: false,
+          annotate,
           ...(jpeg && { format: 'jpeg', quality: 60 }),
         },
         { signal },
@@ -2683,7 +2709,7 @@ export function createAgentBrowserComputer(options: {
       await devtools?.mask(false).catch(() => {});
       devtools?.close();
     }
-    if (jpeg) {
+    if (jpeg || annotate) {
       await chmod(path, 0o600);
       const frame = await readFile(path).finally(() => rm(path, { force: true }));
       if (!frame.length) throw new Error('The browser screenshot is empty.');
@@ -2952,6 +2978,26 @@ export function createAgentBrowserComputer(options: {
     });
   }
 
+  async function viewOf(state: BrowserState, signal?: AbortSignal) {
+    const [w, h, sx, sy] = z.tuple([z.number(), z.number(), z.number(), z.number()]).parse(
+      await evaluate(state, '[innerWidth, innerHeight, scrollX, scrollY]', signal, {
+        readOnly: true,
+      }),
+    );
+    return { w, h, sx, sy };
+  }
+
+  async function markedScreenshot(id: string, signal?: AbortSignal) {
+    const state = browsers.get(threadIdentity(id));
+    if (!state?.started) return null;
+    if (state.injecting) throw new BrowserLockedError();
+    return serialize(state, async () => {
+      const { url } = await observe(state, signal);
+      const image = await captureScreen(state, signal, 'png', true);
+      return { image, view: { url, ...(await viewOf(state, signal)) } };
+    });
+  }
+
   function releaseGroup(group: ProfileGroup) {
     if (disposed || [...browsers.values()].some((entry) => entry.group === group)) return;
     group.closing ??= (async () => {
@@ -3065,6 +3111,7 @@ export function createAgentBrowserComputer(options: {
     cardDestinations: tracked(cardDestinations),
     checkoutImage: tracked(checkoutImage),
     currentPage: tracked(currentPage),
+    markedScreenshot: tracked(markedScreenshot),
     signInMethods: tracked(signInMethods),
     selectSignInMethod: tracked(selectSignInMethod),
     hold: tracked(hold),

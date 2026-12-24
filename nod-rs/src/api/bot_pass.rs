@@ -180,7 +180,7 @@ fn pass(ctx: &Ctx, id: &str) -> Reply {
             }),
         );
     }
-    let ready = super::configuration_for_bot(ctx.store, ctx.runtime.is_ready(), Some(&target_id));
+    let ready = super::configuration_for_bot(ctx.store, Some(&target_id));
     if ready.get("llmReady").and_then(Value::as_bool) != Some(true) {
         return Reply::json(
             503,

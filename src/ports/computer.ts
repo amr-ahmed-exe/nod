@@ -102,9 +102,18 @@ export interface BrowserPage {
   url: string;
   target?: string;
   controls?: BrowserControl[];
+  navigates?: boolean;
   submits?: { method: string; to: string } | 'unknown';
   dropTarget?: BrowserControl[];
   dialog?: string;
+  view?: BrowserView;
+}
+export interface BrowserView {
+  url: string;
+  w: number;
+  h: number;
+  sx: number;
+  sy: number;
 }
 export interface CredentialInput {
   threadId: string;
@@ -165,6 +174,10 @@ export interface Computer {
     signal?: AbortSignal,
     format?: 'png' | 'jpeg',
   ): Promise<Buffer | null>;
+  markedScreenshot?(
+    threadId: string,
+    signal?: AbortSignal,
+  ): Promise<{ image: Buffer; view: BrowserView } | null>;
   control(
     threadId: string,
     input: BrowserHandoffInput,

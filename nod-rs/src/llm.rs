@@ -10,6 +10,11 @@ use std::io::{BufRead, BufReader};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+mod openai_responses;
+
+pub(crate) use openai_responses::chatgpt_choices;
+use openai_responses::{REPLAY_FIELD, complete_responses_round};
+
 pub const DEMO: &str = "demo";
 const NOD_REFERER: &str = "https://github.com/amr-ahmed-exe/nod";
 const NOD_TITLE: &str = "nod";
@@ -182,6 +187,106 @@ struct RoundLimits<'a> {
     patience: Option<Duration>,
     pause: &'a dyn Fn(&[RoundUsage]) -> Option<Pause>,
     followup: &'a dyn Fn(&str) -> Option<String>,
+    added: &'a dyn Fn() -> Vec<ToolSpec>,
+}
+
+const NO_TOOLS: &dyn Fn() -> Vec<ToolSpec> = &Vec::new;
+
+const OLD_RESULT_CHARS: usize = 6_000;
+const OLD_RESULT_SLACK: usize = 400;
+
+fn shortened_result(text: &str) -> Option<String> {
+    let total = text.chars().count();
+    if total <= OLD_RESULT_CHARS + OLD_RESULT_SLACK {
+        return None;
+    }
+    let kept: String = text.chars().take(OLD_RESULT_CHARS).collect();
+    Some(format!(
+        "{kept}\n[{} more characters of this earlier result were left out to keep the request small. Call the tool again for the part you need.]",
+        total - OLD_RESULT_CHARS
+    ))
+}
+
+fn shorten_text(value: &mut Value) {
+    if let Some(short) = value.as_str().and_then(shortened_result) {
+        *value = json!(short);
+    }
+}
+
+fn shorten_old_openai_results(messages: &mut [Value]) {
+    for message in messages
+        .iter_mut()
+        .filter(|message| message["role"] == "tool")
+    {
+        shorten_text(&mut message["content"]);
+    }
+}
+
+fn shorten_old_anthropic_results(messages: &mut [Value]) {
+    for message in messages {
+        let Some(blocks) = message["content"].as_array_mut() else {
+            continue;
+        };
+        for block in blocks
+            .iter_mut()
+            .filter(|block| block["type"] == "tool_result")
+        {
+            match &mut block["content"] {
+                Value::Array(parts) => parts
+                    .iter_mut()
+                    .filter(|part| part["type"] == "text")
+                    .for_each(|part| shorten_text(&mut part["text"])),
+                other => shorten_text(other),
+            }
+        }
+    }
+}
+
+fn shorten_old_google_results(contents: &mut [Value]) {
+    for content in contents {
+        let Some(parts) = content["parts"].as_array_mut() else {
+            continue;
+        };
+        for part in parts {
+            if let Some(result) = part.pointer_mut("/functionResponse/response/result") {
+                shorten_text(result);
+            }
+        }
+    }
+}
+
+fn with_added(base: &[Value], added: &[ToolSpec], render: fn(&ToolSpec) -> Value) -> Vec<Value> {
+    base.iter()
+        .cloned()
+        .chain(added.iter().map(render))
+        .collect()
+}
+
+fn openai_tool(tool: &ToolSpec) -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": normalize_tool_schema(&tool.parameters)
+        }
+    })
+}
+
+fn anthropic_tool(tool: &ToolSpec) -> Value {
+    json!({
+        "name": tool.name,
+        "description": tool.description,
+        "input_schema": normalize_tool_schema(&tool.parameters)
+    })
+}
+
+fn google_tool(tool: &ToolSpec) -> Value {
+    json!({
+        "name": tool.name,
+        "description": tool.description,
+        "parameters": normalize_tool_schema(&tool.parameters)
+    })
 }
 
 struct Followup<'a> {
@@ -1085,16 +1190,16 @@ where
 
 const WAITING_FOR_OWNER: &str = "Waiting for your answer\u{2026}";
 
-fn tool_step(name: &str) -> &'static str {
+pub(crate) fn tool_step(name: &str) -> &'static str {
     match name {
         "web_search" => "Searching the web\u{2026}",
         "web_fetch" => "Reading a web page\u{2026}",
-        "browser" => "Using the browser\u{2026}",
+        "browser" | "browser_run" => "Using the browser\u{2026}",
         "workspace_ls" | "workspace_read" | "workspace_find" | "workspace_grep" => {
             "Looking through files\u{2026}"
         }
         "workspace_write" | "workspace_edit" => "Writing a file\u{2026}",
-        "workspace_bash" => "Running a command\u{2026}",
+        "workspace_bash" | "computer_command" => "Running a command\u{2026}",
         "workspace_job" => "Checking a command\u{2026}",
         "create_page" => "Making a page\u{2026}",
         "present" => "Making a card\u{2026}",
@@ -1848,6 +1953,7 @@ struct ModelCandidate {
     key: String,
     url: String,
     claude: Option<ClaudePlan>,
+    chatgpt: Option<String>,
     effort: String,
     context_window: u64,
 }
@@ -1923,6 +2029,8 @@ fn build_candidate(
     } else {
         None
     };
+    let chatgpt =
+        crate::api::chatgpt_plan::is_plan_connection(connection).then(|| connection_id.to_string());
     let key = {
         let primary = text(connection, "key");
         if primary.trim().is_empty() {
@@ -1934,9 +2042,11 @@ fn build_candidate(
     .trim()
     .to_string();
     if claude.is_none()
+        && chatgpt.is_none()
         && provider != "compatible"
         && provider != "bifrost"
         && provider != "ollama"
+        && provider != crate::opencode::PROVIDER
         && key.is_empty()
     {
         return Err(format!(
@@ -1952,8 +2062,13 @@ fn build_candidate(
         provider,
         sight,
         key,
-        url: text(connection, "url"),
+        url: if chatgpt.is_some() {
+            crate::chatgpt::service().resource
+        } else {
+            text(connection, "url")
+        },
         claude,
+        chatgpt,
         effort: text(selection, "effort"),
         context_window,
     })
@@ -1968,6 +2083,16 @@ fn probe_limit(limit: Duration) -> Duration {
         return Duration::from_secs(seconds);
     }
     limit
+}
+
+impl ModelCandidate {
+    fn label(&self) -> String {
+        if self.provider == crate::opencode::PROVIDER {
+            self.name.clone()
+        } else {
+            format!("{}/{}", self.provider, self.model_id)
+        }
+    }
 }
 
 fn connection_of<'a>(connections: &'a [Value], candidate: &ModelCandidate) -> Option<&'a Value> {
@@ -2009,8 +2134,10 @@ fn probe_sight(
             patience: None,
             pause: &|_: &[RoundUsage]| None,
             followup: &|_: &str| None,
+            added: NO_TOOLS,
         };
         let result = run_candidate_with_tools(
+            store,
             &forced,
             &history,
             None,
@@ -2021,6 +2148,7 @@ fn probe_sight(
             &|| Instant::now() >= deadline,
             limits,
             &mut spent,
+            None,
         );
         if result.is_ok() && spent.iter().all(RoundUsage::is_empty) {
             spent = vec![RoundUsage {
@@ -2039,6 +2167,11 @@ fn probe_sight(
         );
         match result {
             Ok(out) if crate::images::test_code_read(code, &out.text) => return Probe::Read,
+            Ok(out) if out.text.trim().is_empty() => {
+                return Probe::Failed(
+                    "The model answered nothing to the picture test.".to_string(),
+                );
+            }
             Ok(_) if attempt == 0 => {}
             Ok(_) => return Probe::Missed,
             Err(error) if error.cause.kind == Some(Kind::NoPictures) => return Probe::Refused,
@@ -2065,6 +2198,13 @@ fn learn_sight(
             return Err(error);
         }
     };
+    if !crate::api::model_sight::settles(&candidate.model_id, sees, basis) {
+        crate::api::model_sight::note_tried(connection, &candidate.model_id);
+        return Ok(Known {
+            sight: Sight::Unknown,
+            basis: Basis::Nothing,
+        });
+    }
     crate::api::model_sight::remember(store, connection, &candidate.model_id, sees, basis);
     Ok(Known {
         sight: if sees { Sight::Sees } else { Sight::Blind },
@@ -2155,6 +2295,7 @@ fn prefer_idle<E: FnMut(StreamEvent<'_>)>(
 
 #[allow(clippy::too_many_arguments)]
 fn run_candidate_with_tools<E, H, S>(
+    store: &Store,
     candidate: &ModelCandidate,
     history: &[(String, String)],
     system_prompt: Option<&str>,
@@ -2165,6 +2306,7 @@ fn run_candidate_with_tools<E, H, S>(
     stopped: &S,
     limits: RoundLimits<'_>,
     spent: &mut Vec<RoundUsage>,
+    program: Option<&crate::opencode::Chat<'_>>,
 ) -> CandidateResult
 where
     E: FnMut(StreamEvent<'_>),
@@ -2182,6 +2324,24 @@ where
         results
     };
     let on_tool = &mut screened;
+    if candidate.provider == crate::opencode::PROVIDER {
+        let Some(chat) = program else {
+            return Err(CandidateError {
+                message: crate::opencode::NOT_HERE.to_string(),
+                retryable: true,
+                emitted_any: false,
+                cause: Default::default(),
+            });
+        };
+        let turn = crate::opencode::Turn {
+            model: &candidate.model_id,
+            effort: limits.effort,
+            history: &history,
+            tools,
+            most_calls: max_rounds,
+        };
+        return program_answer(chat, &turn, on_event, on_tool, stopped, spent);
+    }
     let (system, newest_history) = place_current_context(system_prompt, &history);
     let system_prompt = system.as_deref();
     let full_history: Vec<(String, String)> = match system_prompt {
@@ -2264,8 +2424,21 @@ where
             spent,
         );
     }
+    let plan_token = candidate.chatgpt.as_ref().map(|connection_id| {
+        move || {
+            crate::api::chatgpt_plan::access(store, connection_id).map_err(|error| {
+                let mut failure = RoundFailure::new(error.message, false, false);
+                if error.requires_reconnect {
+                    failure.kind = Some(Kind::KeyRefused);
+                }
+                failure
+            })
+        }
+    });
     let base = if candidate.provider == "compatible" || candidate.provider == "bifrost" {
         normalize_base(&candidate.url)
+    } else if plan_token.is_some() {
+        candidate.url.clone()
     } else if candidate.provider == "azure" {
         candidate.url.trim_end_matches('/').to_string()
     } else {
@@ -2299,6 +2472,9 @@ where
         &candidate.model_id,
         &candidate.key,
         cache_key.as_deref(),
+        plan_token
+            .as_ref()
+            .map(|token| token as &dyn Fn() -> Result<String, RoundFailure>),
         &full_history,
         tools,
         max_rounds,
@@ -2310,12 +2486,55 @@ where
     )
 }
 
+fn program_answer<E, H, S>(
+    chat: &crate::opencode::Chat<'_>,
+    turn: &crate::opencode::Turn<'_>,
+    on_event: &mut E,
+    on_tool: &mut H,
+    stopped: &S,
+    spent: &mut Vec<RoundUsage>,
+) -> CandidateResult
+where
+    E: FnMut(StreamEvent<'_>),
+    H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
+    S: Fn() -> bool,
+{
+    let mut usage = RoundUsage::default();
+    let answer = crate::opencode::run(chat, turn, on_event, on_tool, stopped, &mut usage);
+    if usage.calls > 0 {
+        spent.push(usage);
+    }
+    match answer {
+        Ok(answer) => Ok(CandidateOutput {
+            text: answer.text,
+            thinking: answer.thinking,
+            paused: None,
+        }),
+        Err(failure) => Err(CandidateError {
+            retryable: !failure.stopped && !failure.acted && !failure.emitted,
+            emitted_any: failure.emitted || failure.acted,
+            message: failure.message,
+            cause: Default::default(),
+        }),
+    }
+}
+
 fn is_context_overflow_message(msg: &str) -> bool {
     let lower = msg.to_ascii_lowercase();
     lower.contains("context length")
         || lower.contains("maximum context")
         || lower.contains("too many tokens")
         || lower.contains("token limit")
+}
+
+pub fn can_answer_once(store: &Store, selection: &Value) -> bool {
+    let connections = crate::api::models_internal(store)
+        .get("connections")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    build_candidate(store, &connections, selection)
+        .is_ok_and(|candidate| candidate.provider != crate::opencode::PROVIDER)
 }
 
 pub fn complete_with_selection(
@@ -2374,7 +2593,7 @@ fn spent_outcome(
     candidate: &ModelCandidate,
     rounds: &[RoundUsage],
 ) -> CompletionOutcome {
-    let (cost_usd, pricing) = if candidate.claude.is_some() {
+    let (cost_usd, pricing) = if candidate.claude.is_some() || candidate.chatgpt.is_some() {
         (PLAN_COST, "plan")
     } else {
         let catalog = catalog_pricing(connections, &candidate.connection_id, &candidate.model_id);
@@ -2438,6 +2657,8 @@ where
         stopped,
         pause,
         &|_| None,
+        NO_TOOLS,
+        None,
     )
 }
 
@@ -2455,6 +2676,8 @@ pub fn complete_with_followup<E, H, S, P>(
     stopped: S,
     pause: P,
     followup: &dyn Fn(&str) -> Option<String>,
+    added: &dyn Fn() -> Vec<ToolSpec>,
+    program: Option<&crate::opencode::Chat<'_>>,
 ) -> Result<CompletionOutcome, String>
 where
     E: FnMut(StreamEvent<'_>),
@@ -2482,11 +2705,19 @@ where
         .unwrap_or_default();
 
     for item in raw_backups.into_iter().take(3) {
-        if let Ok(cand) = build_candidate(store, &connections, &item) {
+        if let Ok(cand) = build_candidate(store, &connections, &item)
+            && cand.provider != crate::opencode::PROVIDER
+        {
             let k = format!("{}:{}", cand.connection_id, cand.model_id);
             if seen.insert(k) {
                 chain.push(cand);
             }
+        }
+    }
+    if program.is_none() {
+        chain.retain(|candidate| candidate.provider != crate::opencode::PROVIDER);
+        if chain.is_empty() {
+            return Err(crate::opencode::NOT_HERE.to_string());
         }
     }
 
@@ -2544,9 +2775,8 @@ where
             )));
             switch_said = true;
             errors.push(format!(
-                "{}/{}: {} {}",
-                candidate.provider,
-                candidate.model_id,
+                "{}: {} {}",
+                candidate.label(),
                 rest.reason
                     .unwrap_or_else(|| format!("The model {}.", rest.kind.phrase())),
                 model_health::skipped_recently()
@@ -2584,6 +2814,7 @@ where
                 .then(|| first_word_limit(store.health.limit(store, &health_key))),
             pause: &pause_after,
             followup,
+            added,
         };
         let mut first_word: Option<Duration> = None;
         let mut tool_time = Duration::ZERO;
@@ -2607,6 +2838,7 @@ where
                 results
             };
             run_candidate_with_tools(
+                store,
                 candidate,
                 history,
                 system_prompt,
@@ -2617,6 +2849,7 @@ where
                 &stopped,
                 limits,
                 &mut spent,
+                program,
             )
         })
         .and_then(|out| {
@@ -2714,10 +2947,7 @@ where
                         Basis::Refused,
                     );
                 }
-                errors.push(format!(
-                    "{}/{}: {}",
-                    candidate.provider, candidate.model_id, err.message
-                ));
+                errors.push(format!("{}: {}", candidate.label(), err.message));
                 if index == 0 && is_context_overflow_message(&err.message) {
                     return Err(err.message);
                 }
@@ -2901,6 +3131,7 @@ struct OpenAiRoundOutput {
     cut: bool,
     emitted_delta: bool,
     usage: RoundUsage,
+    items: Vec<Value>,
 }
 
 impl RawToolCall {
@@ -2989,6 +3220,7 @@ struct OpenAiRequest<'a> {
     provider: &'a str,
     effort: Option<&'a str>,
     patience: Option<Duration>,
+    sign_in: Option<&'a dyn Fn() -> Result<String, RoundFailure>>,
 }
 
 impl OpenAiRequest<'_> {
@@ -3138,6 +3370,7 @@ where
         tool_calls,
         emitted_delta,
         usage,
+        items: Vec::new(),
     })
 }
 
@@ -3162,6 +3395,7 @@ fn run_openai_tool_loop<E, H, S>(
     model_id: &str,
     key: &str,
     cache_key: Option<&str>,
+    sign_in: Option<&dyn Fn() -> Result<String, RoundFailure>>,
     history: &[(String, String)],
     tools: &[ToolSpec],
     max_rounds: usize,
@@ -3176,12 +3410,18 @@ where
     H: FnMut(&[ToolCallRequest]) -> Vec<ToolExecResult>,
     S: Fn() -> bool,
 {
-    let url = format!("{}/chat/completions", base.trim_end_matches('/'));
+    let route = if sign_in.is_some() {
+        "responses"
+    } else {
+        "chat/completions"
+    };
+    let url = format!("{}/{route}", base.trim_end_matches('/'));
     let mut request = OpenAiRequest {
         url: &url,
         model_id,
         key,
         cache_key,
+        sign_in,
         provider,
         effort: Some(limits.effort)
             .filter(|effort| matches!(*effort, "low" | "medium" | "high"))
@@ -3215,19 +3455,7 @@ where
             }
         }
     }
-    let tools_json: Vec<Value> = tools
-        .iter()
-        .map(|t| {
-            json!({
-                "type": "function",
-                "function": {
-                    "name": t.name,
-                    "description": t.description,
-                    "parameters": normalize_tool_schema(&t.parameters)
-                }
-            })
-        })
-        .collect();
+    let tools_json: Vec<Value> = tools.iter().map(openai_tool).collect();
 
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
@@ -3249,10 +3477,11 @@ where
         } else {
             "none"
         };
+        let grown = with_added(&tools_json, &(limits.added)(), openai_tool);
         let round_tools: &[Value] = if choice == "none" && !keeps_tools {
             &[]
         } else {
-            &tools_json
+            &grown
         };
         request.patience = limits
             .patience
@@ -3342,11 +3571,15 @@ where
                 })
             })
             .collect();
-        messages.push(json!({
+        let mut reply = json!({
             "role": "assistant",
             "content": if out.text.is_empty() { Value::Null } else { json!(out.text) },
             "tool_calls": tc_json
-        }));
+        });
+        if !out.items.is_empty() {
+            reply[REPLAY_FIELD] = Value::Array(out.items.clone());
+        }
+        messages.push(reply);
 
         ran_tool = true;
         let calls: Vec<Call> = out
@@ -3372,6 +3605,7 @@ where
             &mut emitted_any,
             spent.last_mut(),
         )?;
+        shorten_old_openai_results(&mut messages);
         let mut shown = Vec::new();
         for (tc, res) in out.tool_calls.iter().zip(results) {
             let (content, pictures) = crate::images::tool_result_text(&res.content);
@@ -3416,6 +3650,7 @@ where
         provider: "compatible",
         effort: None,
         patience: None,
+        sign_in: None,
     };
     complete_openai_round(&request, &messages, &[], "auto", on_event, &|| false)
         .map(|out| (out.text, out.thinking))
@@ -3455,9 +3690,16 @@ where
         }
         Err(crate::rate_gate::Refusal::TooLong(wait, limit)) => Err(limited_failure(wait, limit)),
         Ok(()) => {
-            let out = complete_openai_round_inner(
-                openai, messages, tools_json, choice, on_event, stopped,
-            );
+            let out = match openai.sign_in {
+                Some(token) => token().and_then(|token| {
+                    complete_responses_round(
+                        openai, &token, messages, tools_json, choice, on_event, stopped,
+                    )
+                }),
+                None => complete_openai_round_inner(
+                    openai, messages, tools_json, choice, on_event, stopped,
+                ),
+            };
             if let Err(failure) = &out
                 && failure.kind == Some(Kind::RateLimited)
             {
@@ -3660,6 +3902,7 @@ where
                     thinking: thinking.trim().to_string(),
                     tool_calls: Vec::new(),
                     usage,
+                    items: Vec::new(),
                 });
             }
         };
@@ -3859,6 +4102,7 @@ where
         thinking: final_thinking,
         tool_calls,
         usage: clocked(usage, first_ms),
+        items: Vec::new(),
     })
 }
 
@@ -3951,16 +4195,7 @@ where
             json!({ "role": role, "content": anthropic_message_content(text) })
         })
         .collect();
-    let tools_json: Vec<Value> = tools
-        .iter()
-        .map(|t| {
-            json!({
-                "name": t.name,
-                "description": t.description,
-                "input_schema": normalize_tool_schema(&t.parameters)
-            })
-        })
-        .collect();
+    let tools_json: Vec<Value> = tools.iter().map(anthropic_tool).collect();
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
     let mut all_thinking = String::new();
@@ -3993,8 +4228,9 @@ where
                 payload["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
             }
         }
-        if !tools_json.is_empty() {
-            payload["tools"] = Value::Array(tools_json.clone());
+        let grown = with_added(&tools_json, &(limits.added)(), anthropic_tool);
+        if !grown.is_empty() {
+            payload["tools"] = Value::Array(grown);
             if rounds > 1 && (round + 1 == rounds || limits.crowded(spent)) {
                 payload["tool_choice"] = json!({ "type": "none" });
             }
@@ -4151,6 +4387,7 @@ where
             &mut emitted_any,
             spent.last_mut(),
         )?;
+        shorten_old_anthropic_results(&mut messages);
         let mut result_blocks = Vec::new();
         for (tc, res) in tool_uses.iter().zip(results) {
             result_blocks.push(json!({
@@ -4191,16 +4428,7 @@ where
 {
     let mut contents: Vec<Value> = crate::images::google_contents(history);
 
-    let decls: Vec<Value> = tools
-        .iter()
-        .map(|t| {
-            json!({
-                "name": t.name,
-                "description": t.description,
-                "parameters": normalize_tool_schema(&t.parameters)
-            })
-        })
-        .collect();
+    let base_decls: Vec<Value> = tools.iter().map(google_tool).collect();
     let rounds = max_rounds.max(1);
     let mut emitted_any = false;
     let mut all_thinking = String::new();
@@ -4221,6 +4449,7 @@ where
         if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
             payload["systemInstruction"] = json!({ "parts": [{ "text": sys }] });
         }
+        let decls = with_added(&base_decls, &(limits.added)(), google_tool);
         if !decls.is_empty() {
             payload["tools"] = json!([{ "functionDeclarations": decls }]);
             if rounds > 1 && (round + 1 == rounds || limits.crowded(spent)) {
@@ -4316,6 +4545,7 @@ where
             &mut emitted_any,
             spent.last_mut(),
         )?;
+        shorten_old_google_results(&mut contents);
         let mut resp_parts = Vec::new();
         let mut shown = Vec::new();
         for (fc, res) in fn_calls.iter().zip(results) {
@@ -5493,6 +5723,7 @@ mod tests {
                     window: 0,
                     patience: None,
                     followup: &|_| None,
+                    added: NO_TOOLS,
                     pause: &|_| None,
                 },
                 &mut spent,
@@ -5678,6 +5909,7 @@ mod tests {
                 window: 0,
                 patience: None,
                 followup: &|_| None,
+                added: NO_TOOLS,
                 pause: &|_| None,
             },
             &mut spent,
@@ -5699,6 +5931,46 @@ mod tests {
         let results = sent[3]["messages"][2]["content"].as_array().unwrap();
         assert_eq!(results[0]["content"], "ok");
         assert_eq!(results[1]["is_error"], json!(true));
+    }
+
+    #[test]
+    fn an_earlier_big_result_is_cut_once_and_the_newest_stays_whole() {
+        let big = "x".repeat(20_000);
+        let mut openai = vec![
+            json!({ "role": "tool", "tool_call_id": "a", "content": big }),
+            json!({ "role": "tool", "tool_call_id": "b", "content": "short" }),
+        ];
+        shorten_old_openai_results(&mut openai);
+        let cut = openai[0]["content"].as_str().unwrap().to_string();
+        assert!(cut.starts_with(&"x".repeat(OLD_RESULT_CHARS)));
+        assert!(cut.contains("14000 more characters"), "{cut}");
+        assert_eq!(openai[1]["content"], "short");
+        shorten_old_openai_results(&mut openai);
+        assert_eq!(openai[0]["content"], json!(cut));
+
+        let mut anthropic = vec![json!({ "role": "user", "content": [
+            { "type": "tool_result", "tool_use_id": "a", "content": big },
+            { "type": "tool_result", "tool_use_id": "b", "content": [{ "type": "text", "text": big }] }
+        ] })];
+        shorten_old_anthropic_results(&mut anthropic);
+        for block in anthropic[0]["content"].as_array().unwrap() {
+            let text = block["content"]
+                .as_str()
+                .or_else(|| block["content"][0]["text"].as_str())
+                .unwrap();
+            assert!(text.contains("left out"), "{block}");
+        }
+
+        let mut google = vec![json!({ "role": "user", "parts": [
+            { "functionResponse": { "name": "f", "response": { "result": big, "isError": false } } }
+        ] })];
+        shorten_old_google_results(&mut google);
+        assert!(
+            google[0]["parts"][0]["functionResponse"]["response"]["result"]
+                .as_str()
+                .unwrap()
+                .contains("left out")
+        );
     }
 
     #[test]
@@ -5863,6 +6135,7 @@ mod tests {
                 window: 0,
                 patience: None,
                 followup: &|_| None,
+                added: NO_TOOLS,
                 pause: &|spent| {
                     (spent.len() == 2).then(|| Pause {
                         reason: "Limit".to_string(),
@@ -5935,6 +6208,7 @@ mod tests {
                 window: 0,
                 patience: None,
                 followup: &|_| None,
+                added: NO_TOOLS,
                 pause: &|_| None,
             },
             &mut spent,
@@ -6207,6 +6481,7 @@ mod tests {
             provider: "compatible",
             effort,
             patience: None,
+            sign_in: None,
         };
         let sent = request(Some("low")).body(&[], &[], "auto", true);
         assert_eq!(sent["reasoning_effort"], "low");
@@ -6470,6 +6745,7 @@ mod tests {
             window: 0,
             patience: None,
             followup: &|_| None,
+            added: NO_TOOLS,
             pause: &|_| None,
         }
     }
@@ -6628,6 +6904,7 @@ mod tests {
             &base,
             "anthropic/claude-sonnet-5-5",
             "sk-test",
+            None,
             None,
             &[("user".to_string(), format!("What is this? {marker}"))],
             &[ToolSpec {
@@ -7073,6 +7350,32 @@ mod tests {
             1,
             "an inconclusive test is not repeated at once"
         );
+    }
+
+    #[test]
+    fn an_unproven_test_never_turns_a_model_named_for_pictures_into_a_blind_one() {
+        fn busy(chat: &Value) -> (u16, String) {
+            match picture_code_in(chat) {
+                Some(_) => (
+                    503,
+                    "content safety screening is temporarily unavailable".to_string(),
+                ),
+                None => ok("Fine.".to_string()),
+            }
+        }
+        for (slug, answer) in [
+            ("wrong-vl", guesses_wrong as fn(&Value) -> (u16, String)),
+            ("busy-vl", busy),
+        ] {
+            let server = lab(answer, None);
+            let store = store_with(vec![silent_model(slug, "Sight", server.port, json!({}))]);
+            assert_eq!(picture_turn(&store).unwrap().text, "Fine.", "{slug}");
+            let sent = server.chats.lock().unwrap().last().unwrap().to_string();
+            assert!(sent.contains("image_url"), "{slug}");
+            let key = format!("{slug}:{slug}");
+            let state = crate::api::models_view(&store);
+            assert_ne!(state["sight"][&key]["sees"], json!(false), "{slug}");
+        }
     }
 
     #[test]

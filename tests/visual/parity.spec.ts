@@ -41,7 +41,7 @@ const SYNTHETIC_BOTS = [
   },
 ];
 
-async function installSyntheticRuntime(page: Page, theme: string) {
+async function installSyntheticRuntime(page: Page, theme: string, replies: object[] = []) {
   await page.clock.install({ time: new Date('2026-01-01T12:00:00.000Z') });
 
   await page.addInitScript((initialTheme) => {
@@ -108,6 +108,7 @@ async function installSyntheticRuntime(page: Page, theme: string) {
             createdAt: '2026-01-01T11:56:00.000Z',
             attachments: [],
           },
+          ...replies,
         ],
         activity: [],
         approvals: [],
@@ -245,6 +246,43 @@ test.describe('visual parity and theme contract', () => {
       expect(EMOJI_PATTERN.test(artifactsText)).toBe(false);
     });
   }
+
+  test('shows the answer choices and attached file of a reply', async ({ page }) => {
+    await installSyntheticRuntime(page, 'dark', [
+      {
+        id: 'msg-4',
+        role: 'user',
+        text: 'Use these synthetic prices.',
+        turnId: null,
+        createdAt: '2026-01-01T11:56:30.000Z',
+        attachments: [
+          {
+            id: '44444444-2222-4333-8444-555555555555',
+            name: 'synthetic-prices.csv',
+            mimeType: 'text/csv',
+            size: 24,
+            url: '/api/artifacts/44444444-2222-4333-8444-555555555555',
+          },
+        ],
+      },
+      {
+        id: 'msg-3',
+        role: 'assistant',
+        text: 'Which synthetic city?',
+        turnId: null,
+        createdAt: '2026-01-01T11:57:00.000Z',
+        attachments: [],
+        answerChoices: {
+          options: [{ id: '33333333-2222-4333-8444-555555555555', label: 'Cairo' }],
+          multiple: false,
+        },
+        answerChoicesPending: true,
+      },
+    ]);
+    await page.goto('/');
+    await expect(page.getByText('Cairo')).toBeVisible();
+    await expect(page.getByText('synthetic-prices.csv').first()).toBeVisible();
+  });
 
   test('switches cleanly between Nod and a bot from the sidebar', async ({ page }) => {
     await installSyntheticRuntime(page, 'amoled');

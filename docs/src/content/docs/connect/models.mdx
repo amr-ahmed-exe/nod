@@ -17,12 +17,12 @@ A model discovery failure shows the service name, HTTP status and service reason
 
 ## Supported connections
 
-Select **Add connection** (or **Add** when you already have a connection), then search for a service. Regional and token-plan entries use the key issued for that particular service.
+Select **Add** beside **Providers**, then search for a service. Regional and token-plan entries use the key issued for that particular service.
 
 | Connection                         | Setup                                                     | Initial choice                       |
 | ---------------------------------- | --------------------------------------------------------- | ------------------------------------ |
 | Google Gemini                      | [AI Studio API key](https://aistudio.google.com/api-keys) | Gemini 4 Hydrogen, medium effort     |
-| OpenAI                             | API key                                                   | GPT-6.2 Sol, high effort             |
+| OpenAI / ChatGPT                   | API key, or ChatGPT sign-in                               | GPT-6.2 Sol (medium with ChatGPT)    |
 | Anthropic                          | API key, or Claude Code sign-in in the desktop app        | Claude Opus 5.5, high effort         |
 | OpenRouter                         | API key                                                   | GPT-6.1 Sol, high effort             |
 | Hostinger AI Router                | [hPanel API key](https://hpanel.hostinger.com/ai-router/) | Default Hostinger Model, high effort |
@@ -39,7 +39,7 @@ When an account model list is available, Nod loads it. For services with only a 
 
 You can change the initial choice. Nod preserves a working choice when you add another connection. It uses the recommended model when available, otherwise the first supported model in that connection's catalog. For Google Gemini, you must choose a model if Gemini 4 Hydrogen is unavailable.
 
-New OpenAI connections prefer GPT-6.2 Sol when OpenAI lists it for your account, and GPT-6.1 Sol otherwise. Other supported models remain available in the picker.
+New OpenAI and ChatGPT connections prefer GPT-6.2 Sol when OpenAI lists it for your account. Otherwise, OpenAI API connections prefer GPT-6.1 Sol, and ChatGPT connections prefer GPT-6 Sol. Other supported models remain available in the picker.
 
 :::note[Google API access]
 Create a Gemini API key with your Google account in AI Studio. Nod recommends Gemini 4 Hydrogen, which works on Google's free and paid tiers, within your project's quotas. Gemini 4 Carbon and Neon need paid API access. Gemini 3.8 Flash is a lower-cost option with a [free tier](https://ai.google.dev/gemini-api/docs/pricing), subject to project quotas and availability. The model picker shows these access limits. The free tier has different data-use terms, so review Google's terms before sending private material.
@@ -47,25 +47,25 @@ Create a Gemini API key with your Google account in AI Studio. Nod recommends Ge
 
 Google does not permit third-party assistants to reuse [Gemini CLI OAuth](https://geminicli.com/docs/resources/faq/). A Gemini app subscription is not a Nod sign-in option.
 
-This build has no ChatGPT or OpenRouter sign-in. Connect OpenAI and OpenRouter with an API key. The only subscription sign-in is the Claude plan, in the desktop app.
+This build has no OpenRouter sign-in. Connect OpenRouter with an API key. Two subscriptions can sign in: a ChatGPT plan, and a Claude plan in the desktop app.
 
 Claude plan sign-in is experimental. It runs through your own unmodified [Claude Code](https://code.claude.com/docs/en/setup) installation on the same computer, so the plan's included usage pays for the model. Nod never reads or stores the Claude login. Anthropic has not approved Claude subscriptions inside third-party products; review their [authentication conditions](https://code.claude.com/docs/en/legal-and-compliance) before connecting a plan.
 
 ## Connect a service
 
-Select **Settings** at the bottom of the sidebar, then **Models**. Select **Add connection** or **Add**, then choose a provider. Onboarding shows the same options before your first chat.
+Select **Settings** at the bottom of the sidebar, then **Models**. Select **Add** beside **Providers**, then choose a provider. Onboarding shows the same options before your first chat.
 
 If a key has a recognizable format for a different provider, Nod shows the mismatch beside the key field before sending or saving it. Choose the matching provider or paste that provider's key. Unfamiliar formats still use the provider's normal connection checks; a matching format alone does not prove a key works.
 
-In **Settings > Models**, select the model in **When you talk to Nod, it uses …** to open **Choose a model**. Search by model, provider or account, or filter by provider. Models are grouped by connection, with recommended choices first in each group. A check marks both your current model and its connection. Image and thinking icons identify each model's capabilities; hover over an icon for its label. A model that reads images shows an image icon, a text-only model shows a text icon, and a dimmed image icon means Nod doesn't know yet; see [Images](#images). Models that can't chat, such as embedding, reranking, decision, classifier and speech models, aren't offered as your model or a backup, and the server refuses them with the kind of model they are. You can use the arrow keys, Home and End to move through models, then Enter to choose one. During onboarding, **More providers** opens the full list to browse or search.
+In **Settings > Models**, select the model beside **Chat** to open **Choose a model**. Search by model, provider or account, or filter by provider. Models are grouped by connection, with recommended choices first in each group. A check marks both your current model and its connection. Image and thinking icons identify each model's capabilities; hover over an icon for its label. A model that reads images shows an image icon, a text-only model shows a text icon, and a dimmed image icon means Nod doesn't know yet; see [Images](#images). Models that can't chat, such as embedding, reranking, decision, classifier and speech models, aren't offered as your model or a backup, and the server refuses them with the kind of model they are. You can use the arrow keys, Home and End to move through models, then Enter to choose one. During onboarding, **More providers** opens the full list to browse or search.
 
-Select **Manage** beside a provider to see its accounts, add another connection or remove one. If a connection stops working, **Reconnect** restores a Claude plan sign-in. For a key or server, add the details again; remove the old connection if you no longer need it. When it's the connection you selected, chat links to that screen.
+Each provider shows **Connected** beside it. The **…** menu at the end of its row holds the actions for each of its accounts, such as **Remove**. To add another account, select **Add** beside **Providers** and choose the same provider. A provider with a connection that has a problem shows **Needs attention** in place of **Connected**, and **Models** in the Settings menu shows a dot. When Nod has the service's reason, it shows under the provider's name, with the account's name when the provider has more than one. If a connection stops working, **Reconnect** restores a ChatGPT or Claude plan sign-in. For a key or server, add the details again; remove the old connection if you no longer need it. When it's the connection you selected, chat links to that screen.
 
-The selected connection shows its current model name, or its model ID if the name is unavailable. Select **Change model** to open the model picker.
-
-Select **Reload models** beside a connected account to load its current model list and controls. If the saved effort is no longer supported, Nod uses a supported effort for the same model. This also applies when you save the connection again. Reload an existing Ollama connection after an update to use its current thinking controls.
+Select **Reload models** in a provider’s **…** menu to load its current model list and controls. If the saved effort is no longer supported, Nod uses a supported effort for the same model. This also applies when you save the connection again. Reload an existing Ollama connection after an update to use its current thinking controls.
 
 After updating Nod, reload an existing OpenAI connection to load newly supported models, including GPT-6.2 Sol and GPT-6.2 Astra. They appear only when OpenAI lists them for your account. Reloading keeps your saved model choice.
+
+Nod also asks each provider you connected with an API key for its model list when it starts and once a day while it runs. It reads only the list and makes no model request. New models are added and listed details are updated. No model is removed and your chosen model stays as it is. After a failed check Nod waits one hour, then twice as long each time, up to a day. Nod doesn't check plan connections, OpenCode, Azure, Amazon Bedrock, Google Vertex or servers you added by address.
 
 NVIDIA reloads its hosted model list. A listed model can still require account access or an available route. A failed reload keeps the saved list and selection. If a successful reload removes your selected model, choose another model yourself.
 
@@ -75,7 +75,7 @@ Nod checks your selected model with a tiny request when you choose it, including
 
 After a model fails a request, automatic work stops using that model on that connection. This includes background checks, background helpers and cache warming, and recurring schedules skip their runs. A one-time schedule still runs and reports the failure. Errors Nod retries on its own, such as an overload, and a conversation too long for the model's context don't count. Nod tries automatic work again after 2 minutes, and each further failure waits longer: 6, 18, 54 and 162 minutes, then 6 hours at most. A request that succeeds clears that model's failure. When a failing model works again, the connection's other paused models try again too. Requests you start always go through, and so does work that continues after you approve, sign in, pay, hand back the browser or connect an app. The failure survives a restart, and other connections stay available. With [backup models](#backup-models), an automatic turn starts on the first backup that isn't paused instead. A recurring schedule then skips its run only when its model is paused and its connection needs attention, or no connected backup that can stand in is unpaused.
 
-The exception is a key or sign-in the service rejects with HTTP 401, for example because it expired or was revoked. The connection then shows **Needs attention** and Nod stops sending requests through it, including yours. If it's your selected connection, chat asks you to reconnect. Add the key again or reconnect in **Manage**. A connection set in the server settings doesn't show **Needs attention**: change its key there and [apply the change](/deploy/configuration/#apply-configuration-changes).
+The exception is a key or sign-in the service rejects with HTTP 401, for example because it expired or was revoked. The connection then shows **Needs attention** and Nod stops sending requests through it, including yours. If it's your selected connection, chat asks you to reconnect. Add the key again or select **Reconnect** in the provider’s **…** menu. A connection set in the server settings doesn't show **Needs attention**: change its key there and [apply the change](/deploy/configuration/#apply-configuration-changes).
 
 Nod can't change its model from a chat message, in Nod, Telegram or WhatsApp. Choose it in **Settings > Models**. A change applies from the next turn.
 
@@ -95,6 +95,25 @@ For a project with EU data residency, choose **Europe (EEA + Switzerland)**. Nod
 Each connection keeps its own region. Nod does not switch regions after a failed request. Regional model and feature availability depends on your OpenAI project. See [OpenAI data residency](https://developers.openai.com/api/docs/guides/your-data#data-residency-controls).
 
 For GPT-6.2 Sol and Astra, Nod's estimates include OpenAI's [10% surcharge for regional API processing](https://developers.openai.com/api/docs/pricing).
+
+</TabItem>
+<TabItem label="ChatGPT">
+
+<Steps>
+
+1. Choose **OpenAI**, then **Sign in with ChatGPT**.
+2. Sign in to ChatGPT in the browser that opens, and allow Nod to use your ChatGPT plan.
+3. Return to Nod. If the browser ends on a page that doesn't load, copy its full address into **Callback URL** and select **Complete sign-in**.
+
+</Steps>
+
+Nod uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) for open-source and locally hosted apps. Requests go to the OpenAI API and use your plan's included usage. Nod never sees your password. ChatGPT lists Nod under [Settings → Usage](https://chatgpt.com/settings/usage), where you can see and limit its usage or disconnect it. It needs ChatGPT Plus or Pro. On other plans, OpenAI's consent page says a required permission isn't available, and the sign-in fails. In a workspace your organization manages, an admin has to allow third-party apps first, or OpenAI says your organization hasn't enabled access for this app. Otherwise, connect an OpenAI API key instead.
+
+ChatGPT sign-in listens on port `1455` where Nod's server runs, or on another free port when `1455` is in use or reserved. It accepts one answer and closes after you finish, cancel, or wait 10 minutes. When connecting to a remote server, the final browser address may not load on your device. Copy that full address into **Callback URL** in Nod and select **Complete sign-in**. The server checks the sign-in and stores the connection; you do not need to expose that port publicly.
+
+This sign-in has not yet been tried with a real ChatGPT account in this build.
+
+Nod renews the sign-in on its own. If OpenAI refuses to renew it, the connection shows **Needs attention**; select **Reconnect** and sign in to the same account.
 
 </TabItem>
 <TabItem label="Anthropic">
@@ -174,7 +193,7 @@ The key is separate from Google identity sign-in. Free-tier quotas can limit lon
 
 <Steps>
 
-1. Select **Add connection** or **Add**, then search for your provider.
+1. Select **Add** beside **Providers**, then search for your provider.
 2. Open its key page if you need a key, then paste the key into the private field.
 3. Select **Save key** or **Connect**, then use the recommended model or choose another.
 
@@ -228,36 +247,120 @@ Use this for Ollama, LM Studio, vLLM, llama.cpp and hosted services with an Open
 </TabItem>
 </Tabs>
 
+## Chat with OpenCode
+
+You can choose OpenCode as your chat model and talk to it directly. Nod runs the [OpenCode](https://opencode.ai) program on your computer and uses its free models, which need no sign-in. It works only in the Nod desktop app on Windows, and it is off until you turn it on.
+
+<Steps>
+
+1. Install OpenCode yourself.
+2. In **Settings → Models**, select **Add** beside **Providers**, choose **OpenCode**, then **Turn on OpenCode**. Nod asks the program for its models, their prices and which of them read pictures.
+3. Choose one of its models beside **Chat**. `opencode/deepseek-v4.1-flash-free` is listed first.
+
+</Steps>
+
+Turning it on sends no message to any model. Remove the connection to turn it off.
+
+### What works with it
+
+- Only your own messages in a chat of your main Nod. Schedules, tasks, background work, Telegram, WhatsApp, other bots and rooms don't use it, and it can't be a backup model or the model of a schedule, task or bot.
+- While OpenCode is your chat model, work that would use your chat model uses your [backup models](#backup-models). Without a backup it stops and says why. This covers tasks, **Same as chat** schedules, chat summaries, memory upkeep and reading a typed answer to a card. Choose another model beside **Schedules and tasks**, add a backup, and answer cards with their buttons.
+- Of Nod's tools, only the [browser](/use/browser/) tools and [running commands](#commands-on-your-computer) work. OpenCode can't use your email, apps, Nod's file tools, memory, schedules or Vault.
+- OpenCode's [own tools](#opencodes-own-tools-on-your-computer) can work on your computer, within the rules below.
+
+### How it is kept in bounds
+
+- Every browser step runs as it does for any other model: the same checks and [approval](/trust/approvals/) cards, **Stop**, outside-content marking and usage records. A step that needs a card doesn't run until you allow it.
+- OpenCode's own tools ask Nod before they act, and Nod answers each request by the [rules for your computer](#opencodes-own-tools-on-your-computer).
+- The program keeps its own copy of each chat it answered. Clearing the chat with `/clear` or starting a new one deletes that copy, and removing the connection deletes all of them. See [where it is kept](/trust/security-model/#opencode-chat-copy).
+- Usage records count every step of a reply. When a reply stops or fails, the numbers the service never reported, such as those of a step cut off midway, are missing.
+- It starts with a cleared environment and its own data, settings and cache folders inside Nod's data folder. Your own OpenCode sessions, settings and sign-in are not read or changed. On first use the program downloads parts it needs, more than 100 MB, into those folders. The first reply can take a few minutes while it does.
+- Nod reaches the free models only through the program. It never calls their address itself or reads OpenCode's keys.
+- Nod gives it a short instruction of its own, not Nod's full instructions. Each chat keeps one OpenCode session, also across approval cards, so a new message sends only what is new. A new session gets the recent part of that chat. If the chat has read private data it doesn't, except when the program can't open the old session: the new one then gets only your own messages that OpenCode was already sent in this chat.
+
+### OpenCode's own tools on your computer
+
+OpenCode is not kept in the sandbox. It runs on your computer and has tools of its own for files and the web. Nod decides each request:
+
+| What OpenCode wants to do                                                                                                      | What happens                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| Read or search in Desktop, Documents or Downloads while [local files](/connect/local-files/) are on, or in its own work folder | Runs at once                                                               |
+| Write, edit or patch a file                                                                                                    | Waits on a card with the file and the exact change                         |
+| Fetch a web page or search the web                                                                                             | Waits on a card with the address or the search words                       |
+| Read or search anywhere else, including through a link that leads out of those folders                                         | Waits on a card                                                            |
+| Search the contents of a folder that holds private files or links, or more than 20,000 items                                   | Waits on a card                                                            |
+| Run a command with its own shell                                                                                               | Refused. It asks Nod to run [commands](#commands-on-your-computer) instead |
+| Read or change a file whose name marks it as [private](/connect/local-files/), a folder you kept out, or Nod's data folder     | Refused                                                                    |
+| Fetch an address on your computer or your network, start a sub-agent, load a skill or use any tool Nod doesn't know            | Refused                                                                    |
+
+What an allowed search or fetch returns counts for Nod's [address rules](/trust/approvals/#what-needs-your-words-first) as Nod's own web search and page reads do, so Nod's browser opens a page OpenCode's search found without a card for its address. After private data is read, links on pages are limited as in any chat. OpenCode's own fetch always waits on its card, because Nod can't check where a redirect leads.
+
+A list of names, by reading a folder or searching for file names, can include the names of private files. Their contents stay closed.
+
+**Allow once** runs that one request and **Deny** refuses it, then the reply goes on. The reply waits while the card is open. The card expires after 10 minutes, **Stop** closes it, and you can allow it only in a Nod client. A change too long to show in full is refused.
+
+With local files off, no folder of yours is open: reading one waits on a card.
+
+### Commands on your computer
+
+OpenCode's own shell stays off, because the program runs some commands, including ones that change files, without asking anyone. Nod runs a command for it instead: one line, in OpenCode's work folder or a folder it names by full path.
+
+These run at once, with no shell in between:
+
+- List a folder or read a file (`dir`, `ls`, `Get-ChildItem`, `cat`, `type`, `Get-Content`), by the same rules as reading above.
+- `git status`, `log`, `diff`, `show` and listing branches, with a fixed set of options. Nod turns off the ways a repository can start a program and leaves private files out of the changes it shows. When the repository's own settings could still start a program, you get a card.
+- The version of Git, Node.js, npm, Python, Cargo, Rust, Go, Java or .NET.
+- `hostname`, `systeminfo` and `Get-PSDrive`, for the computer's name, Windows version, memory and free disk space.
+- One new folder inside its work folder.
+
+Nod never takes the program to run from the folder the command runs in or from the work folder.
+
+Every other line waits on a card with the exact line, the folder and the time limit. That includes anything that writes, deletes, moves, installs, builds, tests, uses the network or changes settings, and any line with a pipe, redirect, variable, wildcard or second command. **Allow once** runs that exact line once in Windows PowerShell. **Deny**, no answer or **Stop** runs nothing, and no answer covers a later line. PowerShell keeps your script policy, so a line may need `npm.cmd` where `npm` is blocked.
+
+Before a card, Nod refuses a line that asks for administrator rights, or that names a private file, a folder you kept out or Nod's data folder. It can only read the text of the line. A program the line starts can reach files the line doesn't name, with your Windows account's access, so read the card before you allow it.
+
+- A command gets a cleared environment without Nod's keys.
+- It has 2 minutes unless OpenCode asks for longer, up to 10.
+- The time limit, **Stop** and the end of the command all close everything it started, so a server doesn't keep running.
+- A long output keeps its start and its end.
+- When Nod can't tell how an allowed command ended, the card says the result is uncertain, and Nod doesn't run it again.
+
+### What leaves your computer
+
+Your messages, the pictures you attach, the pages it reads what its own tools read and what commands print go to OpenCode's model service. The model list marks a model whose messages may be logged or used for training. Read [OpenCode's data terms](https://opencode.ai/docs/zen/) before choosing one.
+
+The free service has limits of its own. When it refuses a request, the chat shows the model's name and the service's reason, with any retry time it gave and without its web addresses, and Nod stops the reply instead of waiting through the program's retries. The message also names the other OpenCode models you can pick. Nod doesn't switch by itself. **Stop** ends the reply, and Nod closes the program if it doesn't stop within a few seconds. It also closes it after five idle minutes.
+
 ## Switch and manage connections
 
 All the models from your connections appear in one searchable list, grouped by connection. Choosing a model also chooses the connection that pays for it.
 
 OpenRouter and Hostinger AI Router models show input and output token prices beside each model name, in USD per million tokens. Prices can wrap to the next line on small screens. The list identifies free tokens and prices that vary by model. These are the rates from the last model list update. Actual charges can vary with routing, caching, context length, and extra services. See [OpenRouter's model pricing](https://openrouter.ai/docs/guides/overview/models#pricing-object) or Hostinger's rates in [hPanel's AI Router page](https://hpanel.hostinger.com/ai-router/).
 
-Nod prices each request from what the service reports. Requests that finished before you stopped a reply, or before a later one failed, are recorded too. When OpenRouter or another router returns the cost it billed, Nod records that figure. Otherwise it uses the model's listed prices, including a higher price band for very large requests and separate prices for cached input. A Bifrost connection reads Bifrost's public price list, up to 20 MB and without following redirects, each time the model list refreshes. If the price list cannot be loaded, the refresh fails and says why. OpenAI, Anthropic and Google requests that report no cost have no listed price, so they show as unpriced. A model with no known price is recorded as unpriced rather than as free: it adds no amount to the totals and [automatic preparation](/use/spending/#automatic-preparation-allowance) skips it.
+Nod prices each request from what the service reports. Requests that finished before you stopped a reply, or before a later one failed, are recorded too. When OpenRouter or another router returns the cost it billed, Nod records that figure. Otherwise it uses the model's listed prices, including a higher price band for very large requests and separate prices for cached input. A Bifrost connection reads Bifrost's public price list, up to 20 MB and without following redirects, each time the model list refreshes. If the price list cannot be loaded, the refresh fails and says why. OpenAI, Anthropic and Google requests that report no cost have no listed price, so they show as unpriced. A model with no known price is recorded as unpriced rather than as free: it adds no amount to the totals and [proactive work](/use/spending/#proactive-work-limit) skips it.
 
 You can connect several accounts of one service, such as a personal and a work API key. A key connection shows only the last four characters of a key longer than four characters. Shorter keys stay hidden. The model never sees this display value. Signing in again with an account you already connected, or adding the same key or server address to the same service again, updates that connection instead of adding another.
 
 If your selected connection is removed or needs reconnecting, the next connection you add or reconnect in **Models** becomes your model. If only your model disappears from a working connection, Nod keeps your choice and asks you to choose another. Nod doesn't switch by itself after a failed request.
 
-| To                        | Do this                                                                                                      |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Switch model              | Open **Settings ΓåÆ Models**, then pick a model for chat, schedules or work Nod starts on its own.           |
-| Load a missing model list | Select **Manage** beside the provider, then **Load models** or **Try again**.                                |
-| Fix a broken connection   | Open **Manage** and **Reconnect** a Claude plan, or add the key or server details again.                     |
-| Remove a connection       | Open **Manage** and select **Remove connection** beside the account. If it was selected, choose a new model. |
+| To                        | Do this                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Switch model              | Open **Settings → Models**, then pick a model beside **Chat** or **Schedules and tasks**.               |
+| Load a missing model list | Open the **…** menu beside the provider, then select **Load models** or **Try again**.                  |
+| Fix a broken connection   | Open the **…** menu and select **Reconnect** for a Claude plan, or add the key or server details again. |
+| Remove a connection       | Open the **…** menu and select **Remove** for the account. If it was selected, choose a new model.      |
 
 ## Models for each kind of work
 
-Nod uses your model when you talk to it, in the app, Telegram and WhatsApp, and for tasks you start unless you give one its own model. Schedules, and work Nod starts on its own, such as checking your apps and the tasks it starts from them, can each use another model. In **Settings > Models**, select the model after **Schedules use** or **Work Nod starts on its own uses**:
+Nod uses your model when you talk to it, in the app, Telegram and WhatsApp, and for tasks you start unless you give one its own model. Schedules and work Nod starts on its own, such as checking your apps and the tasks it starts from them, share one other model. In **Settings > Models**, select the model beside **Schedules and tasks**:
 
-- **The same model** uses your model.
-- **The light model** uses the smaller model on your model's connection, such as Claude Haiku 5.5 or GPT-6 Luna, when it costs no more than your model. Without one, Nod uses your model.
+- **Same as chat** uses your model.
+- **Light, picked by Nod** uses the smaller model on your model's connection, such as Claude Haiku 5.5 or GPT-6 Luna, when it costs no more than your model. Without one, Nod uses your model.
 - Any connected text model.
 
 A lighter model costs much less, but in Nod's evals it read less and flagged fewer time-sensitive things for you than your main model.
 
-A schedule or task can have its own model too: in **Scheduled**, select the model on a schedule's row, or open a task and select **Change** beside **Model**. **Settings > Models** lists the ones that differ from their default. When that work has priced usage in the last 30 days, each list shows what it cost, repriced on each model; otherwise it shows each model's token prices. Different models use different numbers of tokens for the same work, so the price is an estimate.
+A schedule or task can have its own model too: in **Scheduled**, select the model on a schedule's row, or open a task and select **Change** beside **Model**. **Settings > Models** lists every schedule and open task whose model differs from its default under **Schedule and task overrides**. Select a model in that list to open its schedule or task and change it there. When that work has priced usage in the last 30 days, the model list shows what it cost, repriced on each model; otherwise it shows each model's token prices. Different models use different numbers of tokens for the same work, so the price is an estimate.
 
 Change these in the app. Nod can't change the model for a kind of work, a schedule or a task from a chat message.
 
@@ -277,13 +380,13 @@ The `present` tool lets Nod show a facts, items, compare, draft, diagram, chart,
 
 ## Backup models
 
-Chat, tasks, schedules and work Nod starts on its own can continue on up to three backup models when their model can't answer. In **Settings > Models**, the sentence **If it's busy or unavailable, Nod tries …** lists them. Select a backup to replace it or choose **No backup** to remove it, and select **Add a backup model** to add one. The list starts empty, and Nod never adds a backup on its own, so your conversations only reach providers you chose.
+Chat, tasks, schedules and work Nod starts on its own can continue on up to three backup models when their model can't answer. In **Settings > Models**, pick one beside **Backup**. Once it's set, **Second backup** and then **Third backup** appear for the next ones. Select a backup to replace it, or choose **None** to remove it. The list starts empty, and Nod never adds a backup on its own, so your conversations only reach providers you chose.
 
 When a request fails before the model starts answering, it continues on the next backup at once, with no retry on the failed model. This covers a model at capacity (HTTP 503 or 529, or words such as "overloaded" and "at capacity"), a rate limit, a used-up quota or balance, a refused key, a model that is gone, and a connection that can't be reached. A hosted model that sends no first word within its limit also counts as failed when you have a backup; see [Model health](#model-health). Without a backup, Nod waits 10 minutes. Nothing moves once the model has written text or a tool has run, so no action is ever repeated. A refusal from the model and a conversation too long for your model, which Nod compacts as usual, don't move, and your **Stop** ends the turn. A backup that can't hold all of the conversation is skipped, and so is a paused one in automatic work. When your model's connection needs attention, for example after a rejected key, Nod asks you to fix it rather than switching.
 
 The rest of the turn, including its helpers, continues on the backup, and the next turn starts on your model again. The status line says why the turn moved, such as "DeepSeek V4 is at capacity. Trying MiMo V2.", and a small line under the reply repeats it: "DeepSeek V4 is at capacity. Answered by MiMo V2.". Usage shows each attempt with the model that ran and its cost, and backups count toward the same check-in and monthly limit. A backup billed through a plan counts at its API price estimate. When every model fails, the error names each one and the provider's reason. Recalling memory for your message uses the same backups and moves on after one failed request. Checks, such as the action checker, and other memory upkeep keep their own model.
 
-A backup that is the model a kind of work already uses is skipped for that work. **Settings > Models** marks a backup that is your chat model; it can still stand in for schedules or work Nod starts on its own when they use another model.
+A backup that is the model a kind of work already uses is skipped for that work. **Settings > Models** marks a backup that is your chat model with **(your chat model)**; it can still stand in for schedules or work Nod starts on its own when they use another model.
 
 ## Model health
 
@@ -305,7 +408,7 @@ A model that failed for capacity, a rate limit or a server error rests for a sho
 
 Some providers cap the requests a connection may send each minute and refuse the rest with HTTP 429. Every step of an answer is one request, so a research answer of eight steps needs at least two minutes at four a minute. Nod learns the limit only from the provider's own words: the wait it states and a count such as "maximum 4 requests per minute". It keeps this for that connection only, drops it after five minutes without a refusal, and from then on sends no request that it knows would be refused. The status line says so in the chat language, for example that the provider allows 4 requests a minute and Nod continues in 20 seconds, and Stop ends the wait at once.
 
-A stated wait of up to 60 seconds is waited out on the same model and then the request is sent again; longer waits end the step with the provider's message. When a backup on another connection is set and the wait is longer than 8 seconds, the turn moves to it at once. A backup on the same connection does not help, because the limit belongs to the key, so Nod waits instead. Work that Nod starts on its own, such as memory upkeep, does not use a slot while a chat turn ran on that connection in the last minute; it waits and then runs. Recalling memory for a message is skipped when no slot is free, and the message is answered without it.
+A stated wait of up to 60 seconds is waited out on the same model and then the request is sent again; longer waits end the step with the provider's message. When a backup on another connection is set and the wait is longer than 8 seconds, the turn moves to it at once. A backup on the same connection does not help, because the limit belongs to the key, so Nod waits instead. Work that Nod starts on its own, such as memory upkeep, does not use a slot while a chat turn ran on that connection in the last minute; it waits and then runs. It also leaves the last three slots of each minute to the chat, so at four requests a minute it may use one. Scheduled runs, tasks and event runs count as such work too, and for the first 90 seconds after Nod starts all of it waits, so a run that was due while Nod was closed does not take the slots your first messages need. Recalling memory for a message asks a model only when a light model on another connection is set, so a chat never spends its own slots on recall; without one the message is answered from the keyword matches.
 
 With a backup chosen, the time a model may take to start adapts to that model: three times its recent slowest usual start, at least 12 seconds and at most 2 minutes, and 30 seconds until Nod has five times for it. Text the model streams while it thinks counts as a sign of life, so a model that is thinking is never cut off. Without a backup Nod never cuts a slow model off; it only tells you it is slow. **Check now** is recorded in Usage like any other model call. The line under a reply that took 15 seconds or more to start says how long it took and how much of that was Nod's own work, for example "Kimi K3 took 24 s to start; Nod's own part took 0.4 s.". Nod only moves to your own backups, never to a model you didn't choose. The status line and the line under the reply follow the language of the chat, like Nod's other [fixed texts](/contribute/localization/); the provider's own error words stay as they are.
 
@@ -360,7 +463,7 @@ flowchart LR
   server -. no key .-> sandbox
 ```
 
-Saved keys, logins and cards stay in Nod's PostgreSQL database. The Windows app encrypts its saved values with Windows DPAPI for the current Windows user. A Linux desktop client and headless server have no OS key store in this build, so restrict the PostgreSQL database and its backups to the account that runs Nod. See [Vault configuration](/deploy/configuration/#vault).
+Saved keys, ChatGPT sign-ins, logins and cards stay in Nod's PostgreSQL database. The Windows app encrypts its saved values with Windows DPAPI for the current Windows user. A Linux desktop client and headless server have no OS key store in this build, so restrict the PostgreSQL database and its backups to the account that runs Nod. See [Vault configuration](/deploy/configuration/#vault).
 
 - Nod checks credential storage before starting a connection. If storage is unavailable, check the Vault configuration, permissions and database connection, then try again.
 - Each key goes only to its own service: the Azure OpenAI endpoint you entered, or the OpenAI-compatible server address you entered.

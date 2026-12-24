@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type Box = {
   x: number;
@@ -553,7 +554,7 @@ async function readDeck(buffer: ArrayBuffer): Promise<Deck> {
     return parts.get(path);
   };
   const presentation = part('ppt/presentation.xml');
-  if (!presentation) throw new Error('Not a presentation.');
+  if (!presentation) throw new Error(uiText('files.not_a'));
   const size = child(presentation.doc.documentElement, 'sldSz');
   const width = numeric(size, 'cx') ?? 12_192_000;
   const height = numeric(size, 'cy') ?? 6_858_000;
@@ -792,6 +793,7 @@ export function SlidesView({
   onDetail(detail: string): void;
   onError(): void;
 }) {
+  useInterfaceLanguage();
   const [deck, setDeck] = useState<Deck | null>(null);
   useEffect(() => {
     let active = true;
@@ -820,7 +822,7 @@ export function SlidesView({
           <div
             className="slide-canvas"
             role="img"
-            aria-label={`Slide ${index + 1}`}
+            aria-label={uiText('common.slide', { index: index + 1 })}
             style={{
               aspectRatio: `${deck.width} / ${deck.height}`,
               background: slide.image

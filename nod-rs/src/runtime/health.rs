@@ -457,6 +457,13 @@ impl LiveHealth {
         state.report = Some((Instant::now(), report));
     }
 
+    #[cfg(test)]
+    pub fn hold(&self, report: ServiceHealth) {
+        let mut state = self.state();
+        state.epoch += 1;
+        state.report = Some((Instant::now() + Duration::from_secs(24 * 60 * 60), report));
+    }
+
     pub fn clear(&self) {
         let mut state = self.state();
         state.epoch += 1;

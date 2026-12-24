@@ -10,11 +10,13 @@ path = "src/main.rs"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tao", "dep:wry"]
+desktop = ["dep:tao", "dep:wry", "dep:nod-link", "dep:tokio"]
 
 [dependencies]
 wry = { version = "0.57", optional = true }
 tao = { version = "0.37", optional = true }
+nod-link = { path = "../link", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "time"], optional = true }
 tiny_http = "0.12"
 mime_guess = "2.0"
 serde = { version = "1", features = ["derive"] }
@@ -39,6 +41,7 @@ candle-nn = "0.11.1"
 candle-transformers = "0.11.1"
 unicode-normalization = "0.1"
 url = "2"
+ring = "0.17"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 hmac = "0.12"
 aes-gcm = "0.10"
@@ -54,8 +57,10 @@ windows-sys = { version = "0.60", features = [
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_JobObjects",
     "Win32_System_Power",
     "Win32_System_Registry",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

@@ -279,6 +279,18 @@ pub fn request(store: &Store, live: &Live, thread: &str, asked: &Asked) -> ToolE
     };
     let status = text(&view, "status");
     let body = if status == "pending" {
+        let reason = if asked.reach.removes_files {
+            "card.why.command_removes"
+        } else if internet == Internet::Full {
+            "card.why.command_internet"
+        } else if asked.plan() {
+            "card.why.command_plan"
+        } else if without_asking(store) {
+            "card.why.command_outside"
+        } else {
+            "card.why.command"
+        };
+        approvals::because(store, &text(&view, "id"), reason);
         live.broadcast(&json!({ "type": "refresh" }));
         json!({
             "ok": false,
@@ -336,7 +348,7 @@ fn command_words(server: bool, when: &str) -> String {
         ", all with the same internet setting"
     };
     format!(
-        "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds{long}. {when}{reach} To run a short plan of up to {PLAN_COMMANDS} commands on one card, pass commands instead of command: they run in order, once, and stop at the first failure{same}. The private computer holds no app account, token or key, so never look for one or call an app's web address from it: connected apps are reached only through their tools. Prefer the workspace file tools for reading, writing and changing files, such as adding a row or a total to a sheet: read the file, add up the numbers yourself and write or edit the result, and run code for totals only when the data is too long to add up by hand. Never use it only to print or say something, such as echo or printf of a message: write the answer in your reply instead. System Python refuses pip, so packages go in a virtual environment (python3 -m venv .venv). Not available to scheduled runs."
+        "Run one shell command in this chat's private workspace as the unprivileged node user, for up to 55 seconds{long}. {when}{reach} To run a short plan of up to {PLAN_COMMANDS} commands on one card, pass commands instead of command: they run in order, once, and stop at the first failure{same}. The workspace holds no app account, token or key and cannot call an app's web address: connected apps are reached only through their tools. Prefer the workspace file tools for reading, writing and changing files, and add up small numbers yourself; run code only when the data is too long for that. Never use it only to print a message; write the answer in your reply. System Python refuses pip: use a virtual environment (python3 -m venv .venv). Not available to scheduled runs."
     )
 }
 

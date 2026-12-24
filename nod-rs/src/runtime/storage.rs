@@ -52,7 +52,7 @@ impl RuntimePaths {
         }
     }
 
-    pub fn assets_root(&self) -> Option<PathBuf> {
+    pub fn assets_roots(&self) -> Vec<PathBuf> {
         let mut candidates: Vec<PathBuf> = Vec::new();
         for variable in ["NOD_RUNTIME_ASSETS", "NOD_WINDOWS_RUNTIME"] {
             if let Ok(value) = std::env::var(variable)
@@ -80,6 +80,8 @@ impl RuntimePaths {
                 );
             }
         }
+        candidates.push(self.control_root.join("runtime-assets"));
+        candidates.push(self.data_dir.join("windows-runtime"));
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
             candidates.push(
                 PathBuf::from(local)
@@ -90,11 +92,12 @@ impl RuntimePaths {
                     .join("windows-runtime"),
             );
         }
-        candidates.push(self.control_root.join("runtime-assets"));
-        candidates.push(self.data_dir.join("windows-runtime"));
+        candidates.retain(|candidate| candidate.join("manifest.json").is_file());
         candidates
-            .into_iter()
-            .find(|candidate| candidate.join("manifest.json").is_file())
+    }
+
+    pub fn update_assets_root(&self) -> PathBuf {
+        self.control_root.join("runtime-update")
     }
 
     pub fn import_assets_root(&self) -> PathBuf {

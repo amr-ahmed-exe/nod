@@ -1,4 +1,5 @@
 pub mod account;
+mod action_ledger;
 mod app_card;
 pub mod app_files;
 mod approval_reply;
@@ -15,18 +16,24 @@ pub mod bots;
 pub mod browser;
 mod browser_files;
 mod browser_handoff;
+mod browser_run;
 mod browser_texts;
 mod card_text;
 pub mod channels;
 pub mod chat;
+pub mod chatgpt_plan;
 pub mod chrome_browser;
 mod chrome_redact;
 pub mod chrome_tool;
 pub mod claude_plan;
+pub mod cli_delegate;
 mod compaction;
+pub mod computer_command;
 pub mod computer_use;
 mod delegation;
+pub mod devices;
 mod document_format;
+pub mod ego_browser;
 pub mod feedback;
 #[cfg(feature = "desktop")]
 pub mod file_save;
@@ -57,6 +64,7 @@ pub mod model_sight;
 pub mod onboarding;
 pub mod onboarding_ideas;
 pub mod onboarding_offer;
+pub mod opencode_step;
 pub mod owner_language;
 pub mod pages;
 pub mod payments;
@@ -74,6 +82,7 @@ mod result_bounds;
 mod rooms;
 mod schedule_runner;
 pub mod schedules;
+mod screen_point;
 #[cfg(test)]
 mod script_model;
 mod secret_words;
@@ -84,11 +93,13 @@ pub mod speech;
 pub mod task_handoff;
 pub mod tasks;
 mod tool_guard;
+mod tool_search;
 mod totp;
 pub mod traces;
 pub mod trust;
+mod trust_review;
 mod turn_pause;
-mod turn_state;
+pub(crate) mod turn_state;
 pub mod usage;
 pub mod vault;
 pub mod vault_key;
@@ -217,7 +228,10 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| chat::handle(ctx))
         .or_else(|| browser::handle(ctx))
         .or_else(|| computer_use::handle(ctx))
+        .or_else(|| devices::handle(ctx))
         .or_else(|| chrome_browser::handle(ctx))
+        .or_else(|| cli_delegate::handle(ctx))
+        .or_else(|| ego_browser::handle(ctx))
         .or_else(|| local_files::handle(ctx))
         .or_else(|| schedules::handle(ctx))
         .or_else(|| tasks::handle(ctx))
@@ -279,6 +293,33 @@ pub fn session_state(store: &Store) -> Value {
     store.setting("session").unwrap_or_else(default_session)
 }
 
+pub fn settle_onboarding(store: &Store) {
+    let session = store.setting("session");
+    if session
+        .as_ref()
+        .is_some_and(|session| session.get("onboardingCompleted").is_some())
+    {
+        return;
+    }
+    let used = session.is_some()
+        || store.setting("models").is_some()
+        || store.has_documents().unwrap_or(true);
+    if session.is_some() {
+        store.update_setting("session", &json!({ "onboardingCompleted": used }));
+        return;
+    }
+    let mut fresh = default_session();
+    fresh["onboardingCompleted"] = json!(used);
+    store.set_setting("session", &fresh);
+}
+
+#[cfg(feature = "desktop")]
+pub use browser_handoff::computer_in_use;
+
+pub fn onboarding_completed(store: &Store) -> bool {
+    flag(&session_state(store), "onboardingCompleted", true)
+}
+
 fn default_session() -> Value {
     let name = std::env::var("NOD_OWNER_NAME")
         .ok()
@@ -290,7 +331,7 @@ fn default_session() -> Value {
         "email": Value::Null,
         "avatarUrl": Value::Null,
         "theme": "dark",
-        "onboardingCompleted": true,
+        "onboardingCompleted": false,
         "botsIntroSeen": true,
         "usageData": false,
         "traces": false
@@ -340,6 +381,7 @@ pub fn session_view(store: &Store) -> Value {
         },
         "capabilities": {
             "developer": std::env::var_os("NOD_DEVTOOLS").is_some(),
+            "server": crate::runtime::mode::server_runtime().is_some(),
             "traces": std::env::var_os("NOD_DEVTOOLS").is_some(),
             "updatesEmail": false
         }
@@ -361,7 +403,8 @@ pub fn preferences_state(store: &Store) -> Value {
             "quietEnd": "07:00",
             "proactivePaused": false,
             "localFilesEnabled": true,
-            "commandsWithoutAsking": false
+            "commandsWithoutAsking": false,
+            "approvalCheck": false
         })
     });
     if preferences
@@ -395,7 +438,8 @@ pub fn demo_connection() -> Value {
             "vision": false,
             "contextWindow": 128000
         }],
-        "managed": false
+        "managed": false,
+        "demo": true
     })
 }
 
@@ -459,6 +503,7 @@ pub fn models_view(store: &Store) -> Value {
     redact_models(&mut state);
     model_check::overlay(&mut state);
     model_health::overlay(store, &mut state);
+    state["openCode"] = json!(crate::opencode::available());
     if let Some(note) = shared_limit_note(store) {
         state["limitNote"] = Value::String(note);
     }
@@ -565,11 +610,12 @@ pub fn selected_model_override(
     Some((connection, model))
 }
 
-pub fn configuration(store: &Store, runtime_ready: bool) -> Value {
-    configuration_for_bot(store, runtime_ready, None)
+pub fn configuration(store: &Store) -> Value {
+    configuration_for_bot(store, None)
 }
 
-pub fn configuration_for_bot(store: &Store, runtime_ready: bool, bot_id: Option<&str>) -> Value {
+pub fn configuration_for_bot(store: &Store, bot_id: Option<&str>) -> Value {
+    let integrations_ready = apps::connection_service_available();
     let (model_ov, backups_ov) = bot_id
         .and_then(|id| bots::get_bot(store, id))
         .map(|bot| bots::bot_model_override(&bot))
@@ -579,7 +625,7 @@ pub fn configuration_for_bot(store: &Store, runtime_ready: bool, bot_id: Option<
             "provider": "compatible",
             "model": "Nod Demo",
             "llmReady": false,
-            "integrationsReady": runtime_ready,
+            "integrationsReady": integrations_ready,
             "modelReconnect": false,
             "modelIssue": { "reason": "Choose a model in Settings." },
             "conversationResetEnabled": true
@@ -593,7 +639,7 @@ pub fn configuration_for_bot(store: &Store, runtime_ready: bool, bot_id: Option<
         "provider": text(&connection, "provider"),
         "model": text(&model, "name"),
         "llmReady": status == "connected",
-        "integrationsReady": runtime_ready,
+        "integrationsReady": integrations_ready,
         "modelReconnect": status != "connected",
         "conversationResetEnabled": true
     });
@@ -733,6 +779,47 @@ fn fallback(_ctx: &Ctx) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_fresh_data_root_starts_onboarding() {
+        let fresh = Store::open_in_memory().unwrap();
+        settle_onboarding(&fresh);
+        seed(&fresh);
+        assert!(!onboarding_completed(&fresh));
+        assert_eq!(
+            session_view(&fresh)["settings"]["onboardingCompleted"],
+            json!(false)
+        );
+        fresh.update_setting("session", &json!({ "name": "Sam" }));
+        settle_onboarding(&fresh);
+        assert!(!onboarding_completed(&fresh));
+
+        let with_models = Store::open_in_memory().unwrap();
+        with_models.set_setting("models", &json!({ "connections": [], "selection": null }));
+        settle_onboarding(&with_models);
+        assert!(onboarding_completed(&with_models));
+
+        let with_chats = Store::open_in_memory().unwrap();
+        with_chats
+            .put("threads", "t1", &json!({ "title": "Old" }))
+            .unwrap();
+        settle_onboarding(&with_chats);
+        assert!(onboarding_completed(&with_chats));
+
+        let legacy = Store::open_in_memory().unwrap();
+        legacy.set_setting("session", &json!({ "name": "Old", "theme": "dark" }));
+        settle_onboarding(&legacy);
+        assert!(onboarding_completed(&legacy));
+        assert_eq!(
+            session_view(&legacy)["settings"]["onboardingCompleted"],
+            json!(true)
+        );
+
+        let finished = Store::open_in_memory().unwrap();
+        finished.set_setting("session", &json!({ "onboardingCompleted": true }));
+        settle_onboarding(&finished);
+        assert!(onboarding_completed(&finished));
+    }
 
     #[test]
     fn the_background_route_moves_into_the_schedule_route_once() {

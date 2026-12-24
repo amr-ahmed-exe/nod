@@ -10,6 +10,7 @@ import { useArtifactDrawer } from './artifact-context';
 import { StickerPlayer } from './media-players';
 import { AttachmentVideo } from './attachment-video';
 import { Button } from './ui';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 export interface ImagePreview {
   id: string;
@@ -31,6 +32,7 @@ export interface AttachmentTrigger {
 }
 
 function AttachmentThumbnail({ image }: { image: ImagePreview }) {
+  useInterfaceLanguage();
   const kind = attachmentKind(image.mimeType ?? 'image/png', image.name);
   if (kind === 'sticker') return <StickerPlayer item={image} />;
   if (kind === 'video' && image.source === 'sticker') return <StickerVideo item={image} />;
@@ -49,7 +51,7 @@ function AttachmentThumbnail({ image }: { image: ImagePreview }) {
         <AttachmentVideo item={image} preview />
         <span className="attachment-media-label" aria-hidden="true">
           <Play size={24} />
-          Video
+          {uiText('common.video')}
         </span>
       </>
     );
@@ -95,6 +97,7 @@ function StickerVideo({ item }: { item: ImagePreview }) {
 }
 
 export function ImageGallery({ images }: { images: ImagePreview[] }) {
+  useInterfaceLanguage();
   images = images.filter(
     (image) =>
       ownedArtifactUrl(image.url) && attachmentKind(image.mimeType ?? 'image/png', image.name),
@@ -109,12 +112,14 @@ export function ImageGallery({ images }: { images: ImagePreview[] }) {
   const onlyImages = images.every((image) =>
     previewableImage(image.mimeType ?? 'image/png', image.name),
   );
-  const itemLabel = onlyImages ? 'image' : 'attachment';
+  const itemLabel = uiText(onlyImages ? 'files.image' : 'files.attachment');
   return (
     <div
       ref={gallery}
       className={`attachment-image-gallery${images.length === 1 ? ' is-single' : ''}${images.length >= 3 ? ' is-grid' : ''}`}
-      aria-label={`${images.length} ${itemLabel}${images.length === 1 ? '' : 's'}`}
+      aria-label={uiText(onlyImages ? 'files.images' : 'files.attachments', {
+        count: images.length,
+      })}
     >
       {visible.map((image, index) => (
         <div key={image.id} className="attachment-image-item">
@@ -133,8 +138,8 @@ export function ImageGallery({ images }: { images: ImagePreview[] }) {
                   type="button"
                   variant="ghost"
                   size="icon"
-                  aria-label={`Open ${image.name} in gallery`}
-                  title="Open in gallery"
+                  aria-label={uiText('files.open_in', { name: image.name })}
+                  title={uiText('files.open_in_2')}
                   onClick={(event) =>
                     drawer.open(image.id, {
                       element: event.currentTarget,
@@ -156,7 +161,7 @@ export function ImageGallery({ images }: { images: ImagePreview[] }) {
                     })
                   }
                 >
-                  +{images.length - visible.length} more
+                  {uiText('common.more', { count: images.length - visible.length })}
                 </button>
               )}
             </div>
@@ -168,7 +173,12 @@ export function ImageGallery({ images }: { images: ImagePreview[] }) {
                 type="button"
                 className={`attachment-image-tile is-${attachmentKind(image.mimeType ?? 'image/png', image.name)}${image.source === 'sticker' ? ' is-sticker' : ''}${drawer.selectedId === image.id ? ' is-selected' : ''}`}
                 key={image.id}
-                aria-label={`View ${itemLabel} ${index + 1} of ${images.length}: ${image.name}`}
+                aria-label={uiText('files.view_of', {
+                  itemLabel,
+                  index: index + 1,
+                  count: images.length,
+                  name: image.name,
+                })}
                 aria-current={drawer.selectedId === image.id || undefined}
                 onClick={(event) =>
                   drawer.open(image.id, {

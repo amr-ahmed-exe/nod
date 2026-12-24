@@ -1,3 +1,4 @@
+use super::schedule_runner::{CAP_CAUSE, RUN_CAP_MINUTES};
 use super::{bots, chat, delegation, pages, text, usage};
 use crate::db::Store;
 use crate::llm::{Pause, ToolExecResult, ToolSpec};
@@ -10,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 
 pub(super) const TITLE_CHARS: usize = 120;
-const TEXT_CHARS: usize = 600;
+pub(super) const TEXT_CHARS: usize = 600;
 pub(super) const BRIEF_CHARS: usize = 8_000;
 const BRIEF_GAP: &str = "\n[Part of this brief was left out to make room for newer replies.]\n";
 const RESULT_CHARS: usize = 12_000;
@@ -64,7 +65,7 @@ pub fn allowed_after_handoff(tool: &str) -> bool {
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: "task".to_string(),
-        description: "Hand long read-only work to a task that has its own session: start, update, finish, list, reply or stop. A task can read and draft only; anything that changes an app, sends or books stays in chat. After a start, do not repeat the work in chat. start needs title, doneWhen and message (one short acknowledgement for the owner, never the brief); brief is optional and grants no permission. nextCheck (an ISO time with offset) wakes the task for one planned check; it grants no permission. reply with retry true reopens the one task whose result is the latest message, only when the owner asked to try it again. In the main chat, stop with botId stops every open task of that bot, such as when the owner says to stop one bot.".to_string(),
+        description: "Hand long read-only work to a task with its own session: start, update, finish, list, reply or stop. A task can read and draft only; anything that changes an app, sends or books stays in chat, and after a start you do not repeat the work in chat. start needs title, doneWhen and message (one short acknowledgement for the owner, never the brief); brief is optional. To give bots work the owner asked for, add botId, or assignments for several: each reports here, then you sum up all results. nextCheck (an ISO time with offset) wakes the task once. reply with retry true reopens the task whose result is the latest message, only when the owner asked to try again. stop with botId stops every open task of that bot. None of it grants permission.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
@@ -83,7 +84,16 @@ pub fn spec() -> ToolSpec {
                 "nextCheck": { "type": "string", "description": "ISO time with offset for one planned check; an empty string clears it" },
                 "request": { "type": "string" },
                 "retry": { "type": "boolean" },
-                "botId": { "type": "string", "description": "With stop: a bot id, name or handle; stops all of that bot's open tasks" },
+                "botId": { "type": "string", "description": "A bot id, name or handle, for start or stop" },
+                "assignments": {
+                    "type": "array",
+                    "maxItems": super::mentions::MAX_BOTS,
+                    "items": {
+                        "type": "object",
+                        "properties": { "botId": { "type": "string" }, "title": { "type": "string" }, "doneWhen": { "type": "string" }, "brief": { "type": "string" } },
+                        "required": ["botId", "title", "doneWhen"]
+                    }
+                },
                 "result": { "type": "string" }
             },
             "required": ["action"]
@@ -131,14 +141,14 @@ pub fn call_in_session(call: &Call<'_>) -> ToolExecResult {
     })
 }
 
-fn error(message: impl Into<String>) -> ToolExecResult {
+pub(super) fn error(message: impl Into<String>) -> ToolExecResult {
     ToolExecResult {
         content: json!({ "ok": false, "error": message.into() }).to_string(),
         is_error: true,
     }
 }
 
-fn reply(value: Value) -> ToolExecResult {
+pub(super) fn reply(value: Value) -> ToolExecResult {
     ToolExecResult {
         content: value.to_string(),
         is_error: false,
@@ -161,7 +171,7 @@ fn with_note(brief: &str, note: &str) -> String {
     format!("{head}{BRIEF_GAP}{tail}\n\n{note}")
 }
 
-fn owned(task: &Value) -> bool {
+pub(super) fn owned(task: &Value) -> bool {
     task.get("owner")
         .and_then(Value::as_str)
         .is_none_or(|owner| owner == super::OWNER)
@@ -217,7 +227,7 @@ fn handoff_open(store: &Store, task: &Value) -> bool {
                 .is_some_and(|doc| text(&doc, "status") == "pending"))
 }
 
-fn latest_owner_message(store: &Store, thread: &str) -> Option<String> {
+pub(super) fn latest_owner_message(store: &Store, thread: &str) -> Option<String> {
     store
         .newest_in_thread("messages", thread, 12)
         .into_iter()
@@ -265,6 +275,87 @@ fn last_turn_failed(store: &Store, task_id: &str) -> bool {
         .is_some_and(|turn| text(turn, "status") == "failed")
 }
 
+pub(super) fn parts(task: &Value) -> Vec<String> {
+    task.get("parts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+pub(super) fn awaits_parts(store: &Store, task: &Value) -> bool {
+    !parts(task).is_empty()
+        && store
+            .newest_by_field("turns", "taskId", &text(task, "id"), 1)
+            .is_empty()
+}
+
+fn settled(store: &Store, id: &str) -> bool {
+    store.get("tasks", id).is_none_or(|task| {
+        text(&task, "state") != "open"
+            || (!has_active_turn(store, id)
+                && store
+                    .newest_by_field("turns", "taskId", id, 1)
+                    .first()
+                    .is_some_and(|turn| {
+                        matches!(text(turn, "status").as_str(), "failed" | "cancelled")
+                    }))
+    })
+}
+
+fn derived_id(seed: &str) -> String {
+    let digest = sha256_hex(seed.as_bytes());
+    format!(
+        "{}-{}-{}-{}-{}",
+        &digest[0..8],
+        &digest[8..12],
+        &digest[12..16],
+        &digest[16..20],
+        &digest[20..32]
+    )
+}
+
+pub(super) fn release_joined(store: &Store) {
+    for task in open_tasks(store) {
+        if !awaits_parts(store, &task) || !parts(&task).iter().all(|part| settled(store, part)) {
+            continue;
+        }
+        let id = text(&task, "id");
+        if let Err(error) = queue_turn(store, &id, false, &derived_id(&format!("task-joined:{id}")))
+        {
+            eprintln!("Could not queue the summary of task {id}: {error}");
+        }
+    }
+}
+
+fn stop_overdue(store: &Store, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let cap = chrono::Duration::minutes(RUN_CAP_MINUTES);
+    let mut stopped = false;
+    for turn in store.matching_field("turns", "status", &["running".to_string()]) {
+        if text(&turn, "source") != "task"
+            || parse_iso(&text(&turn, "startedAt")).is_none_or(|started| now - started <= cap)
+        {
+            continue;
+        }
+        let Some(task) = store
+            .get("tasks", &text(&turn, "taskId"))
+            .filter(|task| delegation::is_delegated(task) || !parts(task).is_empty())
+        else {
+            continue;
+        };
+        let _ = store.put(
+            "stopped-turns",
+            &text(&turn, "id"),
+            &json!({ "at": iso_now() }),
+        );
+        fail_turn(store, &task, &turn, CAP_CAUSE);
+        stopped = true;
+    }
+    stopped
+}
+
 pub fn hidden_from_background(store: &Store, except_task: Option<&str>) -> HashSet<String> {
     let mut hidden = HashSet::new();
     for task in open_tasks(store) {
@@ -303,6 +394,7 @@ pub struct Call<'a> {
     pub store: &'a Store,
     pub live: &'a Live,
     pub thread: &'a str,
+    pub turn_id: &'a str,
     pub bot_id: &'a str,
     pub owner_prompt: &'a str,
     pub limited: bool,
@@ -332,6 +424,14 @@ fn start(call: &Call<'_>) -> ToolExecResult {
     let message = clip(&text(call.args, "message"), TEXT_CHARS);
     if title.is_empty() || done_when.is_empty() || message.is_empty() {
         return error("A task needs a title, doneWhen and one short message for the owner.");
+    }
+    if !text(call.args, "botId").trim().is_empty()
+        || call
+            .args
+            .get("assignments")
+            .is_some_and(|value| !value.is_null())
+    {
+        return delegation::start(call, &title, &done_when, &message);
     }
     let key = clip(&text(call.args, "key"), 80);
     let open = open_tasks(call.store);
@@ -432,7 +532,7 @@ fn start(call: &Call<'_>) -> ToolExecResult {
     if call.limited {
         task["limited"] = json!(true);
     }
-    let turn = json!({
+    let mut turn = json!({
         "id": turn_id,
         "owner": super::OWNER,
         "taskId": id,
@@ -450,6 +550,7 @@ fn start(call: &Call<'_>) -> ToolExecResult {
         call.store.delete("tasks", &id);
         return error(failure);
     }
+    super::turn_state::hand_over_reads(call.store, call.thread, call.turn_id, &id, Some(&mut turn));
     if let Err(failure) = super::phone_turn::create_turn(
         call.store,
         turn,
@@ -543,6 +644,12 @@ fn update(call: &Call<'_>) -> ToolExecResult {
         task["waitingFor"] = json!(waiting);
     }
     match check_time(call.args) {
+        Ok(Some(value))
+            if !value.is_null()
+                && (task.get("coordinatorId").is_some() || !parts(&task).is_empty()) =>
+        {
+            return error("Work shared between bots cannot plan a later check.");
+        }
         Ok(Some(value)) => task["nextCheck"] = value,
         Ok(None) => {}
         Err(failure) => return error(failure),
@@ -695,6 +802,9 @@ fn write_task_message(
         "reaction": Value::Null
     });
     let Some(copy) = main_copy else {
+        if !parts(task).is_empty() {
+            super::turn_state::carry_reads(store, &text(task, "id"), &text(task, "threadId"));
+        }
         return store.put("messages", message_id, &message);
     };
     message["quiet"] = json!(true);
@@ -858,7 +968,11 @@ fn reply_to(call: &Call<'_>) -> ToolExecResult {
         {
             continue;
         }
-        if !busy && let Err(error) = queue_turn(call.store, &id, false, &uuid()) {
+        super::turn_state::hand_over_reads(call.store, call.thread, call.turn_id, &id, None);
+        if !busy
+            && !awaits_parts(call.store, &task)
+            && let Err(error) = queue_turn(call.store, &id, false, &uuid())
+        {
             eprintln!("Could not queue a turn for task {id}: {error}");
         }
         forwarded.push(id);
@@ -903,16 +1017,48 @@ fn cancel_turns(store: &Store, id: &str) {
 }
 
 pub fn stop_task(store: &Store, id: &str) {
+    stop_for(store, id, "nod_stopped");
+}
+
+pub(super) fn stop_for(store: &Store, id: &str, reason: &str) {
     cancel_turns(store, id);
     if let Some(mut task) = store.get("tasks", id).filter(owned)
         && text(&task, "state") == "open"
     {
         let before = task.clone();
         task["state"] = json!("cancelled");
+        task["cancelReason"] = json!(reason);
         task["nextCheck"] = Value::Null;
         task["closedAt"] = json!(iso_now());
         task["updatedAt"] = json!(iso_now());
         let _ = store.save_changes("tasks", id, &before, &task);
+        stop_parts(store, &before, reason);
+    }
+    wake();
+}
+
+pub(super) fn stop_parts(store: &Store, task: &Value, reason: &str) {
+    for part in parts(task) {
+        stop_for(store, &part, reason);
+    }
+}
+
+fn from_chat(task: &Value, thread: &str) -> bool {
+    let source = text(task, "source");
+    (text(task, "threadId") == thread || text(task, "mainThreadId") == thread)
+        && source != "schedule"
+        && source != "event"
+        && text(task, "activityKey").is_empty()
+}
+
+pub(super) fn stop_chat(store: &Store, live: &Live, thread: &str) {
+    let mut targets = open_tasks(store);
+    targets.retain(|task| from_chat(task, thread));
+    targets.sort_by_key(|task| parts(task).is_empty());
+    for task in targets {
+        let id = text(&task, "id");
+        chat::stop_work(store, live, &id);
+        stop_for(store, &id, "owner_stopped");
     }
 }
 
@@ -972,15 +1118,7 @@ fn resume_due(store: &Store, now: chrono::DateTime<chrono::Utc>) -> bool {
             continue;
         }
         let id = text(&task, "id");
-        let digest = sha256_hex(format!("task-check:{id}:{check}").as_bytes());
-        let turn_id = format!(
-            "{}-{}-{}-{}-{}",
-            &digest[0..8],
-            &digest[8..12],
-            &digest[12..16],
-            &digest[16..20],
-            &digest[20..32]
-        );
+        let turn_id = derived_id(&format!("task-check:{id}:{check}"));
         let wakes = task
             .get("plannedWakes")
             .and_then(Value::as_u64)
@@ -1035,9 +1173,11 @@ fn resume_due(store: &Store, now: chrono::DateTime<chrono::Utc>) -> bool {
 }
 
 pub fn sweep(store: &Arc<Store>, live: &Arc<Live>) {
-    if resume_due(store, crate::util::now()) {
+    let resumed = resume_due(store, crate::util::now());
+    if stop_overdue(store, crate::util::now()) || resumed {
         live.broadcast(&json!({ "type": "refresh" }));
     }
+    release_joined(store);
     let queued = store.matching_field("turns", "status", &["queued".to_string()]);
     let mut seen = HashSet::new();
     for turn in queued {
@@ -1053,6 +1193,7 @@ pub fn sweep(store: &Arc<Store>, live: &Arc<Live>) {
         }
         let mut running = turn.clone();
         running["status"] = json!("running");
+        running["startedAt"] = json!(iso_now());
         if store.put("turns", &text(&turn, "id"), &running).is_err() {
             RUNNING_WORKERS.fetch_sub(1, Ordering::SeqCst);
             continue;
@@ -1232,6 +1373,7 @@ pub(super) fn run_turn(store: &Store, live: &Live, turn: &Value) {
     } else {
         text(&task, "brief")
     };
+    let brief = format!("{brief}{}", delegation::outcomes(store, &task));
     let mut history = vec![("user".to_string(), brief.clone())];
     let mut answer = run_once(store, live, &task, &turn_id, &history, &brief, &system);
     if !planned
@@ -1334,6 +1476,7 @@ mod tests {
             store,
             live: &Live::default(),
             thread: "chat-thread",
+            turn_id: "chat-turn",
             bot_id: bots::MAIN_BOT_ID,
             owner_prompt: "Research the flight options",
             limited: false,
@@ -1463,6 +1606,100 @@ mod tests {
         assert_eq!(text(&store.get("tasks", &id).unwrap(), "state"), "open");
         assert!(!finish("Tout est pret").is_error);
         assert_eq!(text(&store.get("tasks", &id).unwrap(), "state"), "done");
+    }
+
+    #[test]
+    fn the_stop_control_ends_the_chats_tasks_and_leaves_other_chats_and_schedules() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let live = Arc::new(Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        crate::api::seed(&store);
+        let main = text(&bots::main_bot(&store).unwrap(), "threadId");
+        let bot = "11111111-1111-4111-8111-111111111111";
+        store
+            .put(
+                "bots",
+                bot,
+                &json!({ "id": bot, "name": "Scout", "role": "secondary", "threadId": "bot-thread" }),
+            )
+            .unwrap();
+        for (id, extra) in [
+            (
+                "lead",
+                json!({ "threadId": main, "source": "chat", "parts": ["part"] }),
+            ),
+            (
+                "part",
+                json!({ "threadId": "bot-thread", "mainThreadId": main, "source": "chat" }),
+            ),
+            (
+                "asked-there",
+                json!({ "threadId": "bot-thread", "source": "chat" }),
+            ),
+            ("planned", json!({ "threadId": main, "source": "schedule" })),
+            (
+                "room-task",
+                json!({ "threadId": "room-thread", "source": "chat" }),
+            ),
+        ] {
+            let mut task = json!({ "id": id, "state": "open", "title": id });
+            crate::db::merge(&mut task, &extra);
+            store.put("tasks", id, &task).unwrap();
+        }
+        for (turn, thread, task) in [
+            ("reply", main.as_str(), ""),
+            ("part-turn", "part", "part"),
+            ("there-turn", "asked-there", "asked-there"),
+            ("planned-turn", "planned", "planned"),
+        ] {
+            store
+                .put(
+                    "turns",
+                    turn,
+                    &json!({ "id": turn, "threadId": thread, "taskId": task, "status": "running" }),
+                )
+                .unwrap();
+        }
+        let stop = |body: Value| {
+            let reply = crate::api::dispatch(&crate::api::Ctx {
+                method: "POST",
+                path: "/api/thread/stop",
+                query: &std::collections::HashMap::new(),
+                body,
+                body_bytes: &[],
+                content_type: "application/json",
+                store: &store,
+                live: &live,
+                runtime: &runtime,
+                owner: crate::api::OWNER,
+            });
+            assert_eq!(reply.status, 200, "{:?}", reply.body);
+        };
+        let state = |id: &str| text(&store.get("tasks", id).unwrap(), "state");
+
+        stop(json!({}));
+        release_joined(&store);
+        for id in ["lead", "part"] {
+            assert_eq!(state(id), "cancelled", "{id}");
+            assert_eq!(
+                store.get("tasks", id).unwrap()["cancelReason"],
+                json!("owner_stopped")
+            );
+        }
+        for id in ["asked-there", "planned", "room-task"] {
+            assert_eq!(state(id), "open", "{id}");
+        }
+        assert!(store.exists("stopped-turns", "reply"));
+        assert!(store.exists("stopped-turns", "part-turn"));
+        assert!(!store.exists("stopped-turns", "there-turn"));
+        assert!(!store.exists("stopped-turns", "planned-turn"));
+        assert_eq!(store.all("turns").len(), 4);
+
+        stop(json!({ "botId": bot }));
+        assert_eq!(state("asked-there"), "cancelled");
+        assert!(store.exists("stopped-turns", "there-turn"));
+        assert_eq!(state("planned"), "open");
+        assert_eq!(state("room-task"), "open");
     }
 
     fn settle_all(store: &Store) {
@@ -1658,10 +1895,9 @@ mod tests {
         settle_all(&store);
         call_with(&store, json!({ "action": "stop" }));
         assert!(retry("Try again with cheaper flights").is_error);
-        assert_eq!(
-            text(&store.get("tasks", &id).unwrap(), "state"),
-            "cancelled"
-        );
+        let stopped = store.get("tasks", &id).unwrap();
+        assert_eq!(text(&stopped, "state"), "cancelled");
+        assert_eq!(text(&stopped, "cancelReason"), "nod_stopped");
 
         call_with(
             &store,

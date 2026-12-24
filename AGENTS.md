@@ -19,14 +19,15 @@ How Nod works is in the docs site, whose pages live in `docs/src/content/docs` (
 
 ## Who does the work
 
-- The main session is the lead and runs on Opus 5.5 at high effort. It understands the owner's request, plans, splits the work into clear briefs, decides, reviews what comes back and reports to the owner.
-- Workers run on Sonnet 5.5 at high effort and do the work: research, code, edits, tests, builds and checks. Each brief names the goal, the files the worker owns and what done looks like. Two workers never edit the same files at once.
+- The main session is the lead and runs on Opus 5.6 at high effort. It understands the owner's request, plans, splits the work into clear briefs, decides, reviews what comes back and reports to the owner.
+- Workers run on Sonnet 5.6 at high effort and do the work: research, code, edits, tests, builds and checks. Each brief names the goal, the files the worker owns and what done looks like. Two workers never edit the same files at once.
 - The lead does not write code, edit the app or run its tests by hand. When a worker is stuck or its result is wrong, the lead finds out why and sends it back with a clearer instruction.
 - This applies from the first request of every session, without the owner asking. Use another model or effort only when the owner asks for it.
 
 ## Code
 
 - Code is English only. Identifiers, comments, filenames, fixtures, test data, log and error text, and string literals outside a localization resource are English; no Chinese, Arabic or other non-English text. A stray non-English token is corruption: remove it, then rerun the checks.
+- Port features from the original Nod (n8n-io/nod) as a translation, not a rewrite. Read the original TypeScript first, then keep the same module, function and type names in Rust (`browser-run.ts` becomes `browser_run.rs`), and translate its regression tests. Differ only where this build's base differs (document store, fixed trust rules, no analytics), say where in the pull request, and never weaken a trust check to match.
 - Clean structure beats a working patch. One module owns one concept and exposes the smallest interface. One function does one job with explicit types at its boundaries. Reuse the existing seam or extract one; never add a parallel path, a placeholder module or dead code just to make a change fit.
 - Correct means correct for every accepted input, including empty, missing, malformed, cancelled, concurrent and repeated ones. Handle the failure where it happens, keep the specific cause, and add a test that fails if the behaviour regresses. A happy-path demo or a green build is not done.
 - Security is part of the design: validate untrusted data at the boundary, never interpolate input into a shell or a command string, keep secrets out of code, logs, errors, fixtures and child environments, run with the least privilege the job needs, and cap output, time, memory and paths.

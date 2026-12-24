@@ -1,3 +1,4 @@
+import { formatNumber } from '../lib/date-format';
 import {
   Suspense,
   forwardRef,
@@ -58,6 +59,7 @@ import { usePageData } from '../hooks/use-page-data';
 import { useVoiceRecorder } from '../hooks/use-voice-recorder';
 import { MicrophonePicker, VoiceSetup } from './voice-recorder';
 import { MessageQuote } from './message';
+import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 const MentionPicker = lazy(() =>
   import('./bot-mentions').then((module) => ({ default: module.MentionPicker })),
 );
@@ -156,6 +158,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   },
   ref,
 ) {
+  useInterfaceLanguage();
   const [internalText, setInternalText] = useState(controlledText ?? '');
   const text = controlledText !== undefined ? controlledText : internalText;
   const setText = (value: SetStateAction<string>) => {
@@ -233,12 +236,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   });
   const narrow = window.matchMedia('(max-width: 520px)').matches;
   const placeholder = busy
-    ? `Send another message to ${name}…`
+    ? uiText('chat.send', { name })
     : menus
       ? narrow
-        ? `/ commands, @ ${enableMentions ? 'bots and ' : ''}files`
-        : `${(emptyPlaceholder ?? `Message ${name}`).replace(/…$/, '')}… Type / for commands, @ for ${enableMentions ? 'bots and ' : ''}files`
-      : (emptyPlaceholder ?? `Message ${name}…`);
+        ? uiText(enableMentions ? 'composer.short_2' : 'composer.short')
+        : uiText(enableMentions ? 'composer.long_2' : 'composer.long', {
+            start: (emptyPlaceholder ?? uiText('common.message', { name })).replace(/…$/, ''),
+          })
+      : (emptyPlaceholder ?? uiText('common.message_3', { name }));
   const touch = useSyncExternalStore(subscribeTouchKeyboard, touchKeyboard, () => false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const starting = useRef<ReturnType<typeof takeOpening>>(undefined);
@@ -375,7 +380,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setText(saved.text);
       }
       if (!replyTo) restoreReply?.(saved.reply);
-      if (saved.missing.length) setError(`Attach these files again: ${saved.missing.join(', ')}`);
+      if (saved.missing.length) setError(uiText('chat.attach', { join: saved.missing.join(', ') }));
       void renewAttachments(saved.attachments.map((item) => item.id));
     }
     if (pendingPrepend.current.length) {
@@ -586,7 +591,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             const artifact = available.get(value.artifact!.id);
             return artifact
               ? { ...value, artifact, state: 'ready', error: undefined }
-              : { ...value, state: 'failed', error: 'An attachment is unavailable.' };
+              : { ...value, state: 'failed', error: uiText('chat.an') };
           }),
         );
     } catch (cause) {
@@ -624,7 +629,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         );
         try {
           const body = new FormData();
-          if (!item.file) throw new Error('Choose this file again.');
+          if (!item.file) throw new Error(uiText('chat.choose'));
           body.append('file', item.file);
           const artifact = await api<Artifact>('/api/uploads', {
             method: 'POST',
@@ -684,7 +689,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setError('');
     if (rejected.length) {
       setError(
-        `${rejected.map((file) => file.name).join(', ')} must be ${fileBytes / 1024 / 1024} MB or smaller. The other files were kept.`,
+        uiText('chat.must_be', {
+          join: rejected.map((file) => file.name).join(', '),
+          fileBytes: fileBytes / 1024 / 1024,
+        }),
       );
       files = files.filter((file) => file.size <= fileBytes);
       if (!files.length) {
@@ -766,7 +774,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         });
         controller.signal.throwIfAborted();
         if (!mounted.current || !audioActive.current)
-          throw new DOMException('Cancelled', 'AbortError');
+          throw new DOMException(uiText('common.cancelled'), 'AbortError');
         void refreshSpeech();
         return result;
       } catch (cause) {
@@ -1036,30 +1044,30 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       ? undefined
       : Math.max(0, Math.min(100, Math.round(speech.localInput.progress)));
   const microphoneLabel = !recorder.supported
-    ? 'This browser cannot record audio'
+    ? uiText('chat.this_2')
     : audioFailure
-      ? 'Audio needs attention'
+      ? uiText('chat.audio')
       : recorder.phase === 'recording'
-        ? 'Stop and preview recording'
+        ? uiText('chat.stop')
         : recorder.phase === 'preview'
-          ? 'Record again'
+          ? uiText('common.record')
           : recorder.phase === 'requesting'
-            ? 'Waiting for microphone'
+            ? uiText('chat.waiting_2')
             : recorder.phase === 'finishing'
-              ? 'Preparing recording'
-              : 'Record an audio message';
+              ? uiText('common.preparing_2')
+              : uiText('chat.record');
   const microphoneTitle =
     audioFailure ||
     (hasRecording
       ? microphoneLabel
       : canRecord && !hasRecording
-        ? 'Press and hold to record\nRight-click for microphone settings'
-        : `${microphoneLabel}\nRight-click for microphone settings`);
+        ? uiText('chat.press')
+        : uiText('chat.right', { microphoneLabel }));
   const sendLabel = sendingAudio
-    ? 'Sending audio'
+    ? uiText('common.sending_3')
     : hasRecording
-      ? 'Send audio message'
-      : 'Send message';
+      ? uiText('chat.send_4')
+      : uiText('common.send_2');
   const sendDisabled =
     !ready ||
     Boolean(lengthError) ||
@@ -1085,18 +1093,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <div className="reply-context composer-reply">
           <CornerUpLeft size={16} />
           {replyPreviewPending ? (
-            <span role="status">Checking reply availability…</span>
+            <span role="status">{uiText('chat.checking_2')}</span>
           ) : retryReplyPreview ? (
             <>
-              <span role="status">Couldn’t check this reply.</span>
+              <span role="status">{uiText('chat.couldnt')}</span>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 onClick={retryReplyPreview}
-                aria-label="Retry reply availability"
+                aria-label={uiText('chat.retry')}
               >
-                Try again
+                {uiText('common.try')}
               </Button>
             </>
           ) : (
@@ -1107,8 +1115,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             variant="ghost"
             size="icon"
             onClick={clearReply}
-            aria-label="Cancel reply"
-            title="Cancel reply"
+            aria-label={uiText('common.cancel_3')}
+            title={uiText('common.cancel_3')}
           >
             <X size={16} />
           </Button>
@@ -1167,7 +1175,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         {attachments.length > 0 && (
           <div
             className="pending-attachments composer-attachments"
-            aria-label="Message attachments"
+            aria-label={uiText('common.message_4')}
           >
             {attachments.map((item) => {
               const preview = images.some((image) => image.id === item.id);
@@ -1177,15 +1185,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               const uploading = item.state === 'uploading' || item.state === 'queued';
               const status =
                 item.state === 'checking'
-                  ? 'Checking…'
+                  ? uiText('common.checking')
                   : item.state === 'uploading'
-                    ? 'Uploading…'
+                    ? uiText('common.uploading')
                     : item.state === 'queued'
-                      ? 'Waiting…'
+                      ? uiText('common.waiting_2')
                       : item.state === 'failed'
                         ? item.artifact
-                          ? 'Check failed'
-                          : 'Upload failed'
+                          ? uiText('common.check')
+                          : uiText('common.upload_2')
                         : item.size < 1024
                           ? `${item.size} B`
                           : fileSize(item.size);
@@ -1194,12 +1202,19 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   className={`composer-file${item.state === 'failed' ? ' is-failed' : ''}`}
                   key={item.id}
                 >
-                  <Tooltip content={`${item.name} · ${item.size.toLocaleString()} bytes`}>
+                  <Tooltip
+                    content={uiText('composer.file', {
+                      name: item.name,
+                      size: formatNumber(item.size),
+                    })}
+                  >
                     <button
                       type="button"
                       className="composer-file-open"
                       disabled={!preview}
-                      aria-label={preview ? `Open ${item.name}` : item.name}
+                      aria-label={
+                        preview ? uiText('common.open_2', { name: item.name }) : item.name
+                      }
                       aria-current={drawer.selectedId === item.id || undefined}
                       aria-describedby={`attachment-status-${item.id}`}
                       onClick={(event) =>
@@ -1239,19 +1254,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         type="button"
                         className="composer-file-retry"
                         onClick={() => retryAttachment(item)}
-                        aria-label={`Retry ${item.artifact ? 'checking' : 'uploading'} ${item.name}`}
+                        aria-label={uiText(item.artifact ? 'composer.retry_2' : 'composer.retry', {
+                          name: item.name,
+                        })}
                       >
                         <RotateCcw size={12} />
-                        Retry
+                        {uiText('common.retry')}
                       </button>
                     </Tooltip>
                   )}
-                  <Tooltip content={`Remove ${item.name}`}>
+                  <Tooltip content={uiText('common.remove_2', { name: item.name })}>
                     <button
                       type="button"
                       className="composer-file-remove"
                       onClick={() => removeAttachment(item)}
-                      aria-label={`Remove ${item.name}`}
+                      aria-label={uiText('common.remove', { name: item.name })}
                     >
                       <X size={14} />
                     </button>
@@ -1260,7 +1277,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     <Progress.Root
                       render={<span />}
                       className={`composer-file-progress${item.state === 'queued' ? ' is-queued' : ''}`}
-                      aria-label={`${item.state === 'queued' ? 'Waiting to upload' : 'Uploading'} ${item.name}`}
+                      aria-label={`${item.state === 'queued' ? uiText('chat.waiting_5') : uiText('common.uploading_2')} ${item.name}`}
                       value={null}
                     >
                       <span className="composer-file-progress-bar" />
@@ -1280,9 +1297,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         )}
         <EditorFormatting editor={editor} underlineShortcut={false} />
         <span className="sr-only" id="composer-keyboard-hint">
-          {touch
-            ? `Return for a new line or list item. Use the send button${mac ? ', or Command plus Return,' : ''} to send.`
-            : 'Enter to send. Shift or Alt plus Enter for a new line or list item.'}
+          {touch ? uiText(mac ? 'composer.touch_2' : 'composer.touch') : uiText('chat.enter')}
         </span>
         <div className="composer-tools">
           <div className="composer-left">
@@ -1308,7 +1323,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               tabIndex={-1}
               multiple
               className="sr-only"
-              aria-label="Choose files"
+              aria-label={uiText('common.choose_5')}
               onChange={(event) => void upload(Array.from(event.target.files ?? []), 'picker')}
             />
           </div>
@@ -1318,8 +1333,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label="Attach files"
-                title="Attach files or paste an image"
+                aria-label={uiText('common.attach')}
+                title={uiText('chat.attach_2')}
                 shortcut={shortcutLabel('u', mac)}
                 aria-keyshortcuts={mac ? 'Meta+U' : 'Control+U'}
                 onClick={() => fileInput.current?.click()}
@@ -1407,7 +1422,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               </Button>
               <span className="sr-only" role="status">
                 {preparingSpeech
-                  ? `Preparing audio messages${audioProgress === undefined ? '' : ` · ${audioProgress}%`}`
+                  ? audioProgress === undefined
+                    ? uiText('composer.preparing')
+                    : uiText('composer.preparing_2', { progress: audioProgress })
                   : microphoneLabel}
               </span>
             </MicrophonePicker>
@@ -1418,8 +1435,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   variant="ghost"
                   size="icon"
                   className="stop-button"
-                  aria-label="Stop all work"
-                  title="Stop all work"
+                  aria-label={uiText('chat.stop_2')}
+                  title={uiText('chat.stop_2')}
                   disabled={stopping}
                   onClick={onStop}
                 >

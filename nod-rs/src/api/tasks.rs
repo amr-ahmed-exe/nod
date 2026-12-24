@@ -320,6 +320,8 @@ impl<'a> Snapshot<'a> {
             "failed".to_string()
         } else if turn_status == "waiting" && !answered {
             "needs_you".to_string()
+        } else if turns.is_empty() && !super::task_handoff::parts(task).is_empty() {
+            "queued".to_string()
         } else if !waiting_for.is_empty() {
             "waiting".to_string()
         } else if task.get("nextCheck").and_then(Value::as_str).is_some() {
@@ -357,7 +359,8 @@ impl<'a> Snapshot<'a> {
             "nextCheck": if open { next_check } else { Value::Null },
             "createdAt": text(task, "createdAt"),
             "updatedAt": text(task, "updatedAt"),
-            "closedAt": task.get("closedAt").cloned().unwrap_or(Value::Null)
+            "closedAt": task.get("closedAt").cloned().unwrap_or(Value::Null),
+            "cancelReason": task.get("cancelReason").cloned().unwrap_or(Value::Null)
         });
         let handoff = task
             .get("browserHandoff")
@@ -663,7 +666,9 @@ fn available(store: &Store, choice: &Value) -> bool {
     else {
         return false;
     };
-    if text(connection, "status") != "connected" {
+    if text(connection, "status") != "connected"
+        || text(connection, "provider") == crate::opencode::PROVIDER
+    {
         return false;
     }
     let model_id = text(choice, "modelId");
@@ -887,12 +892,15 @@ fn stop(ctx: &Ctx, id: &str) -> Reply {
     let before = task.clone();
     if text(&task, "state") == "open" {
         task["state"] = json!("cancelled");
+        task["cancelReason"] = json!("owner_stopped");
         task["closedAt"] = json!(now);
     }
     task["updatedAt"] = json!(now);
     if let Err(error) = ctx.store.save_changes("tasks", id, &before, &task) {
         return Reply::error(500, error);
     }
+    super::task_handoff::stop_parts(ctx.store, &before, "owner_stopped");
+    super::task_handoff::wake();
     ctx.refresh();
     Reply::ok(json!({ "ok": true }))
 }
@@ -1321,6 +1329,7 @@ mod tests {
             .get("tasks", "10000000-0000-4000-8000-000000000001")
             .expect("task");
         assert_eq!(task["state"], json!("cancelled"));
+        assert_eq!(task["cancelReason"], json!("owner_stopped"));
         assert!(task["closedAt"].as_str().is_some());
         for id in ["turn-running", "turn-queued"] {
             assert!(store.exists("stopped-turns", id));

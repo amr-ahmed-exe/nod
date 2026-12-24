@@ -4,8 +4,9 @@ import { SetupProgress } from '../../src/web/components/setup-progress';
 import { PasswordInput } from '../../src/web/components/password-input';
 import { Welcome, WelcomeNote } from '../../src/web/pages/onboarding/steps/welcome';
 import { OnboardingFrame } from '../../src/web/pages/onboarding/frame';
-import { startupMessage, type StartupStage } from '../../src/shared/desktop-startup';
+import type { StartupStage } from '../../src/shared/desktop-startup';
 import { initializeFocusVisibility } from '../../src/web/lib/focus';
+import { interfaceReady, uiText, useInterfaceLanguage } from '../../src/web/lib/chat-language';
 import {
   normalizeThemeName,
   type AccountTheme as ThemeMode,
@@ -54,12 +55,13 @@ type Preferences = {
   resolvedTheme?: ResolvedTheme;
 };
 
-type WelcomeChoice = { usageData: boolean; continued: boolean };
+type WelcomeChoice = { continued: boolean };
 
 type Desktop = StartupFeedbackDesktop & {
   ready?(): Promise<void>;
   getSettings(): Promise<{ welcome?: WelcomeChoice }>;
   saveSettings(change: { welcome: WelcomeChoice }): Promise<{ welcome?: WelcomeChoice }>;
+  beginOnboarding(): Promise<Status>;
   status(): Promise<Status>;
   getPreferences(): Promise<Preferences>;
   getConnection(): Promise<{ url: string }>;
@@ -77,6 +79,14 @@ type Desktop = StartupFeedbackDesktop & {
   onStatus(listener: (status: Status) => void): (() => void) | undefined;
   onPreferences(listener: (preferences: Preferences) => void): (() => void) | undefined;
 };
+
+function startupMessage(stage?: StartupStage) {
+  if (stage === 'ready') return uiText('startup.getting_ready');
+  if (stage === 'storage') return uiText('startup.preparing_database');
+  if (stage === 'workspace') return uiText('startup.preparing_workspace');
+  if (stage === 'browser') return uiText('startup.preparing_browser');
+  return uiText('startup.starting_computer');
+}
 
 const desktop = (window as Window & { nodDesktop?: Desktop }).nodDesktop;
 const parameters = new URLSearchParams(location.search);
@@ -97,6 +107,7 @@ function applyPreferences(value: Preferences) {
 }
 
 function OnboardingSetup() {
+  useInterfaceLanguage();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
@@ -123,7 +134,7 @@ function OnboardingSetup() {
     try {
       await action();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Setup could not be opened. Try again.');
+      setError(cause instanceof Error ? cause.message : uiText('startup.open_failed'));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -145,7 +156,7 @@ function OnboardingSetup() {
               disabled={busy || !desktop}
               onClick={() => void run(() => desktop!.closeConnectionSettings())}
             >
-              Back to Nod
+              {uiText('startup.back_to_nod')}
             </button>
             <button
               className="server-entry"
@@ -153,7 +164,9 @@ function OnboardingSetup() {
               disabled={busy || !desktop}
               onClick={() => void run(() => desktop!.openConnectionSettings())}
             >
-              {parameters.get('remote') === 'true' ? 'Change server' : 'Connect to a server'}
+              {parameters.get('remote') === 'true'
+                ? uiText('startup.change_server')
+                : uiText('startup.connect_server')}
             </button>
           </div>
         }
@@ -162,7 +175,7 @@ function OnboardingSetup() {
           <Welcome
             arrived="forward"
             local={parameters.get('remote') !== 'true'}
-            actionLabel="Continue setup"
+            actionLabel={uiText('startup.continue_setup')}
             onNext={() => {
               if (desktop) void run(() => desktop.continueOnboarding());
             }}
@@ -182,6 +195,7 @@ function OnboardingSetup() {
 }
 
 function ConnectionSetup() {
+  useInterfaceLanguage();
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
   const [connected, setConnected] = useState(false);
@@ -200,7 +214,7 @@ function ConnectionSetup() {
         applyPreferences(preferences);
       })
       .catch(() => {
-        if (active) setError('Your saved connection could not be opened.');
+        if (active) setError(uiText('startup.connection_unreadable'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -217,7 +231,7 @@ function ConnectionSetup() {
     try {
       await desktop.saveConnection(local ? null : { url, token });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Your connection could not be saved.');
+      setError(cause instanceof Error ? cause.message : uiText('startup.connection_unsaved'));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -237,9 +251,9 @@ function ConnectionSetup() {
             void connect();
           }}
         >
-          <h1>Connect to your server</h1>
-          <p>Use the same assistant in this app, your browser and your chat apps.</p>
-          <label htmlFor="server-address">Server address</label>
+          <h1>{uiText('startup.server_title')}</h1>
+          <p>{uiText('startup.server_lead')}</p>
+          <label htmlFor="server-address">{uiText('common.server')}</label>
           <input
             id="server-address"
             type="url"
@@ -251,10 +265,10 @@ function ConnectionSetup() {
             required
             disabled={busy || loading}
           />
-          <label htmlFor="server-token">Authentication token</label>
+          <label htmlFor="server-token">{uiText('startup.token')}</label>
           <PasswordInput
             id="server-token"
-            revealLabel="authentication token"
+            revealLabel={uiText('startup.token_name')}
             type="password"
             value={token}
             onChange={(event) => setToken(event.target.value)}
@@ -265,7 +279,7 @@ function ConnectionSetup() {
             aria-describedby="server-token-help"
           />
           <p id="server-token-help" className="server-help">
-            Enter your server’s NOD_AUTH_TOKEN. Nod saves it in your computer’s secure storage.
+            {uiText('startup.token_help')}
           </p>
           {error && (
             <p className="server-error" role="alert">
@@ -273,22 +287,20 @@ function ConnectionSetup() {
             </p>
           )}
           <button className="server-connect" type="submit" disabled={busy || loading}>
-            {busy ? 'Connecting…' : 'Connect and restart app'}
+            {busy ? uiText('common.connecting') : uiText('startup.connect_restart')}
           </button>
-          <p className="server-help">
-            Your local chats and files are kept. You can switch back anytime.
-          </p>
+          <p className="server-help">{uiText('startup.kept')}</p>
           <div className="server-actions">
             <button
               type="button"
               disabled={busy}
               onClick={() => void desktop?.closeConnectionSettings()}
             >
-              Back
+              {uiText('common.back')}
             </button>
             {connected && (
               <button type="button" disabled={busy || loading} onClick={() => void connect(true)}>
-                Use this computer
+                {uiText('startup.use_computer')}
               </button>
             )}
           </div>
@@ -297,32 +309,20 @@ function ConnectionSetup() {
     </>
   );
 }
-
 function Startup() {
+  useInterfaceLanguage();
   const [status, setStatus] = useState<Status>(() =>
     !desktop
-      ? { phase: 'error', error: 'Open Nod to finish setup.' }
+      ? { phase: 'error', error: uiText('startup.open_to_finish') }
       : parameters.has('unlocking')
         ? { phase: 'starting', unlockingKeys: true, platform: parameters.get('unlocking')! }
         : { phase: 'preparing' },
   );
-  const [busy, setBusy] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [reportError, setReportError] = useState('');
   const [settingsError, setSettingsError] = useState('');
   const [welcome, setWelcome] = useState<WelcomeChoice | null>(null);
-  const currentWelcome = useRef<WelcomeChoice | null>(null);
-  const localChoiceSaved = useRef(false);
-  const [welcomeStep, setWelcomeStep] = useState<'welcome' | 'waiting'>('welcome');
-  const [handingOff, setHandingOff] = useState(false);
-  const [welcomeError, setWelcomeError] = useState('');
-  const pending = useRef(false);
   const recoveryPending = useRef(false);
-
-  function acceptWelcome(choice: WelcomeChoice) {
-    currentWelcome.current = choice;
-    setWelcome(choice);
-  }
 
   useEffect(() => {
     if (!desktop) return;
@@ -339,21 +339,17 @@ function Startup() {
       },
       () => {
         if (active && !receivedStatus)
-          setStatus({ phase: 'error', error: 'Nod could not start. Try again.' });
+          setStatus({ phase: 'error', error: uiText('startup.start_failed') });
       },
     );
     void Promise.all([desktop.getPreferences(), desktop.getSettings()])
       .then(([preferences, settings]) => {
         if (!active) return;
         applyPreferences(preferences);
-        if (firstSetup) {
-          localChoiceSaved.current = Boolean(settings.welcome);
-          acceptWelcome(settings.welcome ?? { usageData: true, continued: false });
-          void desktop.warmup?.().catch(() => {});
-        }
+        if (firstSetup) setWelcome({ continued: settings.welcome?.continued === true });
       })
       .catch(() => {
-        if (active) setSettingsError('Your saved settings could not be opened. Try again.');
+        if (active) setSettingsError(uiText('startup.settings_unreadable'));
       });
     return () => {
       active = false;
@@ -361,16 +357,6 @@ function Startup() {
       stopPreferences?.();
     };
   }, []);
-
-  useEffect(() => {
-    if (
-      welcomeStep !== 'waiting' ||
-      !status.engineReady ||
-      currentWelcome.current?.continued !== false
-    )
-      return;
-    void saveWelcome({ ...currentWelcome.current, continued: true }).catch(() => {});
-  }, [welcomeStep, status.engineReady]);
 
   async function run(action: () => Promise<Status | void>) {
     if (recoveryPending.current) return;
@@ -384,35 +370,11 @@ function Startup() {
         ...previous,
         phase: 'error',
         unlockingKeys: false,
-        error: cause instanceof Error ? cause.message : 'Nod could not start. Try again.',
+        error: cause instanceof Error ? cause.message : uiText('startup.start_failed'),
       }));
     } finally {
       recoveryPending.current = false;
       setRecovering(false);
-    }
-  }
-
-  async function saveWelcome(choice: WelcomeChoice) {
-    if (!desktop || pending.current) return;
-    pending.current = true;
-    setBusy(true);
-    setWelcomeError('');
-    if (choice.continued) setHandingOff(true);
-    try {
-      const saved = await desktop.saveSettings({ welcome: choice });
-      localChoiceSaved.current = true;
-      acceptWelcome(saved.welcome ?? choice);
-      if (choice.continued) await desktop.prepare();
-    } catch (cause) {
-      const message =
-        cause instanceof Error ? cause.message : 'Your choice could not be saved. Try again.';
-      setHandingOff(false);
-      setWelcomeError(message);
-      if (choice.continued) setStatus({ phase: 'error', error: message });
-      throw cause;
-    } finally {
-      pending.current = false;
-      setBusy(false);
     }
   }
 
@@ -425,23 +387,13 @@ function Startup() {
         </>
         <SetupProgress
           local={!status.remote}
-          title="Updating Nod…"
-          description="Nod reopens when it’s done."
+          title={uiText('common.updating')}
+          description={uiText('startup.reopens')}
         />
       </>
     );
 
-  if (
-    firstSetup &&
-    welcome &&
-    welcomeStep !== 'waiting' &&
-    (!welcome.continued ||
-      (handingOff &&
-        status.engineReady &&
-        status.phase !== 'error' &&
-        status.runtime?.phase !== 'error' &&
-        !status.windowError))
-  )
+  if (firstSetup && welcome && !welcome.continued)
     return (
       <>
         <>
@@ -449,7 +401,7 @@ function Startup() {
           <DesktopResizeEdges />
         </>
         <OnboardingFrame
-          step={welcomeStep}
+          step="welcome"
           footer={
             <>
               <button
@@ -457,35 +409,27 @@ function Startup() {
                 type="button"
                 onClick={() => void desktop?.openConnectionSettings()}
               >
-                Connect to a server
+                {uiText('startup.connect_server')}
               </button>
               <WelcomeNote />
             </>
           }
         >
-          <div className="ob-screen" inert={busy && !handingOff} aria-busy={busy || handingOff}>
+          <div className="ob-screen" inert={recovering} aria-busy={recovering}>
             <Welcome
               local
               note={false}
-              usageShared={welcome.usageData}
-              traces={{ enabled: false, onChange: () => Promise.resolve() }}
               arrived="forward"
               onBack={() => {}}
               onNext={() =>
                 void run(async () => {
-                  if (!currentWelcome.current) return;
-                  await saveWelcome({ ...currentWelcome.current, continued: false });
-                  setWelcomeStep('waiting');
-                  return desktop?.prepare();
+                  const value = await desktop?.beginOnboarding();
+                  setWelcome({ continued: true });
+                  return value;
                 })
               }
             />
           </div>
-          {welcomeError && (
-            <p className="ob-native-error" role="alert">
-              {welcomeError}
-            </p>
-          )}
         </OnboardingFrame>
       </>
     );
@@ -505,11 +449,11 @@ function Startup() {
       ? runtime
       : status;
   const unlocking = status.unlockingKeys && !failure;
-  const working = busy || recovering;
+  const working = recovering;
   const localUnsupported = Boolean(failure?.unsupported || runtime?.unsupported);
   const error =
     !working && failure
-      ? failure.error || failure.message || 'Nod could not start. Try again.'
+      ? failure.error || failure.message || uiText('startup.start_failed')
       : undefined;
   const progress =
     !failure &&
@@ -521,18 +465,17 @@ function Startup() {
       : undefined;
   const description = unlocking
     ? status.platform === 'darwin'
-      ? 'Nod uses your Mac’s Keychain to protect your saved connections. Allow access if macOS asks.'
-      : 'Nod uses your system’s secure storage to protect your saved connections.'
+      ? uiText('startup.keychain')
+      : uiText('startup.secure_storage')
     : working
       ? firstSetup
-        ? 'Preparing your workspace and browser.'
-        : 'Opening your saved workspace.'
+        ? uiText('startup.preparing')
+        : uiText('startup.opening')
       : error
         ? localUnsupported
-          ? 'This Linux desktop app connects to a Nod server. Run Nod on the server with Docker, then connect here with its address and token.'
-          : 'Your progress is saved.'
-        : active.message ||
-          (firstSetup ? 'Preparing your workspace and browser.' : 'Opening your saved workspace.');
+          ? uiText('startup.linux_server')
+          : uiText('startup.progress_saved')
+        : active.message || (firstSetup ? uiText('startup.preparing') : uiText('startup.opening'));
 
   const retry = () =>
     run(async () => {
@@ -547,13 +490,9 @@ function Startup() {
           desktop.getSettings(),
         ]);
         applyPreferences(preferences);
-        if (firstSetup) {
-          localChoiceSaved.current = Boolean(settings.welcome);
-          acceptWelcome(settings.welcome ?? { usageData: true, continued: false });
-        }
+        if (firstSetup) setWelcome({ continued: settings.welcome?.continued === true });
         setSettingsError('');
       }
-      if (firstSetup && !localChoiceSaved.current) return;
       return desktop.prepare({ retry: true });
     });
 
@@ -561,14 +500,14 @@ function Startup() {
   const restartNeeded = Boolean(failure?.restartRequired || runtime?.restartRequired);
   const setupTitle = error
     ? restartNeeded
-      ? 'Restart Windows to finish setup'
+      ? uiText('startup.restart_windows')
       : localUnsupported
-        ? 'Connect Nod to a server'
+        ? uiText('startup.connect_nod')
         : wslSetupNeeded
-          ? 'Install WSL2 to continue'
-          : 'Nod needs another try'
+          ? uiText('startup.install_wsl2')
+          : uiText('startup.retry_needed')
     : status.remote
-      ? 'Connecting to your server…'
+      ? uiText('startup.connecting_server')
       : active.message || startupMessage(active.stage);
 
   return (
@@ -585,7 +524,7 @@ function Startup() {
             type="button"
             onClick={() => void desktop?.openConnectionSettings()}
           >
-            Connect to a server
+            {uiText('startup.connect_server')}
           </button>
         }
         title={setupTitle}
@@ -603,19 +542,19 @@ function Startup() {
                 disabled={working}
                 onClick={() => void run(() => desktop.installWsl())}
               >
-                {working ? 'Installing WSL2…' : 'Install WSL automatically'}
+                {working ? uiText('startup.installing_wsl') : uiText('startup.install_wsl')}
               </button>
             )}
             <button type="button" disabled={working} onClick={() => void retry()}>
               {working
-                ? 'Connecting…'
+                ? uiText('common.connecting')
                 : failure.needsServerConnection
-                  ? 'Connect to a server'
+                  ? uiText('startup.connect_server')
                   : restartNeeded
-                    ? 'Check again'
+                    ? uiText('common.check_2')
                     : wslSetupNeeded
-                      ? 'I already installed it'
-                      : 'Try again'}
+                      ? uiText('startup.already_installed')
+                      : uiText('common.try')}
             </button>
             {!failure.needsServerConnection && !localUnsupported && (
               <button
@@ -627,12 +566,12 @@ function Startup() {
                     .openStartupFeedback()
                     .catch((cause) =>
                       setReportError(
-                        cause instanceof Error ? cause.message : 'The report form could not open.',
+                        cause instanceof Error ? cause.message : uiText('startup.report_failed'),
                       ),
                     );
                 }}
               >
-                Report bug
+                {uiText('common.report')}
               </button>
             )}
             <button
@@ -640,7 +579,7 @@ function Startup() {
               disabled={working}
               onClick={() => void run(() => desktop.showStartupLog())}
             >
-              Show startup log
+              {uiText('startup.show_log')}
             </button>
             {(failure.needsStorage || runtime?.needsStorage) && (
               <button
@@ -648,7 +587,7 @@ function Startup() {
                 disabled={working}
                 onClick={() => void run(() => desktop.chooseComputerDirectory())}
               >
-                Choose folder
+                {uiText('common.choose_4')}
               </button>
             )}
             {runtime?.needsComputerReset && (
@@ -657,7 +596,7 @@ function Startup() {
                 disabled={working}
                 onClick={() => void run(() => desktop.resetComputer())}
               >
-                Reset private computer…
+                {uiText('startup.reset_computer')}
               </button>
             )}
             {(failure.needsRuntimeArchive || runtime?.needsRuntimeArchive) && (
@@ -671,7 +610,7 @@ function Startup() {
                   })
                 }
               >
-                Choose runtime file
+                {uiText('startup.runtime_file')}
               </button>
             )}
           </div>
@@ -711,4 +650,4 @@ function Setup() {
 }
 
 initializeFocusVisibility();
-createRoot(document.getElementById('root')!).render(<Setup />);
+void interfaceReady.then(() => createRoot(document.getElementById('root')!).render(<Setup />));
