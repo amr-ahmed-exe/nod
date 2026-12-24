@@ -610,6 +610,17 @@ function ScheduleRunLine({
   );
 }
 
+function deliveryText(delivery: ScheduleRun['delivery']) {
+  if (!delivery) return null;
+  if (delivery.result === 'not_routed') return uiText('schedule.delivery_web');
+  const values = { channel: delivery.target === 'telegram' ? 'Telegram' : 'WhatsApp' };
+  if (delivery.result === 'sent') return uiText('schedule.delivery_sent', values);
+  if (delivery.result === 'waiting') return uiText('schedule.delivery_waiting', values);
+  if (delivery.result === 'not_confirmed') return uiText('schedule.delivery_unconfirmed', values);
+  const blocked = uiText('schedule.delivery_blocked', values);
+  return delivery.reason ? `${blocked}: ${delivery.reason}` : blocked;
+}
+
 function ScheduleRunDetail({
   run,
   id,
@@ -628,6 +639,7 @@ function ScheduleRunDetail({
       ? `${money(run.costUsd)}${['queued', 'running', 'waiting'].includes(run.status) ? uiText('schedule.so_far') : uiText('schedule.recorded_cost')}`
       : null,
     run.timeZone !== dateFormat.timeZone ? run.timeZone : null,
+    deliveryText(run.delivery),
   ].filter(Boolean);
   return (
     <section

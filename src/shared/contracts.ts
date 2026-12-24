@@ -450,6 +450,11 @@ export interface ScheduleRun {
   quiet?: boolean;
   seen?: string | null;
   costUsd?: number | null;
+  delivery?: {
+    target: 'web' | 'telegram' | 'whatsapp';
+    result: 'sent' | 'blocked' | 'not_routed' | 'waiting' | 'not_confirmed';
+    reason: string | null;
+  } | null;
 }
 export interface ScheduleHistory {
   runs: ScheduleRun[];

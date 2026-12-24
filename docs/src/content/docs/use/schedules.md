@@ -68,7 +68,7 @@ It can't:
 
 ## Review runs
 
-Open **Scheduled** and select a schedule's name. Runs are newest first, with their time, status, the start of the result and a cost when pricing is known. Select **Load earlier runs** for older results.
+Open **Scheduled** and select a schedule's name. Runs are newest first, with their time, status, the start of the result and a cost when pricing is known. Select **Load earlier runs** for older results. A run's details also say where its result went: sent to Telegram or WhatsApp, waiting to send, not confirmed by the chat app, didn't reach it with the reason, or shown in Nod only. A run that sent nothing shows none of these.
 
 The page shows:
 
