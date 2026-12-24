@@ -23,6 +23,7 @@ const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(12);
 const CHUNK_PUSH: usize = 8 * 1024;
 pub(super) const SNAPSHOT_CHARS: usize = 40_000;
 const SCRIPT_RESULT_CHARS: usize = 4_000;
+const HIT_CHARS: usize = 200;
 const SCREEN_BYTES: usize = 16 * 1024 * 1024;
 const KEPT_SHOTS: usize = 4;
 const LABELS: &str = "Label [N] in the picture is ref @eN. For something without a label, call click_at with x and y in these picture pixels.";
@@ -772,8 +773,20 @@ fn raw_argument(args: &Value, key: &str, limit: usize) -> Result<Option<String>,
 }
 
 fn selector_argument(args: &Value) -> Result<String, String> {
-    string_argument(args, "selector", 2000)?
-        .ok_or_else(|| "That browser step needs a control or selector.".to_string())
+    string_argument(args, "selector", 2000)?.ok_or_else(|| {
+        "That step needs selector: an @eN ref from the last snapshot, or CSS.".to_string()
+    })
+}
+
+fn element_ref(value: &str) -> bool {
+    value
+        .trim_start_matches(['[', '@'])
+        .trim_start_matches("ref=")
+        .trim_end_matches(']')
+        .strip_prefix('e')
+        .is_some_and(|digits| {
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+        })
 }
 
 fn points_argument(args: &Value) -> Result<Option<Value>, String> {
@@ -953,6 +966,12 @@ pub(super) fn browser_input(args: &Value, action: &str) -> Result<Value, String>
             let key = raw_argument(args, "key", 50)?
                 .filter(|value| !value.trim().is_empty())
                 .ok_or_else(|| "Pressing a key needs its name.".to_string())?;
+            if element_ref(&key) {
+                return Err(
+                    "press sends a key such as Enter to the focused control, not to a ref. Click or fill that control first, then press the key."
+                        .to_string(),
+                );
+            }
             input.insert("key".to_string(), json!(key));
             insert_wait(&mut input, args);
         }
@@ -1353,7 +1372,14 @@ fn bound_to_page(mut input: Value, page: &Value) -> Result<(Value, Value), Bridg
         .get("target")
         .and_then(Value::as_str)
         .is_some_and(|target| !target.is_empty());
-    if !identified || (input.get("selector").is_some() && !named) {
+    if let Some(selector) = input["selector"].as_str()
+        && !named
+    {
+        return Err(BridgeError::unavailable(format!(
+            "Nothing on this page matches {selector}. Use an @eN ref from the latest snapshot."
+        )));
+    }
+    if !identified {
         return Err(BridgeError::unavailable(
             "Nod could not identify what this step would act on. Take a new snapshot before asking.",
         ));
@@ -1558,6 +1584,10 @@ pub fn execute_approved(
     ) {
         Ok(result) => {
             let mut body = json!({ "ok": true, "url": value_text(&result, "url") });
+            if action_name == "click_at" {
+                let hit = element_words(&action["seen"]["controls"]);
+                body["hit"] = json!(hit.chars().take(HIT_CHARS).collect::<String>());
+            }
             if action_name == "open" {
                 super::browser_handoff::clear_secret_screen(store, thread);
             }
@@ -2633,6 +2663,9 @@ mod tests {
 
         let press = browser_input(&json!({ "action": "press", "key": "Enter" }), "press").unwrap();
         assert_eq!(press["key"], json!("Enter"));
+        for key in ["@e5", "e5", "[ref=e5]"] {
+            assert!(browser_input(&json!({ "action": "press", "key": key }), "press").is_err());
+        }
         assert!(
             browser_input(
                 &json!({ "action": "type", "selector": "#password", "text": "synthetic" }),
@@ -2802,6 +2835,7 @@ mod tests {
                     "origin": "https://shop.test",
                     "url": "https://shop.test/",
                     "target": "a".repeat(64),
+                    "controls": [{ "role": "button", "name": "Buy" }],
                     "view": view
                 }),
                 _ => {
@@ -2846,7 +2880,8 @@ mod tests {
         let card = store.all("approvals").remove(0);
         assert_eq!(value_text(&card, "kind"), "browser_click_at");
         assert!(value_text(&card, "preview").contains("Position: 50, 25 of 200 x 100"));
-        execute_approved(&store, &runtime, &live, "browser_click_at", &card["action"]).unwrap();
+        let done = execute_approved(&store, &runtime, &live, "browser_click_at", &card["action"]);
+        assert_eq!(done.unwrap()["hit"], json!("button \"Buy\""));
         let sent = acted.lock().unwrap().remove(0);
         assert_eq!(
             (&sent["action"], &sent["x"], &sent["y"]),

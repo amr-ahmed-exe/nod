@@ -49,6 +49,13 @@ export function messagesAreGrouped(
   );
 }
 
+export function foldTakeOvers(messages: Message[]) {
+  const latest = messages.findLast((message) => message.streamId?.startsWith('takeover:'));
+  return messages.filter(
+    (message) => message === latest || !message.streamId?.startsWith('takeover:'),
+  );
+}
+
 export function mergeMessages(
   known: Message[],
   incoming: Message[],
