@@ -61,6 +61,7 @@ pub struct Chat<'a> {
     pub store: &'a Store,
     pub live: &'a Live,
     pub thread: &'a str,
+    pub turn: &'a str,
     pub step: &'a dyn Fn(&Step<'_>) -> Verdict,
 }
 
@@ -1064,6 +1065,10 @@ where
         turn.history,
         resumed_from.filter(|_| resumed),
         !crate::api::turn_state::chat_read_private(chat.store, chat.thread),
+        saved
+            .as_ref()
+            .filter(|_| resumed_from.is_some() && !resumed)
+            .map_or(&[], |saved| saved.owners.as_slice()),
         &crate::api::turn_state::browser_context(chat.store, chat.thread, answered_at),
     );
     if !resumed {
@@ -1137,14 +1142,17 @@ where
     };
     let result = result.map_err(failed)?;
     if let Some((_, current)) = turn.history.last() {
+        let (sent, owners) =
+            session::answered(chat.store, chat.thread, chat.turn, current, saved.as_ref());
         session::save(
             chat.store,
             chat.thread,
             &session::Saved {
                 session,
-                sent: session::fingerprint(current),
+                sent,
                 cost: total,
                 at: asked_at,
+                owners,
             },
         );
     }
@@ -1545,6 +1553,7 @@ mod tests {
                 store,
                 live: &crate::server::Live::default(),
                 thread: "chat",
+                turn: "turn",
                 step: &|_| Verdict::Refused,
             },
             &Turn {

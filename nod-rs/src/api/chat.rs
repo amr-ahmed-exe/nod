@@ -2144,6 +2144,16 @@ fn attach_workspace_files(store: &Store, live: &Live, thread: &str, attachments:
     }
 }
 
+pub(crate) fn turn_message(store: &Store, thread: &str, turn_id: &str) -> Option<(String, bool)> {
+    let message = spoken_messages(store, thread)
+        .into_iter()
+        .rev()
+        .find(|message| text(message, "role") == "user" && text(message, "turnId") == turn_id)?;
+    let owners_words = Row::new(&message, "user", String::new()).said.is_some()
+        && message["cardAnswer"] != json!(true);
+    Some((text(&message, "text"), owners_words))
+}
+
 pub(super) fn spoken_messages(store: &Store, thread: &str) -> Vec<Value> {
     let restarted = text(&thread_meta(store, thread), "chatRestartedAt");
     messages(store, thread)
@@ -5142,6 +5152,7 @@ where
         store,
         live,
         thread,
+        turn: turn_id,
         step: &program_step,
     });
     let mut on_calls = |calls: &[crate::llm::ToolCallRequest]| {
@@ -8785,6 +8796,108 @@ mod tests {
         let refused = run(true).err().expect("a schedule never reaches OpenCode");
         assert!(refused.contains(crate::opencode::NOT_HERE), "{refused}");
         assert!(acted.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_opencode_chat_keeps_its_session_through_cards_and_what_follows_them() {
+        let _fake = crate::opencode::test_support::fake();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        crate::opencode::test_support::connect(&store);
+        let live = Arc::new(Live::default());
+        let (_runtime, _acted) = scripted_browser(&live);
+        set_thread_meta(
+            &store,
+            "program-chat",
+            json!({ "privateLastAt": "2026-01-01T00:00:00.000Z" }),
+        );
+        let count = std::cell::Cell::new(0);
+        let say = |role: &str, body: &str| {
+            count.set(count.get() + 1);
+            let id = format!("m{}", count.get());
+            let at = format!("2026-01-01T00:00:{:02}.000Z", count.get());
+            store
+                .put(
+                    "messages",
+                    &id,
+                    &json!({ "id": id, "turnId": id, "threadId": "program-chat", "role": role, "text": body, "createdAt": at, "cardAnswer": body == "Allow once" }),
+                )
+                .unwrap();
+            id
+        };
+        let turn = |shown: &str, prompt: &str| {
+            let id = say("user", shown);
+            store
+                .put(
+                    "turns",
+                    &id,
+                    &json!({ "id": id, "threadId": "program-chat", "status": "running" }),
+                )
+                .unwrap();
+            let history = conversation(&store, "program-chat", bots::MAIN_BOT_ID, &id, prompt);
+            let answer = run_agent_with_tools(
+                &store,
+                &live,
+                &id,
+                "program-chat",
+                bots::MAIN_BOT_ID,
+                false,
+                None,
+                true,
+                false,
+                prompt,
+                None,
+                None,
+                Some("You are Nod."),
+                &history,
+                |_| {},
+            )
+            .unwrap_or_else(|error| panic!("{error}"))
+            .outcome
+            .text;
+            say("assistant", &answer);
+            answer
+        };
+
+        let request = "tool browser {\"action\":\"click\",\"selector\":\"@e1\"}";
+        assert!(turn(request, request).contains("approval"));
+        for round in ["first", "second"] {
+            let after = turn("Allow once", &format!("I allowed the {round} step. Go on."));
+            assert!(after.starts_with("resumed "), "{round} card: {after}");
+        }
+        let next = turn("And the second page?", "And the second page?");
+        assert!(next.starts_with("resumed "), "{next}");
+
+        say("user", "written for another model");
+        say("assistant", "its private answer");
+        let work = _fake.folder.join("data").join("work");
+        for folder in std::fs::read_dir(work).unwrap().flatten() {
+            for file in std::fs::read_dir(folder.path()).unwrap().flatten() {
+                if file.file_name().to_string_lossy().starts_with("ses_") {
+                    std::fs::remove_file(file.path()).unwrap();
+                }
+            }
+        }
+        let fresh = turn("What now?", "What now?");
+        assert!(fresh.starts_with("new "), "{fresh}");
+        assert!(
+            fresh.contains("Owner: tool browser") && fresh.contains("Owner: And the second page?"),
+            "{fresh}"
+        );
+        for held in [
+            "another model",
+            "private answer",
+            "Allow once",
+            "Assistant:",
+            "the first step",
+        ] {
+            assert!(!fresh.contains(held), "{held}: {fresh}");
+        }
+
+        crate::opencode::forget(&store, "program-chat");
+        let cleared = turn("And now?", "And now?");
+        assert!(cleared.starts_with("new "), "{cleared}");
+        assert!(!cleared.contains("Owner: "), "{cleared}");
     }
 
     #[test]
