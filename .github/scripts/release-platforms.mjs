@@ -4,6 +4,7 @@ import { copyAsset, namedFiles, required } from './release-assets.mjs';
 import { fail, fileInfo, readJson, run, sha256File, writeJson } from './release-lib.mjs';
 
 const WINDOWS = 'win32-x64';
+export const ANDROID_APP = 'nod-android-arm64.apk';
 
 function descriptorPath(runtime, archive) {
   const entries = [...runtime.entries()]
@@ -79,6 +80,11 @@ export function stageWindows(sourceDir, runtimeDir, destination, plan) {
     },
     files,
   };
+}
+
+export function stageAndroid(sourceDir, destination) {
+  const app = required(namedFiles(sourceDir), ANDROID_APP, 'Android app');
+  return copyAsset(app, destination, ANDROID_APP);
 }
 
 export function stageLinux(sourceDir, destination) {
