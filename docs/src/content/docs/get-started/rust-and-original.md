@@ -70,7 +70,7 @@ See [Workspace and files](/use/workspace/) and [Sandbox and browser isolation](/
 ### Approval cards and trust rules
 
 - **Rules, not a model's opinion.** The original asks one model whether you asked for an action. This version decides from the tool, the run type and the exact arguments, with no model call. A rule can still be wrong, and it can't understand a request the way a model does.
-- **More cards for browser work.** The original runs the steps that lead to what you asked for without asking. Here, every click, text entry, key press, drag or script in Nod's browser waits on a card for that exact page and control, unless the step only reads.
+- **More cards for browser work.** The original runs the steps that lead to what you asked for without asking. Here, every click, text entry, key press, drag or script in Nod's browser waits on a card for that exact page and control, except hovering and clicking a plain link to another address.
 - **Addresses after outside content.** After Nod reads a web page, an email or a file in a request, it opens only an address you wrote whole or a search returned, and it limits the links it follows. The original has no such rule.
 - **Phone answers.** You can answer a card by typing in chat, Telegram or WhatsApp. A card for a connected app needs its button or a direct reply, never a bare yes. A card for a command in the private computer, for a change to a file on your computer, for your own Chrome, for a file upload, a page script or a download in the private browser, for an added skill or for a connected app that runs on your own computer is decided only in a Nod client, never from the phone, and payment, sign-in and Vault cards stay in the app.
 

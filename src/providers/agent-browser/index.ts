@@ -2304,7 +2304,7 @@ export function createAgentBrowserComputer(options: {
         )
         .catch(() => undefined);
       return {
-        controls: (resolved?.controls ?? []).map((control) => ({
+        controls: (resolved?.controls ?? []).slice(0, 100).map((control) => ({
           role: control.role,
           name: redactBrowserText(control.name, state.secrets).slice(0, 300),
         })),
@@ -2331,22 +2331,28 @@ export function createAgentBrowserComputer(options: {
     };
   }
 
-  async function submissionOf(
+  async function effectOf(
     state: BrowserState,
     target: { selector?: string; point?: { x: number; y: number }; focused?: boolean },
     enter: boolean,
+    link: boolean,
   ) {
     const ref = referenceOf(target.selector);
-    if (ref && !state.refs.has(ref)) return undefined;
+    if (ref && !state.refs.has(ref)) return {};
     const devtools = await inspector(state).catch(() => undefined);
     try {
-      const found = devtools
-        ? await (ref ? pointOf(state, ref) : Promise.resolve(target))
-            .then((query) => devtools.submits(query, enter))
-            .catch(() => 'unknown' as const)
-        : ('unknown' as const);
-      if (found === 'unknown' || !found) return found ?? undefined;
-      return { method: found.method, to: found.to };
+      const query = ref ? await pointOf(state, ref).catch(() => undefined) : target;
+      if (!devtools || !query) return { rawSubmits: 'unknown' as const };
+      const found = await devtools.submits(query, enter).catch(() => 'unknown' as const);
+      const navigates = link && (await devtools.navigates(query).catch(() => false));
+      return {
+        ...(found
+          ? {
+              rawSubmits: found === 'unknown' ? found : { method: found.method, to: found.to },
+            }
+          : {}),
+        ...(navigates ? { navigates: true as const } : {}),
+      };
     } finally {
       devtools?.close();
     }
@@ -2367,10 +2373,11 @@ export function createAgentBrowserComputer(options: {
     const enter =
       (step.action === 'press' && isEnterKey(step.key)) ||
       (step.action === 'type' && /[\r\n]/.test(step.text ?? ''));
-    const submits =
-      step.action === 'click' || enter ? await submissionOf(state, target, enter) : undefined;
-    if (step.action !== 'drag')
-      return { controls, sourceIdentity, ...(submits ? { rawSubmits: submits } : {}) };
+    const effect =
+      step.action === 'click' || enter
+        ? await effectOf(state, target, enter, controls[0]?.role === 'link')
+        : {};
+    if (step.action !== 'drag') return { controls, sourceIdentity, ...effect };
     const drop = step.targetSelector
       ? { selector: step.targetSelector }
       : step.points && step.points.length > 1
@@ -2491,6 +2498,7 @@ export function createAgentBrowserComputer(options: {
         target,
         ...(view ? { view: { url: page.url, ...view } } : {}),
         ...(details?.controls ? { controls: details.controls } : {}),
+        ...(details && 'navigates' in details ? { navigates: true } : {}),
         ...(submits
           ? {
               submits:
@@ -2957,13 +2965,11 @@ export function createAgentBrowserComputer(options: {
   }
 
   async function viewOf(state: BrowserState, signal?: AbortSignal) {
-    const [w, h, sx, sy] = z
-      .tuple([z.number(), z.number(), z.number(), z.number()])
-      .parse(
-        await evaluate(state, '[innerWidth, innerHeight, scrollX, scrollY]', signal, {
-          readOnly: true,
-        }),
-      );
+    const [w, h, sx, sy] = z.tuple([z.number(), z.number(), z.number(), z.number()]).parse(
+      await evaluate(state, '[innerWidth, innerHeight, scrollX, scrollY]', signal, {
+        readOnly: true,
+      }),
+    );
     return { w, h, sx, sy };
   }
 

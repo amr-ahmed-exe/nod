@@ -879,7 +879,7 @@ fn system_prompt(store: &Store, bot_id: &str, is_group: bool, hidden: &HashSet<S
 
     let mut sections = vec![
         HOW_YOU_WORK.to_string(),
-        workspace_capabilities(crate::runtime::mode::server_runtime().is_none()),
+        workspace_capabilities(crate::runtime::browser_run::offered()),
         what_nod_can_do(
             super::local_files::tool_available(store),
             super::chrome_tool::offered_to(store, true),

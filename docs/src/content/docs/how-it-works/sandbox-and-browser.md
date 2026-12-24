@@ -116,7 +116,7 @@ Up to 1 MiB of output returns to the model per command. Larger output keeps its 
 
 ## Browser scripts
 
-The `browser_run` tool takes JavaScript the model wrote and runs it apart from your computer, the browser and the workspace. For each script the server starts a new container from the workspace image and removes it afterwards:
+The `browser_run` tool takes JavaScript the model wrote and runs it apart from your computer, the browser and the workspace. In the desktop app, the server starts a new container from the workspace image for each script and removes it afterwards:
 
 - no network, no mounted folder or volume, a read-only root and no environment from the server;
 - an unprivileged user with no capabilities and `no-new-privileges`;
@@ -127,7 +127,24 @@ The script cannot reach cookies, page sessions, provider keys, the owner key, wo
 
 A script holds at most 20 actions and 60 seconds, its output is cut at 40,000 characters and 100 console lines, and **Stop** kills it. A step that fails reports its number, what already ran and whether it may have taken effect. Nod does not retry a step or a script.
 
-The self-hosted server's Docker proxy cannot start such a container, so `browser_run` is not offered there.
+### On a self-hosted server
+
+The server's Docker proxy can't create containers. Instead, the `scripts` service in the Compose file runs one long-lived container from the workspace image, and every script runs in it:
+
+- the same limits: no network, no volume, a read-only root, an unprivileged user with no capabilities, `no-new-privileges`, 256 MB of memory with no swap, 1 CPU and 64 processes;
+- no `/dev/shm`, so no place a script can leave data;
+- the proxy runs one exact command in it, the server's Node command and script runner, as that user, with no environment and no other option.
+
+Because the container stays up, these rules keep one script away from the next:
+
+- The server runs one script at a time.
+- A script starts by killing every other process in the container, so nothing from an earlier script is still running.
+- The container's first process ends any script after 75 seconds, even one that loops, and any process a script forked. A script cannot stop or kill that process.
+- **Stop** ends a waiting script at once. A script busy in a loop ends when the next script starts, or after 75 seconds. It can't act in the meantime, because the server no longer answers it.
+
+A throwaway container protects more than this in one case. If a script broke out of both the script runner and Node's permission model, it could stay in the shared container and interfere with later scripts until the container restarts. Restart it with `docker compose restart scripts`.
+
+Nod offers `browser_run` only while that container is running. An installation whose Compose file has no `scripts` service takes one step at a time.
 
 ## The browser container
 
@@ -189,6 +206,16 @@ The screenshot is taken with agent-browser's numbered labels, where label `[N]` 
 A `wait` takes one condition (text to appear, a URL to match or a page load state, with `waitMs` as its timeout) or `waitMs` alone for a pause of up to 10 seconds. A failed browser step returns its code and the specific reason from `src/shared/browser-errors.json`, which the server and the browser container share.
 
 Changing a page becomes an approval card: `click`, `click_at`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `drag`, `evaluate`, `accept_dialog` and `dismiss_dialog`. The card names the page and exact text, key, script or points, with the control's role and name, the focused control for a key press, the message of a dialog and where a form would be sent. When Nod can't identify the control, it asks for a new snapshot instead of showing a card. **Allow once** runs that one step with those arguments, and only while the page and control still match. If the page, frame or control changed, Nod refuses it and does not retry.
+
+Two steps run without a card in work you start: `hover`, and `click` on a plain link. The same rule serves the `browser` tool, `browser_run` and a direct OpenCode chat, and it doesn't apply to your own Chrome or ego lite. A click runs without a card only when all of this is true:
+
+- the browser itself reports that the link leads to an `http` or `https` address other than the page's own;
+- the link sends no form, and no dialog is open;
+- every named element Nod sees around it is a plain area, such as a region, group or form;
+- neither the link nor what is clicked inside it has an inline click handler, a `download` mark or a framework's method or confirm mark, such as `data-method`, `data-confirm` or `hx-post`;
+- no private data was read in this request. After an earlier request read private data, these steps count toward the [five page links](/trust/approvals/#what-needs-your-words-first).
+
+Buttons, tabs, menus, options, fields, checkboxes, script links and anything Nod can't identify still get a card. The step is bound to the same page and control as a card would be, so a page that changed is refused. Two limits remain. When Nod picks a control by its reference, it sees the control without the areas around it. And a script that a page attaches to a real link without marking it can still act on the click. A private browser from an older version doesn't report where a link leads, so every click gets a card until it is updated.
 
 A scheduled or background run may open pages, read, scroll, wait and take a screenshot. It cannot approve or perform a mutation. A mutation from that run waits for the owner in chat.
 

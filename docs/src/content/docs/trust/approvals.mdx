@@ -15,6 +15,7 @@ These run without an approval card:
 
 - A chat reply, question or [task](/use/tasks/) update.
 - Reading a public web page: `open`, `snapshot`, `scroll`, `back`, `forward`, `reload`, `tab_list`, `tab_switch`, `wait` and `screenshot`.
+- In Nod's browser, in work you start: `hover`, and clicking a plain link to another address. See [Sandbox and browser](/how-it-works/sandbox-and-browser/#browser-mutations) for what counts as one.
 - Handing the private browser to you for a step only you can do. It isn't an action on a page, so it has no card. You press **Return to Nod** or **Cancel**, and what you do there never reaches the model as text. See [Nod's browser](/use/browser/#hand-the-browser-to-you).
 - Saving a public file into the workspace when you wrote its address or a search or page showed it. The file counts as outside content.
 - Reading a workspace file: `workspace_ls`, `workspace_read`, `workspace_find` and `workspace_grep`.
@@ -82,7 +83,7 @@ A draft that one bot shows for another is a card, not an action. Selecting **Sen
 
 A scheduled or background run may read public pages, scroll, wait, take a screenshot, run workspace read tools and read a connected app. It may not:
 
-- click, fill, type, press a key, choose an option, drag, run a page script or answer a dialog;
+- click, hover, fill, type, press a key, choose an option, drag, run a page script or answer a dialog;
 - click a download control, upload a file, hand the browser to you, or sign in with a saved login;
 - run `workspace_bash`;
 - read or change a file on your computer;

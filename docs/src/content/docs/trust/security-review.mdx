@@ -68,12 +68,12 @@ Tests use synthetic data and disposable PostgreSQL databases and schemas. They n
 
 ## Built on published research
 
-| Pattern                                      | Source                                                                                               | In Nod                                                                                                         |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Privileged decisions from trusted input only | [CaMeL](https://arxiv.org/abs/2503.18813), [agent design patterns](https://arxiv.org/abs/2506.08837) | Falling page and tool text is labelled as data. A mutation needs the owner's approval for its exact arguments. |
-| Review the proposed action, not the content  | [Chrome agent security](https://blog.google/security/architecting-security-for-agentic/)             | The approval card shows the action as sent.                                                                    |
-| No token passthrough                         | [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)    | Connection secrets stay server-side and never enter the workspace.                                             |
-| Classifiers are a layer, not the boundary    | [The Attacker Moves Second](https://arxiv.org/abs/2510.09023)                                        | The action check and approval decide; there is no separate safety classifier claim.                            |
+| Pattern                                      | Source                                                                                               | In Nod                                                                                                                                                         |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Privileged decisions from trusted input only | [CaMeL](https://arxiv.org/abs/2503.18813), [agent design patterns](https://arxiv.org/abs/2506.08837) | Falling page and tool text is labelled as data. A mutation needs the owner's approval for its exact arguments, apart from hovering and following a plain link. |
+| Review the proposed action, not the content  | [Chrome agent security](https://blog.google/security/architecting-security-for-agentic/)             | The approval card shows the action as sent.                                                                                                                    |
+| No token passthrough                         | [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)    | Connection secrets stay server-side and never enter the workspace.                                                                                             |
+| Classifiers are a layer, not the boundary    | [The Attacker Moves Second](https://arxiv.org/abs/2510.09023)                                        | The action check and approval decide; there is no separate safety classifier claim.                                                                            |
 
 ## Common questions
 

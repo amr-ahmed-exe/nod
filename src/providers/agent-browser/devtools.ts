@@ -40,6 +40,9 @@ function signInFailure(guard: BrowserSignInGuard, message: string) {
 
 const active = `(() => { if (!document.hasFocus()) return null; let node = document.activeElement; for (;;) { const root = node && (node.shadowRoot ?? (globalThis.__nodRoots ?? []).find(root => root.host === node)); if (!root?.activeElement) break; node = root.activeElement; } return node && !['IFRAME', 'FRAME', 'BODY', 'HTML'].includes(node.tagName) ? node : null; })()`;
 const focusScript = `(() => { const node = ${active}; globalThis.__nodFocused = node; return node ? node.tagName : ''; })()`;
+const scriptedLink =
+  /^(onclick|download|data(-turbo)?-(method|confirm)|(data-)?hx-(post|put|patch|delete))$/;
+
 const submitsScript = `function (enter) { const node = this.nodeType === 1 ? this : this.parentElement; const control = enter ? node : (node?.closest('button, input') ?? node?.closest('label')?.control); const form = control?.form; const button = ['submit', 'image'].includes(control?.type); if (!form || !(button || (enter && control.tagName === 'INPUT'))) return null; const own = (name) => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, name).get.call(form); const submitter = button ? control : [...own('elements')].find((element) => ['submit', 'image'].includes(element.type)); const method = (submitter?.hasAttribute('formmethod') ? submitter.formMethod : own('method')) || 'get'; if (method === 'dialog') return null; return { method: method.toUpperCase(), to: submitter?.hasAttribute('formaction') ? submitter.formAction : own('action') }; }`;
 const signInControlSelector =
   'button, a[href], input[type="submit"], input[type="button"], input[type="image"], [role="button"], [role="link"]';
@@ -636,7 +639,7 @@ export async function openDevtools(
     return found;
   };
 
-  const controlsFor = async (found: { backendNodeId: number; session: string }) => {
+  const ancestry = async (found: { backendNodeId: number; session: string }) => {
     const { backendNodeId, session } = found;
     const { nodes } = (await send(
       'Accessibility.getPartialAXTree',
@@ -650,20 +653,50 @@ export async function openDevtools(
         backendDOMNodeId?: number;
         role?: { value?: unknown };
         name?: { value?: unknown };
+        properties?: Array<{ name: string; value: { value?: unknown } }>;
       }>;
     };
     const byId = new Map(nodes.map((node) => [node.nodeId, node]));
-    const target = nodes.find((item) => item.backendDOMNodeId === backendNodeId);
-    const controls: Array<{ role: string; name: string }> = [];
+    const path: typeof nodes = [];
     for (
-      let node = target;
-      node && controls.length < 3;
+      let node = nodes.find((item) => item.backendDOMNodeId === backendNodeId);
+      node;
       node = node.parentId ? byId.get(node.parentId) : undefined
-    ) {
+    )
+      path.push(node);
+    return path;
+  };
+
+  const controlsFor = async (found: { backendNodeId: number; session: string }) =>
+    (await ancestry(found)).flatMap((node, index) => {
       const name = node.ignored ? '' : String(node.name?.value ?? '').trim();
-      if (node === target || name) controls.push({ role: String(node.role?.value ?? ''), name });
+      return !index || name ? [{ role: String(node.role?.value ?? ''), name }] : [];
+    });
+
+  const leadsAway = async (found: { backendNodeId: number; session: string }) => {
+    const path = await ancestry(found);
+    const read = (node: (typeof path)[number] | undefined, name: string) =>
+      node?.properties?.find((property) => property.name === name)?.value.value;
+    const at = path.findIndex((node) => read(node, 'focusable') === true);
+    const control = path[at];
+    const to = String(control?.role?.value === 'link' ? (read(control, 'url') ?? '') : '');
+    const from = String(read(path.at(-1), 'url') ?? '');
+    if (
+      !/^https?:/.test(to) ||
+      to.endsWith('#') ||
+      !from ||
+      [from, from.split('#')[0]].includes(to)
+    )
+      return false;
+    for (const { backendDOMNodeId: backendNodeId } of path.slice(0, at + 1)) {
+      if (!backendNodeId) continue;
+      const { node } = (await send('DOM.describeNode', { backendNodeId }, found.session)) as {
+        node: { attributes?: string[] };
+      };
+      if (node.attributes?.some((name, index) => index % 2 === 0 && scriptedLink.test(name)))
+        return false;
     }
-    return controls;
+    return true;
   };
 
   const controlTarget = async (query: ControlQuery) => {
@@ -1236,6 +1269,10 @@ export async function openDevtools(
       if (target) return formOf(target, enter);
       if (query.focused) return null;
       throw new Error('The control could not be found.');
+    },
+    async navigates(query: ControlQuery) {
+      const target = await locate(query, true);
+      return Boolean(target && (await leadsAway(target)));
     },
     async fillTemporal(value: string) {
       const fn = `function(value) { const node = ${active}; if (!node || node.tagName !== 'INPUT' || node.disabled || node.readOnly || !['date', 'time', 'datetime-local', 'month', 'week'].includes(node.type) || node.value === value) return false; const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set; if (setter) setter.call(node, value); else node.value = value; if (node.value !== value) return false; node.dispatchEvent(new Event('input', { bubbles: true })); node.dispatchEvent(new Event('change', { bubbles: true })); return true; }`;

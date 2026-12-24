@@ -33,7 +33,7 @@ const viewFrameLine = 4 * 1024 * 1024 + 256;
 const observationSchema = z.object({ text: z.string(), url: z.string() }).strict();
 const controls = z
   .array(z.object({ role: z.string().max(100), name: z.string().max(300) }).strict())
-  .max(3);
+  .max(100);
 
 const pageSchema = z
   .object({
@@ -44,6 +44,7 @@ const pageSchema = z
       .regex(/^[0-9a-f]{64}$/)
       .optional(),
     controls: controls.optional(),
+    navigates: z.boolean().optional(),
     submits: z
       .union([z.object({ method: z.string(), to: z.string() }).strict(), z.literal('unknown')])
       .optional(),
