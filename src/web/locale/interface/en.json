@@ -43,7 +43,7 @@
   "common.ok": "OK",
   "common.private": "Private computer",
   "shell.nods": "Nod’s private browser is out of date",
-  "shell.old_missing": "Update it to get numbered screenshots, clicking by position and Arabic fonts. Your files and sign-ins stay.",
+  "shell.old_missing": "Update it to get numbered screenshots, clicking by position, Arabic fonts and job scans. Your files and sign-ins stay.",
   "shell.update_browser": "Update the private browser",
   "shell.update_size": "This downloads {size}.",
   "shell.update_download": "Download and update",
