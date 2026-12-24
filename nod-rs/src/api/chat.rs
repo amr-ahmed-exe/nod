@@ -4241,7 +4241,8 @@ where
                         && !is_schedule_run
                         && !task_session
                         && !limited
-                        && !sends_address,
+                        && !read_outside.get()
+                        && !read_private.get(),
                 };
                 let verdict = super::trust_review::check(store, live, &proposed);
                 if matches!(verdict, super::trust_review::Verdict::Stopped) {

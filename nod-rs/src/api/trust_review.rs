@@ -45,7 +45,7 @@ share sharing shared publish public publicly permission access acl role grant in
 upload download export import file attach attachment media photo image video repository repo gist \
 setting preference config configuration webhook filter rule forward forwarding autoreply signature trigger workflow automation install deploy schedule scheduled cron \
 run execute command script shell terminal exec eval sql query batch multi bulk \
-bot agent skill app connect connection account";
+bot agent skill app connect connection account attendee guest invitee";
 const ALWAYS_ASK_TOOLS: &str = "user team group";
 const CONTENT_KEYS: &str = "body message messagebody text content subject title summary description notes note comment commentbody markdowntext htmlbody bodytext";
 const FORMAT_KEYS: &str = "ishtml html format mimetype contenttype bodytype timezone";
@@ -100,7 +100,12 @@ fn stopped(store: &Store, turn_id: &str) -> bool {
 }
 
 pub(super) fn check(store: &Store, live: &Live, proposed: &Proposed) -> Verdict {
-    if !proposed.owner_in_nod || !enabled(store) || always_asks(proposed) {
+    if !proposed.owner_in_nod
+        || !enabled(store)
+        || always_asks(proposed)
+        || super::turn_state::chat_read_outside(store, proposed.thread)
+        || super::turn_state::chat_read_private(store, proposed.thread)
+    {
         return Verdict::Card(None);
     }
     let Some(said) = recent_owner_words(store, proposed.thread, proposed.turn_id) else {
@@ -341,7 +346,10 @@ fn among(list: &str, word: &str) -> bool {
 fn always_asks(proposed: &Proposed) -> bool {
     let slug = text(proposed.connection, "slug");
     let words = super::trust::name_tokens(proposed.tool);
-    apps::runs_on_owner_computer(Some(proposed.connection))
+    let has = |verb: &str| words.iter().any(|word| stem(word) == verb);
+    let mail = slug == "outlook" || slug.contains("mail");
+    (mail && (has("send") || (has("reply") && !has("draft"))))
+        || apps::runs_on_owner_computer(Some(proposed.connection))
         || !CHECKED_APPS.contains(&slug.as_str())
         || !words.iter().any(|word| among(CHECKED_VERBS, word))
         || words

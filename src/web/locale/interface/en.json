@@ -611,7 +611,7 @@
   "chat.what_2": "What Nod did",
   "common.edit_3": "Edit {label}",
   "settings.fewer_cards": "Fewer approval cards",
-  "settings.fewer_cards_how": "Before a connected-app card, your chat model checks whether your own message already asked for that exact action, and if so it runs without asking. This adds one model request per action, and a model can be wrong. It covers only sending, posting and creating in work apps such as Gmail, Calendar and Slack, when you write in Nod. Payments, passwords, deleting, cancelling, sharing and permissions, files and commands, browser steps, settings, schedules, Telegram, WhatsApp and background work always keep their card.",
+  "settings.fewer_cards_how": "Before a connected-app card, your chat model checks whether your own message already asked for that exact action, and if so it runs without asking. This adds one model request per action, and a model can be wrong. It covers only messages, posts and new items in work apps such as Slack, Calendar and Notion, and email drafts, when you write in Nod. Sending or replying to email always keeps its card. So do payments, passwords, deleting, cancelling, invitations, sharing and permissions, files and commands, browser steps, settings, schedules, Telegram, WhatsApp, background work, and any action after Nod has read private or outside content in the chat, such as an email, a page or a file.",
   "settings.fewer_cards_model": "The selected model can't run this check, so every card stays.",
   "settings.edit": "Edit {label}: {value}",
   "common.hide": "Hide",
