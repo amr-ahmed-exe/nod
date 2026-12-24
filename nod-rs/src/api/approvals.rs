@@ -357,20 +357,7 @@ pub(super) fn run_checked(
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    let waiting = store
-        .get(COLLECTION, id)
-        .ok_or_else(|| "Approval not found.".to_string())?;
-    let lang = super::owner_language::of_thread(store, &text(&waiting, "threadId"));
-    let said = lang.say(
-        "approval.app.checked",
-        &[("step", &text(&waiting, "title"))],
-    );
-    store.patch(
-        COLLECTION,
-        id,
-        &json!({ "checkedQuote": quote, "summary": said }),
-    )?;
-    let receipt = store
+    let mut receipt = store
         .claim_approval_tx(id, crate::api::OWNER, None, None, None, None)
         .map_err(|error| match error {
             ApprovalClaimError::NotFound => "Approval not found.".to_string(),
@@ -378,10 +365,27 @@ pub(super) fn run_checked(
                 message
             }
         })?;
-    for message in store.matching_field("messages", "approvalId", &[id.to_string()]) {
-        store.patch("messages", &text(&message, "id"), &json!({ "text": said }))?;
-    }
-    let result = super::apps::execute_approved_tool(store, live, receipt.action());
+    let claimed = store.get(COLLECTION, id).unwrap_or_default();
+    let lang = super::owner_language::of_thread(store, &text(&claimed, "threadId"));
+    let said = lang.say(
+        "approval.app.checked",
+        &[("step", &text(&claimed, "title"))],
+    );
+    let noted = json!({ "checkedQuote": quote, "summary": said });
+    receipt.note(&noted);
+    let result = store
+        .patch(COLLECTION, id, &noted)
+        .and_then(|_| {
+            store
+                .matching_field("messages", "approvalId", &[id.to_string()])
+                .iter()
+                .try_for_each(|message| {
+                    store
+                        .patch("messages", &text(message, "id"), &json!({ "text": said }))
+                        .map(|_| ())
+                })
+        })
+        .and_then(|()| super::apps::execute_approved_tool(store, live, receipt.action()));
     let shown = result.clone();
     finish(store, receipt, result).map_err(|(_, error)| error)?;
     live.broadcast(&json!({ "type": "refresh" }));

@@ -47,6 +47,10 @@ impl ApprovalReceipt {
     pub fn action(&self) -> &Value {
         &self.action
     }
+
+    pub fn note(&mut self, fields: &Value) {
+        merge(&mut self.record, fields);
+    }
 }
 
 impl Drop for ApprovalReceipt {
