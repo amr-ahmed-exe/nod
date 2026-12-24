@@ -14,6 +14,7 @@ import { usePageData } from '../hooks/use-page-data';
 import { api, errorMessage, post } from '../lib/api';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
+import { DeleteButton } from './jobs-list';
 import { JobMail, refreshJobMail } from './jobs-mail';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
@@ -101,14 +102,11 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
   const format = useDateFormat();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const move = async (status: JobPostingStatus) => {
+  const change = async (method: 'PATCH' | 'DELETE', body?: unknown) => {
     setBusy(true);
     setError('');
     try {
-      await send(`/api/jobs/postings/${posting.id}`, 'PATCH', {
-        status,
-        revision: posting.revision,
-      });
+      await send(`/api/jobs/postings/${posting.id}`, method, body);
       onChanged();
     } catch (cause) {
       setError(errorMessage(cause));
@@ -117,6 +115,8 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
       setBusy(false);
     }
   };
+  const move = (status: JobPostingStatus) =>
+    change('PATCH', { status, revision: posting.revision });
   const place = [posting.company, posting.location].filter(Boolean).join(' · ');
   const programme = [posting.programme, posting.track].filter(Boolean).join(' · ');
   const note = posting.summary || posting.excerpt;
@@ -255,6 +255,11 @@ export function PostingCard({ posting, onChanged }: { posting: JobPosting; onCha
             {uiText('jobs.back_to_new')}
           </Button>
         )}
+        <DeleteButton
+          confirm={uiText('jobs.delete_posting')}
+          disabled={busy}
+          onDelete={() => void change('DELETE')}
+        />
       </div>
       {error && <Notice>{error}</Notice>}
     </article>

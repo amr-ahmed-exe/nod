@@ -691,7 +691,7 @@ fn cv_revisions(store: &Store, owner: &str, cv_id: &str) -> Vec<Value> {
         .collect()
 }
 
-fn expire_artifacts(store: &Store, owner: &str, ids: &[Option<String>], cv_id: &str) {
+pub(super) fn expire_artifacts(store: &Store, owner: &str, ids: &[Option<String>], cv_id: &str) {
     for id in ids.iter().flatten() {
         let referenced = owned_docs(store, "cvs", owner).iter().any(|cv| {
             text(cv, "id") != cv_id
@@ -2137,14 +2137,25 @@ pub(super) fn invite_counts(store: &Store, owner: &str) -> (i64, i64) {
     let week = local_day_start(store, 6);
     let mut today_count = 0;
     let mut week_count = 0;
-    for person in owned_docs(store, "job_people", owner) {
-        if let Some(invited) = person_time(&person, "invited") {
-            if invited >= week {
-                week_count += 1;
-            }
-            if invited >= today {
-                today_count += 1;
-            }
+    let deleted = store
+        .job_events_since(owner, "deleted_invite", &iso_ms(week), 1000)
+        .unwrap_or_else(|error| {
+            eprintln!("Could not count deleted invites: {error}");
+            Vec::new()
+        });
+    let kept = owned_docs(store, "job_people", owner)
+        .into_iter()
+        .filter_map(|person| person_time(&person, "invited"));
+    for invited in kept.chain(
+        deleted
+            .iter()
+            .filter_map(|event| millis(Some(&text(event, "createdAt")))),
+    ) {
+        if invited >= week {
+            week_count += 1;
+        }
+        if invited >= today {
+            today_count += 1;
         }
     }
     (today_count, week_count)
@@ -2347,6 +2358,11 @@ pub(super) fn people_link(company: &Value) -> Value {
         )
     };
     json!({ "url": url, "page": !slug.is_empty() })
+}
+
+pub(super) fn apply_chat_busy(store: &Store, owner: &str, company: &Value) -> bool {
+    let chat = apply_chat(store, owner, company);
+    chat["state"] == "starting" || chat["state"] == "open" && chat["progress"] != "done"
 }
 
 struct CompanySummary {
@@ -5858,6 +5874,61 @@ mod tests {
 
     fn about(who: &str, job: &str, company: &str) -> String {
         format!("Hello {who}, about {job} at {company} (Data track).")
+    }
+
+    #[test]
+    fn deleting_leaves_nothing_behind_and_keeps_deleted_jobs_out() {
+        let search = Search::new(json!([]), "Hello {company} about {role}");
+        let import = |search: &Search, url: &str| {
+            search
+                .tool(json!({ "action": "import", "source": "web", "postings": [
+                    { "url": url, "title": "Data Analyst", "company": "Gone Example" }
+                ] }))
+                .expect("imported")
+        };
+        import(&search, "https://jobs.example.test/analyst");
+        let (person, company) = search.invite("sam", "Gone Example");
+        let posting = text(&search.store.all("job_postings")[0], "id");
+        search.pick(&company, json!({ "postingId": posting }));
+        assert_eq!(search.person(&company, &person)["opening"]["choice"]["postingId"], json!(posting));
+        let delete = |kind: &str, id: &str| {
+            search.request("DELETE", &format!("/api/jobs/{kind}/{id}"), Value::Null)
+        };
+        assert_eq!(delete("postings", &posting).status, 200);
+        assert_eq!(delete("postings", &posting).status, 404);
+        assert!(search.store.all("job_posting_links").is_empty());
+        let left = search.store.all("job_people").remove(0);
+        assert!(!left.to_string().contains(&posting), "{left}");
+        assert!(!search.company(&company).to_string().contains(&posting));
+        for url in ["https://jobs.example.test/analyst", "https://other.example.test/analyst-2"] {
+            let again = import(&search, url);
+            assert_eq!((again["new"].clone(), again["deletedByOwner"].clone()), (json!(0), json!(1)));
+        }
+
+        search.set("job_companies", &company, "applySessionId", json!("chat"));
+        search.set("job_companies", &company, "applyStartedAt", json!(iso_now()));
+        assert_eq!(delete("companies", &company).status, 409);
+        search.set("job_companies", &company, "applySessionId", Value::Null);
+        search.set("job_people", &person, "owner", json!("other"));
+        assert_eq!(delete("people", &person).status, 404);
+        search.set("job_people", &person, "owner", json!(crate::api::OWNER));
+        let at = iso_now();
+        crate::api::job_accepts::keep_accept(
+            &search.store,
+            crate::api::OWNER,
+            "waiting",
+            "Sam",
+            &at,
+            &["https://www.linkedin.com/in/sam-example/".to_string()],
+        );
+        let sent = super::invite_counts(&search.store, crate::api::OWNER);
+        assert_eq!(delete("companies", &company).status, 200);
+        for collection in ["job_companies", "job_people", "job_unmatched_accepts"] {
+            assert!(search.store.all(collection).is_empty(), "{collection}");
+        }
+        assert_eq!(super::invite_counts(&search.store, crate::api::OWNER), sent);
+        assert_eq!(sent, (1, 1));
+        assert_eq!(import(&search, "https://jobs.example.test/analyst")["new"], json!(0));
     }
 
     #[test]

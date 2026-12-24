@@ -8,6 +8,7 @@ use std::sync::Mutex;
 pub const PAGE_BYTES: usize = 1024 * 1024;
 const MOST_CANDIDATES: usize = 100;
 const DELETED_TWIN_DAYS: i64 = 90;
+pub(super) const DELETED_POSTINGS: &str = "job_deleted_postings";
 const TRACKING: [&str; 33] = [
     "gh_src",
     "fbclid",
@@ -662,6 +663,7 @@ pub struct ImportReport {
     pub merged: usize,
     pub skipped: usize,
     pub again: usize,
+    pub deleted: usize,
     pub problems: Vec<String>,
     pub created: Vec<Value>,
 }
@@ -681,6 +683,9 @@ impl ImportReport {
                 "Nod can now read what {} earlier postings ask for, so they need a new short check: jobs list {{scored:'none'}}.",
                 self.again
             ));
+        }
+        if self.deleted > 0 {
+            value["deletedByOwner"] = json!(self.deleted);
         }
         if !self.problems.is_empty() {
             value["problems"] = json!(self.problems);
@@ -710,6 +715,7 @@ pub fn import_rows(
         merged: 0,
         skipped: 0,
         again: 0,
+        deleted: 0,
         problems: Vec::new(),
         created: Vec::new(),
     };
@@ -749,6 +755,11 @@ pub fn import_rows(
         let print = fingerprint(&row.company, &row.title, &row.location);
         let applied_since =
             crate::util::iso(crate::util::now() - chrono::Duration::days(DELETED_TWIN_DAYS));
+        if deleted_by_owner(store, owner, &link, print.as_deref(), &applied_since) {
+            report.known += 1;
+            report.deleted += 1;
+            continue;
+        }
         let applied = |posting: &Value| text(posting, "status") == "applied";
         let twin = print.as_ref().and_then(|value| {
             store
@@ -864,6 +875,29 @@ pub fn import_rows(
         );
     }
     report
+}
+
+fn deleted_by_owner(
+    store: &Store,
+    owner: &str,
+    link: &str,
+    print: Option<&str>,
+    since: &str,
+) -> bool {
+    if store.exists(DELETED_POSTINGS, link) {
+        return true;
+    }
+    let Some(print) = print else {
+        return false;
+    };
+    let same = |collection| {
+        store
+            .matching_field(collection, "fingerprint", &[print.to_string()])
+            .into_iter()
+            .filter(|doc| doc["owner"].as_str().is_none_or(|stored| stored == owner))
+    };
+    same(DELETED_POSTINGS).any(|doc| text(&doc, "deletedAt").as_str() > since)
+        && same("job_postings").next().is_none()
 }
 
 fn push_source(posting: &mut Value, kind: &str, detail: &str, url: &str) {

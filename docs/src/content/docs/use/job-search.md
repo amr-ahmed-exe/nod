@@ -70,6 +70,8 @@ The **Companies** tab and the **Postings** tab link each company to its people o
 
 **Add a person** on the Companies tab saves someone you invited without a chat: their LinkedIn profile link, the company, a name and whether they are still invited or already accepted. Nod only keeps the link. Someone already in the list is refused with their company and status.
 
+**Delete** on a posting, a person or a company removes it for good, after you confirm. A scan, alert or channel never brings a deleted posting's links back, nor the same job (company, title and place) from another link for 90 days. A person goes with their dates, follow-up, message and any accept waiting with their profile link; an invite of the last week still counts toward your daily and weekly limits, because LinkedIn counts it too. A company goes with its people and postings, and can't be deleted while its apply chat is open.
+
 ## Job mail
 
 Choose the Gmail account linked to your LinkedIn on the **Sources** tab. When you or your **Job mail** schedule ask, Nod reads new mail from LinkedIn, hiring systems and the companies you applied to, using the connected Gmail app as a read:

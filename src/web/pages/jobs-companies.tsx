@@ -26,6 +26,7 @@ import { copyContent } from '../lib/clipboard';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { languageName, textDirection } from './jobs-language';
+import { DeleteButton } from './jobs-list';
 import { AddPerson } from './jobs-manage';
 import { OpeningSelect, openingHint } from './jobs-opening';
 import { PostingCard } from './jobs-postings';
@@ -506,11 +507,11 @@ function PersonCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const statusId = useId();
-  const send = async (path: string, method: 'PATCH' | 'PUT', body: unknown) => {
+  const send = async (path: string, method: 'PATCH' | 'PUT' | 'DELETE', body?: unknown) => {
     setBusy(true);
     setError('');
     try {
-      await api(path, { method, body: JSON.stringify(body) });
+      await api(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -655,6 +656,13 @@ function PersonCard({
       {(person.draftInfo || person.status === 'accepted') && (
         <DraftBox person={person} languages={languages} onChanged={onChanged} />
       )}
+      <div className="jobs-actions">
+        <DeleteButton
+          confirm={uiText('jobs.delete_person')}
+          disabled={busy}
+          onDelete={() => void send(`/api/jobs/people/${person.id}`, 'DELETE')}
+        />
+      </div>
       {error && <Notice>{error}</Notice>}
     </article>
   );
@@ -771,6 +779,18 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
     } finally {
       setBusy(false);
       refresh();
+    }
+  };
+  const remove = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api(path, { method: 'DELETE' });
+      if (listPath) void pageDataCache.refresh(listPath, true);
+      onBack();
+    } catch (cause) {
+      setMessage({ kind: 'error', text: errorMessage(cause) });
+      setBusy(false);
     }
   };
   const back = (
@@ -893,6 +913,11 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
               {uiText('jobs.let_nod_decide')}
             </Button>
           )}
+          <DeleteButton
+            confirm={uiText('jobs.delete_company', { name: company.name })}
+            disabled={busy}
+            onDelete={() => void remove()}
+          />
         </div>
         {message && <Notice kind={message.kind}>{message.text}</Notice>}
       </section>
