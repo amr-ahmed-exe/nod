@@ -818,7 +818,7 @@ impl Machine<'_> {
         }
         Outcome {
             result: told(&report),
-            read_private: false,
+            read_private: true,
             read_outside: true,
         }
     }

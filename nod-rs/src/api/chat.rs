@@ -9022,6 +9022,10 @@ mod tests {
         .unwrap();
         assert!(said.contains("created"), "{said}");
         assert!(made() && store.all("approvals").is_empty());
+        assert!(!crate::api::turn_state::chat_read_private(
+            &store,
+            "program-chat"
+        ));
         assert!(!crate::api::turn_state::chat_read_outside(
             &store,
             "program-chat"
@@ -9076,6 +9080,10 @@ mod tests {
         assert_eq!(cards.len(), 1);
         assert_eq!(text(&cards[0], "status"), "done", "{}", cards[0]);
         assert!(crate::api::turn_state::chat_read_outside(
+            &store,
+            "program-chat"
+        ));
+        assert!(crate::api::turn_state::chat_read_private(
             &store,
             "program-chat"
         ));

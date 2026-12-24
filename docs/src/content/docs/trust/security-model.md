@@ -86,7 +86,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - Its shell is off. [Commands](/connect/models/#commands-on-your-computer) go through Nod: a fixed read-only set runs at once, and every other line waits on a card bound to that line, folder and time limit. Nod checks only the text of a line, so an allowed command has your Windows account's access to files and the network.
 - Reading and searching in your local files folders runs at once. A file change, a web fetch or search, and reading anywhere else wait on a card bound to that one request. Private file names, kept-out folders and Nod's data folder are refused to its file tools.
 - Nod never gives the program a lasting permission. It answers each request once.
-- What these tools and commands read counts as private content. What the web returns and what a carded command prints count as outside content.
+- What these tools and commands read and what a carded command prints count as private content. What the web returns and what a carded command prints also count as outside content.
 
 ### OpenCode chat copy
 
