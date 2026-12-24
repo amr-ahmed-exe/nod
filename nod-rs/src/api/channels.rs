@@ -1,3 +1,4 @@
+use super::approval_reply::{self, Pick, Target};
 use super::locale::Lang;
 use super::{Ctx, Reply, bots, chat, owner_language, text, vault};
 use crate::db::Store;
@@ -2940,17 +2941,22 @@ fn main_thread(store: &Store) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn answer_approval_text(
-    store: &Arc<Store>,
-    live: &Arc<Live>,
-    text: &str,
-    reply_to: Option<&str>,
-) -> Option<String> {
+fn answer_approval_text(store: &Arc<Store>, live: &Arc<Live>, inbound: &Inbound) -> Option<String> {
     let thread = main_thread(store)?;
-    let card = match reply_to {
+    let card = match inbound.reply_to.as_deref() {
         Some(provider_message) => Some(find_approval_id(store, provider_message)?),
         None => None,
     };
+    if card.is_none() {
+        let shown = last_shown(store, inbound)?;
+        let Pick::One(waiting) = approval_reply::pick(store, &thread, &Target::Latest) else {
+            return None;
+        };
+        let id = pointer_text(&waiting, "/id");
+        if pointer_text(&shown, "/approvalId") != id && pointer_text(&shown, "/cardId") != id {
+            return None;
+        }
+    }
     let lang = owner_language::of_thread(store, &thread);
     let refused: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
     let decide = |id: &str, approved: bool| {
@@ -2970,11 +2976,11 @@ fn answer_approval_text(
         }
         decide_approval(store, live, id, approved)
     };
-    let answered = super::approval_reply::answer_on_channel(
+    let answered = approval_reply::answer_on_channel(
         store,
         live,
         &thread,
-        text,
+        &inbound.text,
         card.as_deref(),
         &decide,
     )?;
@@ -3026,6 +3032,100 @@ fn open_card_choices(store: &Store, thread: &str) -> Option<(String, Vec<(usize,
         })
         .collect();
     Some((pointer_text(&card, "/id"), labels))
+}
+
+const SEND_CLOCK_SLACK_SECONDS: i64 = 60;
+
+fn message_number(id: &str) -> Option<i64> {
+    id.rsplit(':').next()?.parse().ok()
+}
+
+fn last_shown(store: &Store, inbound: &Inbound) -> Option<Value> {
+    let own = store.get(INBOX, &inbound.source_id).unwrap_or(Value::Null);
+    let kept = |path: &str, otherwise: &str| {
+        Some(pointer_text(&own, path))
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| otherwise.to_string())
+    };
+    let sent_at = kept("/sentAt", &inbound.sent_at);
+    let topic = kept("/topicId", inbound.topic_id.as_deref().unwrap_or_default());
+    let slack = Duration::seconds(SEND_CLOCK_SLACK_SECONDS);
+    let late = iso(crate::util::parse_iso(&sent_at)? + slack);
+    let number = message_number(&inbound.message_id).filter(|_| inbound.provider == "telegram");
+    let rows = store
+        .newest_by_field_ordered(OUTBOX, "senderId", &inbound.sender_id, "updatedAt", 50)
+        .map_err(|error| {
+            eprintln!("[Channels] Could not read what was last sent to this chat: {error}");
+        })
+        .ok()?;
+    let mut shown: Vec<(Option<i64>, String, bool, Value)> = rows
+        .into_iter()
+        .filter(|row| {
+            pointer_text(row, "/owner") == crate::api::OWNER
+                && pointer_text(row, "/provider") == inbound.provider
+                && pointer_text(row, "/accountId") == inbound.account_id
+                && pointer_text(row, "/topicId") == topic
+        })
+        .filter_map(|row| {
+            let id = pointer_text(&row, "/providerMessageId");
+            let own_number = message_number(&id).filter(|_| number.is_some());
+            let at = pointer_text(&row, "/updatedAt");
+            let certain = match pointer_text(&row, "/state").as_str() {
+                "sent" => match own_number.zip(number) {
+                    Some((sent, written)) if sent < written => true,
+                    Some(_) => return None,
+                    None if at <= sent_at => true,
+                    None if at <= late => false,
+                    None => return None,
+                },
+                "sending" | "uncertain" if pointer_text(&row, "/createdAt") <= late => false,
+                _ => return None,
+            };
+            Some((own_number, at, certain, row))
+        })
+        .collect();
+    let last = (0..shown.len()).find(|&index| {
+        let (number, at, ..) = &shown[index];
+        shown
+            .iter()
+            .enumerate()
+            .all(|(other, (sent, updated, ..))| {
+                other == index
+                    || match sent.zip(*number) {
+                        Some((sent, number)) => sent < number,
+                        None => updated < at,
+                    }
+            })
+    })?;
+    let (_, _, certain, row) = shown.swap_remove(last);
+    certain.then_some(row)
+}
+
+fn answers_shown_card(store: &Store, inbound: &Inbound) -> bool {
+    let Some((card_id, _)) =
+        main_thread(store).and_then(|thread| open_card_choices(store, &thread))
+    else {
+        return false;
+    };
+    let shown = match inbound.reply_to.as_deref() {
+        Some(provider_message) => outbox_for_provider_message(store, provider_message),
+        None => last_shown(store, inbound),
+    };
+    if shown.is_none_or(|row| pointer_text(&row, "/cardId") != card_id) {
+        return false;
+    }
+    let reply = inbound.text.trim();
+    store
+        .get(CARD_INTERACTIONS, &card_id)
+        .and_then(|card| card.get("options").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+        .any(|(index, option)| {
+            reply.parse() == Ok(index + 1)
+                || pointer_text(option, "/label").eq_ignore_ascii_case(reply)
+                || pointer_text(option, "/id") == reply
+        })
 }
 
 struct ChannelText {
@@ -3391,6 +3491,7 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
                 lang.say("phone.approval_needed", &[("title", &title)]),
                 lang.say(REVIEW_IN_NOD, &[])
             );
+            extras.card_id = Some(pointer_text(approval, "/id"));
         }
         return extras;
     }
@@ -3409,9 +3510,9 @@ fn reply_extras(store: &Store, thread: Option<&str>, buttons: bool) -> ReplyExtr
                     .collect();
                 if !rows.is_empty() {
                     extras.keyboard = Value::Array(rows);
-                    extras.card_id = Some(card_id);
                 }
             }
+            extras.card_id = Some(card_id);
         }
     }
     extras
@@ -4771,6 +4872,25 @@ mod tests {
                 .keyboard
                 .is_null()
         );
+        assert_eq!(
+            reply_extras(&store, Some("thread-choice"), false).card_id,
+            Some(card.clone())
+        );
+        let answer = typed("2", 50);
+        assert!(!answers_shown_card(&store, &answer));
+        row(&store, "asked", "", 10, "sent", -30);
+        store
+            .patch(OUTBOX, "asked", &json!({ "cardId": card }))
+            .unwrap();
+        assert!(answers_shown_card(&store, &answer));
+        assert!(!answers_shown_card(&store, &typed("tomorrow", 50)));
+        row(&store, "after", "", 11, "sent", -20);
+        assert!(!answers_shown_card(&store, &answer));
+        let pointed = Inbound {
+            reply_to: Some("42:10".to_string()),
+            ..typed("2", 50)
+        };
+        assert!(answers_shown_card(&store, &pointed));
         let turn = chat::accept_channel_reply(&store, &live, "2", "telegram");
         let selected = store.get(CARD_INTERACTIONS, &card).unwrap();
         assert_eq!(selected["status"], json!("fulfilled"));
@@ -4819,10 +4939,14 @@ mod tests {
                 &json!({ "id": "out-1", "owner": crate::api::OWNER, "providerMessageId": "42:7", "approvalId": approval }),
             )
             .unwrap();
-        let reply = answer_approval_text(&store, &live, "yes", Some("42:7"));
+        let pointed = Inbound {
+            reply_to: Some("42:7".to_string()),
+            ..typed("yes", 50)
+        };
+        let reply = answer_approval_text(&store, &live, &pointed);
         assert_eq!(reply.as_deref(), Some("Approved. Nod ran the action once."));
         assert!(!store.exists("schedules", &pointer_text(&schedule, "/id")));
-        let again = answer_approval_text(&store, &live, "yes", Some("42:7"));
+        let again = answer_approval_text(&store, &live, &pointed);
         assert_ne!(again.as_deref(), Some("Approved. Nod ran the action once."));
     }
 
@@ -4843,6 +4967,169 @@ mod tests {
                 &json!({ "id": id, "owner": crate::api::OWNER, "providerMessageId": provider_message, "approvalId": approval }),
             )
             .unwrap();
+    }
+
+    const WROTE_AT: &str = "2030-01-01T10:00:00.000Z";
+
+    pub(super) fn typed(text: &str, number: i64) -> Inbound {
+        Inbound {
+            text: text.to_string(),
+            message_id: number.to_string(),
+            sent_at: WROTE_AT.to_string(),
+            source_id: format!("channel:telegram:123456:42:{number}"),
+            ..queued_target()
+        }
+    }
+
+    fn row(store: &Store, id: &str, approval: &str, number: i64, state: &str, seconds: i64) {
+        let at = iso(crate::util::parse_iso(WROTE_AT).unwrap() + Duration::seconds(seconds));
+        let (provider, message) = match number {
+            0 => ("whatsapp", format!("wamid.{id}")),
+            _ => ("telegram", format!("42:{number}")),
+        };
+        store
+            .put(
+                OUTBOX,
+                id,
+                &json!({
+                    "id": id,
+                    "owner": crate::api::OWNER,
+                    "provider": provider,
+                    "accountId": "123456",
+                    "senderId": "42",
+                    "topicId": null,
+                    "approvalId": approval,
+                    "providerMessageId": (state == "sent").then_some(message),
+                    "state": state,
+                    "createdAt": at,
+                    "updatedAt": at
+                }),
+            )
+            .unwrap();
+    }
+
+    fn waiting_delete() -> (
+        Arc<Store>,
+        Arc<Live>,
+        Arc<crate::runtime::RuntimeManager>,
+        String,
+    ) {
+        let (store, live, runtime) = approval_store();
+        crate::api::schedules::create_from_chat(
+            &store,
+            &live,
+            "Evening note",
+            "0 18 * * *",
+            "Note",
+        )
+        .unwrap();
+        crate::api::schedules::delete_tool(
+            &store,
+            &live,
+            "thread-phone",
+            true,
+            "tidy my tasks",
+            &json!({ "schedule": "Evening note" }),
+        );
+        let approval = pointer_text(&store.all("approvals")[0], "/id");
+        store
+            .put(
+                "messages",
+                "m-assistant",
+                &json!({ "id": "m-assistant", "threadId": "thread-phone", "role": "assistant", "createdAt": iso_now() }),
+            )
+            .unwrap();
+        (store, live, runtime, approval)
+    }
+
+    #[test]
+    fn a_bare_yes_counts_only_when_the_card_was_certainly_shown_last() {
+        type Sent = (bool, i64, &'static str, i64);
+        let unsure: [(&str, &[Sent]); 9] = [
+            (
+                "not delivered yet",
+                &[(false, 10, "sent", -60), (true, 11, "pending", -30)],
+            ),
+            ("being sent", &[(true, 10, "sending", -30)]),
+            ("uncertain", &[(true, 10, "uncertain", -30)]),
+            ("sent after, by number", &[(true, 60, "sent", -30)]),
+            ("sent after, by time", &[(true, 0, "sent", 5)]),
+            (
+                "something sent after it",
+                &[(true, 10, "sent", -30), (false, 11, "sent", -20)],
+            ),
+            (
+                "something uncertain after it",
+                &[(true, 10, "sent", -30), (false, 11, "uncertain", -20)],
+            ),
+            (
+                "something that may have arrived first",
+                &[(true, 0, "sent", -30), (false, 0, "sent", 5)],
+            ),
+            ("nothing sent here", &[]),
+        ];
+        for (case, rows) in unsure {
+            let (store, live, _runtime, approval) = waiting_delete();
+            for (index, (card, number, state, seconds)) in rows.iter().enumerate() {
+                let approval = if *card { approval.as_str() } else { "" };
+                row(
+                    &store,
+                    &format!("row-{index}"),
+                    approval,
+                    *number,
+                    state,
+                    *seconds,
+                );
+            }
+            let mut answer = typed("yes", 50);
+            if rows.first().is_some_and(|first| first.1 == 0) {
+                answer.provider = "whatsapp".to_string();
+                answer.message_id = "wamid.owner".to_string();
+            }
+            assert_eq!(answer_approval_text(&store, &live, &answer), None, "{case}");
+            assert_eq!(
+                store.get("approvals", &approval).unwrap()["status"],
+                "pending",
+                "{case}"
+            );
+        }
+        let (store, live, _runtime, approval) = waiting_delete();
+        row(&store, "card", &approval, 10, "sent", -30);
+        let mut topic = typed("yes", 50);
+        topic.topic_id = Some("7".to_string());
+        assert_eq!(
+            answer_approval_text(&store, &live, &topic),
+            None,
+            "another topic"
+        );
+        for number in [50, 0] {
+            let (store, live, _runtime, approval) = waiting_delete();
+            row(
+                &store,
+                "card",
+                &approval,
+                if number == 0 { 0 } else { 10 },
+                "sent",
+                -30,
+            );
+            row(
+                &store,
+                "later",
+                "",
+                if number == 0 { 0 } else { 60 },
+                "sent",
+                300,
+            );
+            let mut answer = typed("yes", 50);
+            if number == 0 {
+                answer.provider = "whatsapp".to_string();
+                answer.message_id = "wamid.owner".to_string();
+            }
+            assert_eq!(
+                answer_approval_text(&store, &live, &answer).as_deref(),
+                Some("Approved. Nod ran the action once.")
+            );
+        }
     }
 
     #[test]
@@ -4871,6 +5158,7 @@ mod tests {
             let extras = reply_extras(&store, Some("thread-phone"), buttons);
             assert!(extras.approval_id.is_none());
             assert!(extras.keyboard.is_null());
+            assert_eq!(extras.card_id.as_deref(), Some(id.as_str()));
             assert_eq!(
                 extras.text,
                 format!(
@@ -4879,7 +5167,11 @@ mod tests {
                 )
             );
         }
-        let reply = answer_approval_text(&store, &live, "yes", None).unwrap();
+        row(&store, "named", "", 10, "sent", -30);
+        store
+            .patch(OUTBOX, "named", &json!({ "cardId": id }))
+            .unwrap();
+        let reply = answer_approval_text(&store, &live, &typed("yes", 50)).unwrap();
         assert!(
             reply.contains(&Lang::English.say(REVIEW_IN_NOD, &[])),
             "{reply}"
