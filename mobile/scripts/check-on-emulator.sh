@@ -12,6 +12,10 @@ screen() {
   adb shell uiautomator dump /sdcard/screen.xml > /dev/null 2>&1 || return 0
   adb shell cat /sdcard/screen.xml | tr '>' '\n'
 }
+on_screen() {
+  echo "On the screen:"
+  screen | grep -oE '(text|content-desc)="[^"]+"' || true
+}
 wait_for() {
   for _ in $(seq 1 "${2:-30}"); do
     case "$(screen)" in *"$1"*) return 0 ;; esac
@@ -19,7 +23,7 @@ wait_for() {
   done
   shot "missing"
   echo "The screen never showed: $1"
-  screen | grep -oE '(text|content-desc)="[^"]+"' || true
+  on_screen
   cat "$work/nod.log"
   adb logcat -d | grep -iE 'nod\.preview|tauri|RustStdout|chromium|camera' | tail -40 || true
   return 1
@@ -33,6 +37,7 @@ tap() {
   if [ -z "${bottom:-}" ]; then
     echo "There is nothing to tap: $1"
     shot "nothing-to-tap"
+    on_screen
     return 1
   fi
   adb shell input tap $(((left + right) / 2)) $(((top + bottom) / 2))
@@ -68,6 +73,28 @@ type_code() {
   echo "The code could not be typed in three tries."
   shot "not-typed"
   return 1
+}
+
+hide_keyboard() {
+  if [[ "$(adb shell dumpsys input_method)" == *mInputShown=true* ]]; then
+    adb shell input keyevent KEYCODE_BACK
+    sleep 1
+  fi
+}
+paired() {
+  local count
+  count=$(paired_phones)
+  if [ "$count" != "$1" ]; then
+    echo "The computer lists $count paired phones, not $1."
+    shot "paired"
+    on_screen
+    return 1
+  fi
+}
+open_chat() {
+  tap 'content-desc="Nod Ask me anything"'
+  wait_for '"Attach files"' 15
+  wait_for 'class="android.widget.EditText"' 10
 }
 
 no_crash() {
@@ -111,17 +138,29 @@ no_crash
 tap 'text="Scan the code"'
 sleep 3
 shot 2-scanning
-wait_for 'Attach files' 45
+wait_for 'text="New nod"' 45
 sleep 5
-shot 3-chat-after-scan
+shot 3-chats-after-scan
 no_crash
-test "$(paired_phones)" = 1
+paired 1
+
+open_chat
+sleep 3
+shot 4-chat
+tap '"Back to chats"'
+wait_for 'text="New nod"' 10
+open_chat
+sleep 3
+hide_keyboard
+adb shell input keyevent KEYCODE_BACK
+wait_for 'text="New nod"' 10
+no_crash
 
 adb shell am force-stop "$app"
 adb shell am start -W -n "$app/.MainActivity"
-wait_for 'Attach files' 45
+wait_for 'text="New nod"' 45
 sleep 3
-shot 4-reopened
+shot 5-reopened
 no_crash
 
 for pause in 25 70 70; do
@@ -132,22 +171,35 @@ for pause in 25 70 70; do
   adb shell am unfreeze --sticky "$app"
   adb shell am start -W -n "$app/.MainActivity" > /dev/null
   started=$SECONDS
-  tap '"Settings"'
-  wait_for 'text="Appearance"' 15
+  tap 'content-desc="Artifacts"'
+  wait_for 'No artifacts yet' 15
   took=$((SECONDS - started))
   echo "Nod answered $took seconds after $pause seconds in the background."
   if [ "$took" -gt 12 ]; then
     echo "That is too slow."
+    shot "slow"
+    on_screen
     exit 1
   fi
+  shot 6-after-background
   adb shell am force-stop "$app"
   adb shell am start -W -n "$app/.MainActivity" > /dev/null
-  wait_for 'Attach files' 45
+  wait_for 'text="New nod"' 45
   sleep 8
 done
-tap '"Settings"'
-wait_for 'text="Appearance"' 15
-shot 6-after-background
+no_crash
+
+tap 'text="More"'
+wait_for 'text="Settings"' 10
+shot 7-more
+tap 'text="Settings"'
+wait_for 'Language, theme and time zone' 15
+wait_for '"Close settings"' 5
+shot 8-settings
+tap 'Language, theme and time zone'
+wait_for '"Back to settings"' 15
+wait_for 'Region' 15
+shot 9-general
 no_crash
 
 for _ in 1 2 3 4 5 6; do
@@ -159,12 +211,13 @@ screen | grep 'GitHub issues' | grep -oE '(class|text|content-desc|clickable|bou
 adb logcat -c
 tap 'text="Nod GitHub issues"'
 sleep 6
-shot 7-link
+shot 10-link
 front=$(adb shell dumpsys activity activities | grep -m 1 -E 'topResumedActivity|ResumedActivity' || true)
 echo "In front: $front"
 case "$front" in
   *"$app"*)
     echo "The link didn't leave the app."
+    on_screen
     adb logcat -d | grep -iE 'ActivityTaskManager: START|opener|chromium|Tauri|nod\.preview' | tail -30 || true
     exit 1
     ;;
@@ -172,6 +225,9 @@ esac
 no_crash
 adb shell am start -W -n "$app/.MainActivity"
 wait_for 'Nod GitHub issues' 10
+adb shell input keyevent KEYCODE_BACK
+wait_for 'Language, theme and time zone' 10
+no_crash
 
 adb shell pm clear "$app"
 adb shell am start -W -n "$app/.MainActivity"
@@ -181,11 +237,13 @@ wait_for 'class="android.widget.EditText"' 10
 new_code
 type_code "$(cat "$work/code.txt")"
 sleep 2
-shot 5-keyboard
-adb shell input keyevent KEYCODE_BACK
-sleep 2
+shot 11-keyboard
+hide_keyboard
+sleep 1
 tap 'text="Connect"'
-wait_for 'Attach files' 45
+wait_for 'text="New nod"' 45
+sleep 3
+shot 12-chats-after-code
 no_crash
-test "$(paired_phones)" = 2
+paired 2
 echo "The app paired by camera and by text, opened Nod, and opened it again by itself."
