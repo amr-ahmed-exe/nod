@@ -789,6 +789,7 @@ type CandidateResult = Result<CandidateOutput, CandidateError>;
 
 pub const PLAN_COST: f64 = f64::NAN;
 
+pub const HELD_BACK: &str = "and the next request can be sent in";
 pub const TURN_STOPPED: &str = "The owner stopped this turn, so Nod ran no further actions.";
 
 fn halt_if_stopped<S: Fn() -> bool>(stopped: &S, emitted_any: bool) -> Result<(), CandidateError> {
@@ -2565,6 +2566,29 @@ pub fn complete_with_selection_stream<F>(
 where
     F: FnMut(StreamEvent<'_>),
 {
+    complete_with_selection_until(
+        store,
+        primary_override,
+        backups_override,
+        system_prompt,
+        history,
+        &|| false,
+        on_event,
+    )
+}
+
+pub fn complete_with_selection_until<F>(
+    store: &Store,
+    primary_override: Option<&Value>,
+    backups_override: Option<&[Value]>,
+    system_prompt: Option<&str>,
+    history: &[(String, String)],
+    stopped: &dyn Fn() -> bool,
+    on_event: F,
+) -> Result<CompletionOutcome, String>
+where
+    F: FnMut(StreamEvent<'_>),
+{
     complete_with_tools_stream(
         store,
         primary_override,
@@ -2583,7 +2607,7 @@ where
                 })
                 .collect()
         },
-        || false,
+        stopped,
         |_| None,
     )
 }
@@ -3744,7 +3768,7 @@ fn limited_failure(wait: Duration, limit: Option<u32>) -> RoundFailure {
         format!(" {}", model_health::LIMIT_ADVICE)
     };
     let mut failure = RoundFailure::new(
-        format!("{words}, and the next request can be sent in {seconds} seconds.{advice}"),
+        format!("{words}, {HELD_BACK} {seconds} seconds.{advice}"),
         true,
         false,
     );

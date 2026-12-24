@@ -164,20 +164,35 @@ pub fn recorded_call(
     system: &str,
     input: &str,
 ) -> Result<String, String> {
+    recorded_call_until(store, live, call, system, input, &|| false, &|| {})
+}
+
+fn recorded_call_until(
+    store: &Store,
+    live: &Live,
+    call: &ModelCall<'_>,
+    system: &str,
+    input: &str,
+    stopped: &dyn Fn() -> bool,
+    waiting: &dyn Fn(),
+) -> Result<String, String> {
     let light = call.light.then(|| light_model(store)).flatten();
     let history = [("user".to_string(), input.to_string())];
     let blind = super::pictures::history_for_blind_chain(store, light.as_ref(), None, &history);
     let history = blind.as_deref().unwrap_or(&history);
-    let outcome = crate::llm::complete_with_selection_stream(
+    let outcome = crate::llm::complete_with_selection_until(
         store,
         light.as_ref(),
         None,
         Some(system),
         history,
-        |event| {
-            if let StreamEvent::Unfinished { outcome, error } = event {
+        stopped,
+        |event| match event {
+            StreamEvent::Unfinished { outcome, error } => {
                 record_usage(store, live, call, outcome, Some(error));
             }
+            StreamEvent::Waiting { .. } => waiting(),
+            _ => {}
         },
     )?;
     record_usage(store, live, call, &outcome, None);
@@ -191,11 +206,24 @@ pub fn background_call(
     system: &str,
     input: &str,
 ) -> Result<String, String> {
+    background_call_until(store, live, call, system, input, &|| false, &|| {})
+}
+
+pub fn background_call_until(
+    store: &Store,
+    live: &Live,
+    call: &ModelCall<'_>,
+    system: &str,
+    input: &str,
+    stopped: &dyn Fn() -> bool,
+    waiting: &dyn Fn(),
+) -> Result<String, String> {
     stop_at_limit(store)?;
+    let ask = || recorded_call_until(store, live, call, system, input, stopped, waiting);
     if call.turn_id.is_some() {
-        return recorded_call(store, live, call, system, input);
+        return ask();
     }
-    crate::rate_gate::background(|| recorded_call(store, live, call, system, input))
+    crate::rate_gate::background(ask)
 }
 
 fn record_usage(

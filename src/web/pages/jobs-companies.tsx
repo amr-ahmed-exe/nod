@@ -28,6 +28,7 @@ import { pageDataCache } from '../lib/page-data-cache';
 import { languageName, textDirection } from './jobs-language';
 import { OpeningSelect, openingHint } from './jobs-opening';
 import { PostingCard } from './jobs-postings';
+import { clearedBy, StatusBack } from './jobs-status-back';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type Message = { kind: 'info' | 'success' | 'error'; text: string } | null;
@@ -517,6 +518,12 @@ function PersonCard({
   };
   const move = (status: JobPersonStatus) =>
     send(`/api/jobs/people/${person.id}`, 'PATCH', { status, revision: person.revision });
+  const [back, setBack] = useState<JobPersonStatus | null>(null);
+  const label = (status: JobPersonStatus) => statusLabels[status];
+  const pick = (status: JobPersonStatus) => {
+    if (clearedBy(person, status, label).length) setBack(status);
+    else void move(status);
+  };
   const follow = (state: 'done' | 'dismissed') =>
     send(`/api/jobs/people/${person.id}/follow-up`, 'PUT', { state });
   const ask = (opening: JobOpeningChoice | null) => {
@@ -579,9 +586,9 @@ function PersonCard({
           <select
             id={statusId}
             className="input"
-            value={person.status}
+            value={back ?? person.status}
             disabled={busy}
-            onChange={(event) => void move(event.target.value as JobPersonStatus)}
+            onChange={(event) => pick(event.target.value as JobPersonStatus)}
           >
             {jobPersonStatuses.map((status) => (
               <option key={status} value={status}>
@@ -591,6 +598,19 @@ function PersonCard({
           </select>
         </label>
       </div>
+      {back && (
+        <StatusBack
+          person={person}
+          back={back}
+          label={label}
+          busy={busy}
+          onConfirm={() => {
+            setBack(null);
+            void move(back);
+          }}
+          onKeep={() => setBack(null)}
+        />
+      )}
       {person.followUp && (
         <div className="jobs-follow-up">
           {person.followUp.state === 'due' && (

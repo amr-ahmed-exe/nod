@@ -1,14 +1,18 @@
 use super::{Ctx, Reply};
 use crate::db::Store;
-use crate::util::iso_now;
+use crate::util::{iso_now, parse_iso};
 use serde_json::{Value, json};
+use std::sync::{Mutex, TryLockError};
 
 const SETTING: &str = "job_mail";
+const QUIET_FAILURES_HOURS: i64 = 3;
+static CHECKING: Mutex<()> = Mutex::new(());
 
 pub fn handle(ctx: &Ctx) -> Option<Reply> {
     match (ctx.method, ctx.path) {
         ("GET", "/api/jobs/mail") => Some(Reply::ok(view(ctx.store, ctx.owner))),
         ("PUT", "/api/jobs/mail") => Some(put(ctx)),
+        ("POST", "/api/jobs/mail/check") => Some(check_now(ctx)),
         _ => follow_up(ctx),
     }
 }
@@ -192,8 +196,39 @@ fn view(store: &Store, owner: &str) -> Value {
         "accountGone": account_gone,
         "schedule": schedule,
         "revision": saved.get("revision").and_then(Value::as_i64).unwrap_or(0),
-        "lastRun": last_run(&saved)
+        "lastRun": last_run(&saved),
+        "lastFailure": saved.get("failure").cloned().unwrap_or(Value::Null)
     })
+}
+
+const NO_ACCOUNT: (&str, &str) = (
+    "job_mail_no_account",
+    "Choose your Gmail account in the list above, then check again.",
+);
+const ACCOUNT_GONE: (&str, &str) = (
+    "job_mail_account_gone",
+    "This Gmail account is no longer connected. Choose another one above, or reconnect it on the Apps page.",
+);
+const NO_ADDRESS: (&str, &str) = (
+    "job_mail_no_address",
+    "Nod can't see this account's email address. Reconnect it on the Apps page, then check again.",
+);
+
+fn page_refusal(status: u16, (code, error): (&str, &str)) -> Reply {
+    Reply::json(status, json!({ "error": error, "code": code }))
+}
+
+fn unusable_account(store: &Store, owner: &str) -> Option<(&'static str, &'static str)> {
+    let account = text_of(&state(store), "account");
+    if account.is_empty() {
+        return Some(NO_ACCOUNT);
+    }
+    let Some(entry) = find_account(&accounts(store, owner), &account) else {
+        return Some(ACCOUNT_GONE);
+    };
+    super::job_mail_scan::mailbox_key(&text_of(&entry, "address"))
+        .is_empty()
+        .then_some(NO_ADDRESS)
 }
 
 fn put(ctx: &Ctx) -> Reply {
@@ -232,10 +267,7 @@ fn put(ctx: &Ctx) -> Reply {
     if let Some(id) = account.as_deref()
         && find_account(&accounts(ctx.store, ctx.owner), id).is_none()
     {
-        return Reply::error(
-            404,
-            "That isn't one of the owner's connected Gmail accounts. Use an id from mail_status accounts.",
-        );
+        return page_refusal(404, ACCOUNT_GONE);
     }
     saved["account"] = account.map_or(Value::Null, |value| json!(value));
     saved["revision"] = json!(current + 1);
@@ -471,6 +503,34 @@ fn gmail_reader<'a>(
     }
 }
 
+fn check_now(ctx: &Ctx) -> Reply {
+    let _held = match CHECKING.try_lock() {
+        Ok(held) => held,
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(TryLockError::WouldBlock) => {
+            drop(checking());
+            return Reply::ok(view(ctx.store, ctx.owner));
+        }
+    };
+    if let Some(refusal) = unusable_account(ctx.store, ctx.owner) {
+        return page_refusal(409, refusal);
+    }
+    let run = crate::util::uuid();
+    match check_mail(ctx.store, ctx.live, ctx.owner, &run, false, None) {
+        Ok(_) => {
+            ctx.refresh();
+            Reply::ok(view(ctx.store, ctx.owner))
+        }
+        Err((status, message)) => Reply::error(status, message),
+    }
+}
+
+fn checking() -> std::sync::MutexGuard<'static, ()> {
+    CHECKING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 pub(super) fn run_match(
     store: &Store,
     live: &crate::server::Live,
@@ -484,30 +544,85 @@ pub(super) fn run_match(
     if !owner_started && !own_schedule {
         return Err("Only work started by an owner message, or a run of the owner's own Job mail schedule, can apply job mail to the records.".to_string());
     }
+    let _held = checking();
+    check_mail(store, live, owner, turn_id, schedule_id.is_some(), None)
+        .map_err(|(_, message)| message)
+}
+
+fn check_mail(
+    store: &Store,
+    live: &crate::server::Live,
+    owner: &str,
+    turn_id: &str,
+    scheduled: bool,
+    reader: Option<&super::job_mail_scan::MailReader>,
+) -> Result<Value, (u16, String)> {
+    let saved = state(store);
     let account = text_of(&saved, "account");
     if account.is_empty() {
-        return Err("The owner hasn't chosen the Gmail account linked to their LinkedIn. Ask them which one it is, or to choose it on the Sources tab of the Jobs page, and save it with mail_setup {account}.".to_string());
+        return Err((409, "The owner hasn't chosen the Gmail account linked to their LinkedIn. Ask them which one it is, or to choose it on the Sources tab of the Jobs page, and save it with mail_setup {account}.".to_string()));
     }
-    let address = find_account(&accounts(store, owner), &account)
-        .map(|entry| text_of(&entry, "address"))
-        .ok_or_else(|| "The chosen Gmail account is no longer connected. Ask the owner to choose another with mail_setup {account}.".to_string())?;
+    let Some(address) =
+        find_account(&accounts(store, owner), &account).map(|entry| text_of(&entry, "address"))
+    else {
+        return Err((409, "The chosen Gmail account is no longer connected. Ask the owner to choose another with mail_setup {account}.".to_string()));
+    };
     let run = saved.get("run").cloned().unwrap_or(Value::Null);
     let scan_state = super::job_mail_scan::ScanState {
         run_at: Some(text_of(&run, "at")).filter(|value| !value.is_empty()),
         retry_from: Some(text_of(&run, "retryFrom")).filter(|value| !value.is_empty()),
     };
-    let reader = gmail_reader(store, owner, &account);
+    let connected = gmail_reader(store, owner, &account);
     let label = |mail: &super::job_mail_scan::Mail, company: &str| {
         label_mail(store, live, turn_id, mail, company)
     };
-    let output = super::job_mail_scan::scan(store, owner, &scan_state, &address, &reader, &label)?;
+    let output = super::job_mail_scan::scan(
+        store,
+        owner,
+        &scan_state,
+        &address,
+        reader.unwrap_or(&connected),
+        &label,
+    )
+    .map_err(|error| (502, unread(store, live, &error, scheduled)))?;
     let mut updated = state(store);
     updated["run"] = output.run;
+    updated["failure"] = Value::Null;
     store.set_setting(SETTING, &updated);
     super::job_events::prune(store, owner);
     ping(store, live, &output.notices);
     live.notify("jobs");
     Ok(output.result)
+}
+
+fn unread(store: &Store, live: &crate::server::Live, error: &str, scheduled: bool) -> String {
+    let reason = super::schedules::redact_failure(error);
+    let at = iso_now();
+    let mut saved = state(store);
+    let earlier = &saved["failure"];
+    let since = [text_of(earlier, "since"), text_of(earlier, "at")]
+        .into_iter()
+        .find(|value| !value.is_empty())
+        .unwrap_or_else(|| at.clone());
+    let told = earlier["told"] == json!(true);
+    let lasting = parse_iso(&at)
+        .zip(parse_iso(&since))
+        .is_some_and(|(now, start)| now - start >= chrono::Duration::hours(QUIET_FAILURES_HOURS));
+    let tell = scheduled && !told && lasting;
+    saved["failure"] = json!({ "at": at, "reason": reason, "since": since, "told": tell || told });
+    store.set_setting(SETTING, &saved);
+    live.notify("jobs");
+    if !scheduled {
+        return reason;
+    }
+    let next = if tell {
+        format!(
+            "Job mail has failed since {since}, so tell the owner once, in one short message, with this reason."
+        )
+    } else {
+        "Don't message the owner about it: finish the run without a message.".to_string()
+    };
+    format!("{reason} Nothing is lost: the next run reads the same mail again. {next}")
 }
 
 const MOST_PINGS: usize = 5;
@@ -683,7 +798,8 @@ mod tests {
                 "accountGone": false,
                 "schedule": null,
                 "revision": 0,
-                "lastRun": null
+                "lastRun": null,
+                "lastFailure": null
             })
         );
     }
@@ -834,6 +950,42 @@ mod tests {
     }
 
     #[test]
+    fn the_page_is_told_what_to_do_there_and_never_what_the_model_would() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let told = |reply: Reply, code: &str| {
+            assert_eq!(reply.body["code"], json!(code), "{}", reply.body);
+            let words = reply.body["error"].as_str().unwrap();
+            assert!(
+                words.contains("above") || words.contains("Apps page"),
+                "{words}"
+            );
+            for model_only in ["mail_setup", "mail_status", "Ask ", "owner"] {
+                assert!(!words.contains(model_only), "{words}");
+            }
+        };
+        let check_now = || {
+            send_as(
+                &store,
+                "owner-test",
+                "POST",
+                "/api/jobs/mail/check",
+                Value::Null,
+            )
+        };
+        told(check_now(), "job_mail_no_account");
+        told(
+            send(&store, "PUT", json!({ "account": "gone", "revision": 0 })),
+            "job_mail_account_gone",
+        );
+        app(&store, "g2", "gmail", "connected", "Sam Example");
+        super::setup(&store, "owner-test", Some(Some("g2".to_string())), None).unwrap();
+        told(check_now(), "job_mail_no_address");
+        app(&store, "g2", "gmail", "disconnected", "Sam Example");
+        told(check_now(), "job_mail_account_gone");
+    }
+
+    #[test]
     fn follow_up_needs_an_asked_person_and_keeps_its_revision() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         seed(&store);
@@ -920,6 +1072,151 @@ mod tests {
             json!({ "state": "later" }),
         );
         assert_eq!(bad_state.status, 400);
+    }
+
+    #[test]
+    fn a_failed_check_says_why_until_one_works_and_only_a_lasting_one_is_worth_a_message() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        app(&store, "g1", "gmail", "connected", "me@gmail.com");
+        let unchosen = send_as(
+            &store,
+            "owner-test",
+            "POST",
+            "/api/jobs/mail/check",
+            Value::Null,
+        );
+        assert_eq!(unchosen.status, 409);
+        assert_eq!(
+            send(&store, "PUT", json!({ "account": "g1", "revision": 0 })).status,
+            200
+        );
+        let failed = send_as(
+            &store,
+            "owner-test",
+            "POST",
+            "/api/jobs/mail/check",
+            Value::Null,
+        );
+        assert_eq!(failed.status, 502, "{:?}", failed.body);
+        let live = Live::default();
+        let down = |_: &str, _: usize| Err("Gmail answered with HTTP 503.".to_string());
+        let works = |_: &str, _: usize| Ok(Vec::new());
+        let check = |scheduled, reader: &super::super::job_mail_scan::MailReader| {
+            super::check_mail(&store, &live, "owner-test", "run", scheduled, Some(reader))
+        };
+        let shown = || send(&store, "GET", Value::Null).body["lastFailure"].clone();
+        assert!(
+            shown()["reason"]
+                .as_str()
+                .is_some_and(|reason| !reason.is_empty())
+        );
+        let (_, quiet) = check(true, &down).unwrap_err();
+        assert!(quiet.contains("HTTP 503"), "{quiet}");
+        assert!(quiet.contains("Don't message the owner"), "{quiet}");
+        assert!(shown()["reason"].as_str().unwrap().contains("HTTP 503"));
+        let mut saved = store.setting(SETTING).unwrap();
+        saved["failure"]["since"] = json!("2020-01-01T00:00:00.000Z");
+        store.set_setting(SETTING, &saved);
+        let (_, told) = check(true, &down).unwrap_err();
+        assert!(told.contains("tell the owner once"), "{told}");
+        let (_, again) = check(true, &down).unwrap_err();
+        assert!(again.contains("Don't message the owner"), "{again}");
+        let (_, owner_asked) = check(false, &down).unwrap_err();
+        assert!(!owner_asked.contains("message the owner"), "{owner_asked}");
+        let empty = check(true, &works).expect("a mailbox without job mail is an empty check");
+        assert_eq!(empty["counts"]["emails"], json!(0));
+        assert_eq!(shown(), Value::Null);
+        assert!(send(&store, "GET", Value::Null).body["lastRun"].is_object());
+    }
+
+    #[test]
+    fn waiting_accepts_are_picked_or_dismissed_one_at_a_time_and_stay_with_their_owner() {
+        use super::super::job_accepts;
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        seed(&store);
+        let person = |id: &str, name: &str, status: &str| {
+            let record = json!({
+                "id": id, "owner": "owner-test", "companyId": "c1", "profileKey": id,
+                "name": name, "status": status, "revision": 1,
+                "times": { "invited": "2026-01-01T00:00:00.000Z" }
+            });
+            store.put("job_people", id, &record).unwrap();
+        };
+        person("sam", "Sam Example", "invited");
+        person("kim", "Kim Example", "asked");
+        let ago = |days: i64| crate::util::iso(chrono::Utc::now() - chrono::Duration::days(days));
+        for (id, name, days) in [
+            ("a1", "Samuel Example", 1),
+            ("a2", "Samuel Example", 2),
+            ("old", "Ada Example", 40),
+        ] {
+            job_accepts::keep_accept(&store, "owner-test", id, name, &ago(days), &[]);
+        }
+        let ids = |reply: &Reply| -> Vec<String> {
+            reply.body["accepts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|accept| super::text_of(accept, "id"))
+                .collect()
+        };
+        let call = |owner: &str, method: &str, path: &str, body: Value| {
+            send_as(&store, owner, method, path, body)
+        };
+        let shown = call("owner-test", "GET", "/api/jobs/accepts", Value::Null);
+        assert_eq!(ids(&shown), ["a1", "a2"]);
+        assert_eq!(shown.body["people"].as_array().unwrap().len(), 1);
+        let foreign = call(
+            "someone-else",
+            "POST",
+            "/api/jobs/accepts/a1",
+            json!({ "personId": "sam" }),
+        );
+        assert_eq!(foreign.status, 404);
+        let gone = call(
+            "someone-else",
+            "DELETE",
+            "/api/jobs/accepts/a1",
+            Value::Null,
+        );
+        assert_eq!(gone.status, 404);
+        let taken = call(
+            "owner-test",
+            "POST",
+            "/api/jobs/accepts/a1",
+            json!({ "personId": "kim" }),
+        );
+        assert_eq!(taken.status, 409, "{:?}", taken.body);
+        assert!(super::text_of(&taken.body, "error").starts_with("Kim Example is already asked"));
+        let picked = call(
+            "owner-test",
+            "POST",
+            "/api/jobs/accepts/a1",
+            json!({ "personId": "sam" }),
+        );
+        assert_eq!(picked.status, 200, "{:?}", picked.body);
+        assert_eq!(ids(&picked), ["a2"]);
+        let sam = store.get("job_people", "sam").unwrap();
+        assert_eq!(sam["status"], json!("accepted"));
+        assert!(super::text_of(&sam["times"], "accepted") < ago(0));
+        let dismissed = call("owner-test", "DELETE", "/api/jobs/accepts/a2", Value::Null);
+        assert!(ids(&dismissed).is_empty());
+
+        let twin = "40000000-0000-4000-8000-000000000021";
+        person(twin, "Twin Example", "invited");
+        for (id, days) in [("earlier", 3), ("latest", 1)] {
+            job_accepts::keep_accept(&store, "owner-test", id, "Twin", &ago(days), &[]);
+        }
+        let marked = call(
+            "owner-test",
+            "PATCH",
+            &format!("/api/jobs/people/{twin}"),
+            json!({ "status": "accepted", "revision": 1 }),
+        );
+        assert_eq!(marked.status, 200, "{:?}", marked.body);
+        let left = call("owner-test", "GET", "/api/jobs/accepts", Value::Null);
+        assert_eq!(ids(&left), ["earlier"]);
     }
 
     #[test]
