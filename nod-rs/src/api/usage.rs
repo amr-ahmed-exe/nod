@@ -139,7 +139,9 @@ impl<'a> ModelCall<'a> {
 
 fn light_model(store: &Store) -> Option<Value> {
     let state = super::models_state(store);
-    let light = state.get("light").filter(|light| !light.is_null())?;
+    let light = state
+        .get("light")
+        .filter(|light| !light.is_null() && !crate::opencode::chosen(&state, light))?;
     let connection = text(light, "connectionId");
     state
         .get("connections")
@@ -164,22 +166,44 @@ pub fn recorded_call(
     system: &str,
     input: &str,
 ) -> Result<String, String> {
+    recorded_call_until(store, live, call, system, input, &|| false, &|| {})
+}
+
+fn recorded_call_until(
+    store: &Store,
+    live: &Live,
+    call: &ModelCall<'_>,
+    system: &str,
+    input: &str,
+    stopped: &dyn Fn() -> bool,
+    waiting: &dyn Fn(),
+) -> Result<String, String> {
     let light = call.light.then(|| light_model(store)).flatten();
     let history = [("user".to_string(), input.to_string())];
     let blind = super::pictures::history_for_blind_chain(store, light.as_ref(), None, &history);
     let history = blind.as_deref().unwrap_or(&history);
-    let outcome = crate::llm::complete_with_selection_stream(
+    let outcome = crate::llm::complete_with_selection_until(
         store,
         light.as_ref(),
         None,
         Some(system),
         history,
-        |event| {
-            if let StreamEvent::Unfinished { outcome, error } = event {
+        stopped,
+        |event| match event {
+            StreamEvent::Unfinished { outcome, error } => {
                 record_usage(store, live, call, outcome, Some(error));
             }
+            StreamEvent::Waiting { .. } => waiting(),
+            _ => {}
         },
-    )?;
+    )
+    .map_err(|error| {
+        if error == crate::opencode::NOT_HERE {
+            super::owner_language::of_owner(store).say("opencode.not_here", &[])
+        } else {
+            error
+        }
+    })?;
     record_usage(store, live, call, &outcome, None);
     Ok(outcome.text)
 }
@@ -191,11 +215,24 @@ pub fn background_call(
     system: &str,
     input: &str,
 ) -> Result<String, String> {
+    background_call_until(store, live, call, system, input, &|| false, &|| {})
+}
+
+pub fn background_call_until(
+    store: &Store,
+    live: &Live,
+    call: &ModelCall<'_>,
+    system: &str,
+    input: &str,
+    stopped: &dyn Fn() -> bool,
+    waiting: &dyn Fn(),
+) -> Result<String, String> {
     stop_at_limit(store)?;
+    let ask = || recorded_call_until(store, live, call, system, input, stopped, waiting);
     if call.turn_id.is_some() {
-        return recorded_call(store, live, call, system, input);
+        return ask();
     }
-    crate::rate_gate::background(|| recorded_call(store, live, call, system, input))
+    crate::rate_gate::background(ask)
 }
 
 fn record_usage(
@@ -4022,6 +4059,27 @@ mod tests {
             recorded_call(&store, &live, &side, "s", "i").unwrap(),
             "From chat."
         );
+
+        let program = json!({ "connectionId": "program", "modelId": "kept", "effort": "off" });
+        state["connections"].as_array_mut().unwrap().push(json!({
+            "id": "program", "provider": crate::opencode::PROVIDER, "method": "program",
+            "label": "OpenCode", "status": "connected",
+            "models": [{ "id": "kept", "name": "Kept", "keepsData": true }]
+        }));
+        state["light"] = program.clone();
+        state["backups"] = json!([program]);
+        store.set_setting("models", &state);
+        assert_eq!(
+            recorded_call(&store, &live, &side, "s", "i").unwrap(),
+            "From chat."
+        );
+        state["selection"] = program;
+        store.set_setting("models", &state);
+        assert_eq!(
+            recorded_call(&store, &live, &side, "s", "i").unwrap_err(),
+            crate::opencode::NOT_HERE
+        );
+        assert!(store.all("opencode_sessions").is_empty());
     }
 
     #[test]

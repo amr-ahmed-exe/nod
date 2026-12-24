@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fail, fileInfo, readJson, readPlan, verifyPlan, writeJson } from './release-lib.mjs';
-import { stageLinux, stageWindows } from './release-platforms.mjs';
+import { stageAndroid, stageLinux, stageWindows } from './release-platforms.mjs';
 import {
   UPDATE_SIGNATURE,
   sumsSignatureValid,
@@ -19,14 +19,24 @@ export function stageRelease(root, env = process.env) {
   const windowsDir = resolve(root, env.NOD_WINDOWS_DIR || 'dist/windows');
   const linuxDir = resolve(root, env.NOD_LINUX_DIR || 'dist/linux');
   const runtimeDir = resolve(root, env.NOD_RUNTIME_DIR || '.local/windows-runtime');
+  const androidDir = resolve(root, env.NOD_ANDROID_DIR || 'dist/android');
   const stageDir = join(root, 'dist', 'desktop');
   rmSync(stageDir, { recursive: true, force: true });
   mkdirSync(stageDir, { recursive: true });
   const windows = stageWindows(windowsDir, runtimeDir, stageDir, plan);
   const linux = stageLinux(linuxDir, stageDir);
-  const metadata = writeMetadata(stageDir, plan, windows, linux, root, env);
+  const android = stageAndroid(androidDir, stageDir);
+  const metadata = writeMetadata(stageDir, plan, { windows, linux, android }, root, env);
   writeNotes(root, plan, metadata.files);
-  const result = { published: false, plan, stageDir, assets: metadata.assets, windows, linux };
+  const result = {
+    published: false,
+    plan,
+    stageDir,
+    assets: metadata.assets,
+    windows,
+    linux,
+    android,
+  };
   writeJson(join(root, '.local', 'desktop-release-stage.json'), result);
   console.log('Staged Nod ' + plan.version + ' with ' + metadata.assets.length + ' assets.');
   return result;

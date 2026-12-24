@@ -1,4 +1,7 @@
 import { uiText } from './chat-language';
+import { phoneLayoutQuery } from './phone-query';
+
+export { phoneLayoutQuery };
 
 export const sidebarItems = [
   { path: '/', label: () => uiText('nav.chat'), key: '1' },
@@ -11,16 +14,30 @@ export const sidebarItems = [
   { path: '/jobs', label: () => uiText('nav.jobs'), key: '8' },
 ] as const;
 
+export const chatListPath = '/chats';
+const phoneStartedKey = 'nod.phone-started';
+
 type NavigationGuard = (path: string, proceed: () => void) => boolean;
-let navigationGuard: NavigationGuard | null = null;
+const navigationGuards: NavigationGuard[] = [];
 let committedNavigation = false;
 const historyObservers = new WeakMap<History, { listeners: Set<() => void>; stop(): void }>();
 
 export function guardNavigation(guard: NavigationGuard) {
-  navigationGuard = guard;
+  navigationGuards.push(guard);
   return () => {
-    if (navigationGuard === guard) navigationGuard = null;
+    const index = navigationGuards.indexOf(guard);
+    if (index >= 0) navigationGuards.splice(index, 1);
   };
+}
+
+function allowed(path: string, proceed: () => void, guards = [...navigationGuards]): boolean {
+  const guard = guards.at(-1);
+  if (!guard) return true;
+  const rest = guards.slice(0, -1);
+  const next = () => {
+    if (allowed(path, proceed, rest)) proceed();
+  };
+  return guard(path, next) && allowed(path, proceed, rest);
 }
 
 function navigationIndex() {
@@ -102,14 +119,14 @@ export function subscribeNavigation(listener: () => void) {
       restoring = false;
       return;
     }
-    if (!accepted && !committedNavigation && next !== current && navigationGuard) {
+    if (!accepted && !committedNavigation && next !== current && navigationGuards.length) {
       const distance = nextIndex - index;
       const proceed = () => {
         accepted = true;
         if (distance) window.history.go(distance);
         else replaceNavigation(next);
       };
-      if (!navigationGuard(next, proceed)) {
+      if (!allowed(next, proceed)) {
         if (distance) {
           restoring = true;
           window.history.go(-distance);
@@ -141,19 +158,60 @@ export function navigate(path: string, arrived?: () => void) {
     return;
   }
   const proceed = () => {
-    window.history.pushState({ nodNavigationIndex: navigationIndex() + 1 }, '', path);
+    window.history.pushState(
+      {
+        nodNavigationIndex: navigationIndex() + 1,
+        nodFrom: window.location.pathname,
+      },
+      '',
+      path,
+    );
     committedNavigation = true;
     window.dispatchEvent(new PopStateEvent('popstate'));
     committedNavigation = false;
     arrived?.();
   };
-  if (!navigationGuard || navigationGuard(path, proceed)) proceed();
+  if (allowed(path, proceed)) proceed();
 }
 
 export const arrivedByLink = () => committedNavigation;
 
+export function redirectNavigation(path: string) {
+  const proceed = () => replaceNavigation(path);
+  if (allowed(path, proceed)) proceed();
+}
+
 export function confirmNavigation(proceed: () => void) {
-  if (!navigationGuard || navigationGuard('', proceed)) proceed();
+  if (allowed('', proceed)) proceed();
+}
+
+export function backTo(path: string) {
+  if (window.history.state?.nodFrom === path) window.history.back();
+  else redirectNavigation(path);
+}
+
+export const goToList = () => backTo(chatListPath);
+
+export function leaveSettings(path: string) {
+  if (window.history.state?.nodFrom === path && window.matchMedia?.(phoneLayoutQuery).matches)
+    window.history.back();
+  else navigate(path);
+}
+
+export function seedChatList() {
+  if (!window.matchMedia?.(phoneLayoutQuery).matches) return;
+  try {
+    if (window.sessionStorage.getItem(phoneStartedKey)) return;
+    window.sessionStorage.setItem(phoneStartedKey, '1');
+  } catch {
+    return;
+  }
+  if (window.location.pathname !== '/') return;
+  window.history.replaceState(
+    { ...window.history.state, nodNavigationIndex: navigationIndex() },
+    '',
+    chatListPath,
+  );
 }
 
 export { isEditingTarget } from './focus';

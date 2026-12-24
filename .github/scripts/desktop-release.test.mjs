@@ -133,6 +133,8 @@ function writeAssets(directory) {
   ]) {
     writeFileSync(join(linux, name), 'linux ' + name + '\n');
   }
+  mkdirSync(join(directory, 'dist', 'android'), { recursive: true });
+  writeFileSync(join(directory, 'dist', 'android', 'nod-android-arm64.apk'), 'apk\n');
   const archive = join(runtime, 'nod-Runtime-win32-x64.tar.gz');
   writeFileSync(archive, 'runtime archive\n');
   const descriptor = {
@@ -227,6 +229,7 @@ test('stage produces the Windows and Linux release contract', async (t) => {
     'nod-linux-x86_64.deb',
     'nod-linux-x86_64-headless.tar.gz',
     'nod-install.sh',
+    'nod-android-arm64.apk',
     'release.json',
     'release-win32-x64.json',
     'release-linux-x64.json',
@@ -260,6 +263,9 @@ test('stage produces the Windows and Linux release contract', async (t) => {
     sums,
     new RegExp('^' + sha256('windows nod-Setup-x64.exe\n') + '  nod-Setup-x64.exe$', 'm'),
   );
+  const line = new RegExp('^' + sha256('apk\n') + '  nod-android-arm64\\.apk$', 'm');
+  assert.match(sums, line);
+  assert.match(readFileSync(join(directory, '.local', 'release-SHA256SUMS'), 'utf8'), line);
 });
 
 test('stage refuses to publish without the update signing key that matches the app', async (t) => {
@@ -368,4 +374,96 @@ test('provenance subjects must match the staged bytes', async (t) => {
   verifyProvenance(directory, bundle);
   writeFileSync(join(stage, name), 'replaced\n');
   assert.throws(() => verifyProvenance(directory, bundle), /does not match the staged file/);
+});
+
+test('no release is staged without the Android app', async (t) => {
+  const directory = repository(t);
+  writeManifest(directory, '0.2.0', 'v0.1.1');
+  writeAssets(directory);
+  assert.equal(runNode(directory, cli, ['plan']).status, 0);
+  const paths = {
+    NOD_WINDOWS_DIR: 'dist/windows',
+    NOD_LINUX_DIR: 'dist/linux',
+    NOD_RUNTIME_DIR: '.local/windows-runtime',
+  };
+  const refused = (reason) => {
+    const stage = runNode(directory, cli, ['stage-all'], paths);
+    assert.notEqual(stage.status, 0);
+    assert.match(stage.stderr, reason);
+    for (const path of [
+      ['dist', 'desktop', 'SHA256SUMS'],
+      ['.local', 'release-SHA256SUMS'],
+      ['.local', 'nod-release-notes.md'],
+    ]) {
+      assert.ok(!existsSync(join(directory, ...path)), path.join('/') + ' was written.');
+    }
+  };
+  rmSync(join(directory, 'dist', 'android', 'nod-android-arm64.apk'));
+  refused(/Android app is missing: nod-android-arm64\.apk/);
+  rmSync(join(directory, 'dist', 'android'), { recursive: true });
+  refused(/dist.android does not exist/);
+});
+
+test('a release APK with another certificate or identity fails the release', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'nod-apk-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const bash =
+    process.platform === 'win32'
+      ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe')
+      : 'bash';
+  const put = (path, text) => {
+    mkdirSync(join(directory, path, '..'), { recursive: true });
+    writeFileSync(join(directory, path), text, { mode: 0o755 });
+  };
+  for (const name of ['sign-apk.sh', 'sign-release-apk.sh']) {
+    put('mobile/scripts/' + name, readFileSync(join(root, 'mobile', 'scripts', name), 'utf8'));
+  }
+  put('mobile/src-tauri/gen/android/app/build/outputs/apk/app-arm64-release-unsigned.apk', 'apk');
+  put('sdk/build-tools/36.0.0/zipalign', '#!/usr/bin/env bash\ncp "${@: -2:1}" "${@: -1}"\n');
+  const certificate = 'ab'.repeat(32);
+  put(
+    'sdk/build-tools/36.0.0/apksigner',
+    '#!/usr/bin/env bash\n' +
+      'if [ "$1" = verify ]; then echo "Signer #1 certificate SHA-256 digest: ' +
+      certificate +
+      '"; fi\n',
+  );
+  const sign = (expected) =>
+    spawnSync(bash, ['mobile/scripts/sign-apk.sh', 'arm64', 'signed.apk', 'key.p12', 'nod'], {
+      cwd: directory,
+      encoding: 'utf8',
+      env: { ...process.env, ANDROID_HOME: 'sdk', NOD_ANDROID_CERT_SHA256: expected },
+    });
+  const signed = join(directory, 'signed.apk');
+  const right = sign(certificate.toUpperCase().match(/../g).join(':'));
+  assert.equal(right.status, 0, right.stderr);
+  assert.ok(existsSync(signed));
+  const wrong = sign('cd'.repeat(32));
+  assert.notEqual(wrong.status, 0);
+  assert.match(wrong.stderr, /not the expected/);
+  assert.ok(!existsSync(signed));
+
+  put(
+    'sdk/build-tools/36.0.0/aapt2',
+    "#!/usr/bin/env bash\necho \"package: name='$APK_NAME' versionCode='5001' versionName='0.5.1' x=''\"\n",
+  );
+  const release = (name) =>
+    spawnSync(bash, ['mobile/scripts/sign-release-apk.sh', 'out/release.apk'], {
+      cwd: directory,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        ANDROID_HOME: 'sdk',
+        APK_NAME: name,
+        NOD_DESKTOP_VERSION: '0.5.1',
+        NOD_ANDROID_KEYSTORE_BASE64: Buffer.from('key').toString('base64'),
+        NOD_ANDROID_KEYSTORE_PASSWORD: 'password',
+        NOD_ANDROID_CERT_SHA256: certificate,
+      },
+    });
+  const released = release('io.github.amrahmedexe.nod');
+  assert.equal(released.status, 0, released.stderr);
+  const preview = release('io.github.amrahmedexe.nod.preview');
+  assert.notEqual(preview.status, 0);
+  assert.match(preview.stderr, /The APK is not package: name='io\.github\.amrahmedexe\.nod'/);
 });

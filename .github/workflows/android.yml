@@ -7,6 +7,7 @@ on:
       - link/**
       - mobile/**
       - src/web/**
+      - desktop/release.json
       - .github/workflows/android.yml
   workflow_dispatch:
 
@@ -35,12 +36,6 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets --locked -- -D clippy::all -D warnings
           cargo test --locked
-          cargo build --locked --example host
-      - uses: actions/upload-artifact@v4
-        with:
-          name: link-host
-          path: link/target/debug/examples/host
-          retention-days: 3
 
   apk:
     runs-on: ubuntu-24.04
@@ -68,35 +63,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: mobile/src-tauri
-      - name: Create the Android project
-        working-directory: mobile
-        run: |
-          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          (cd src-tauri && cargo fmt --check)
-          npm ci
-          npm run tauri -- android init --ci
-          node scripts/prepare-android.mjs
       - name: Build the app
-        working-directory: mobile
-        run: |
-          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          npm run tauri -- android build --ci --apk --split-per-abi --target aarch64 x86_64
+        run: bash mobile/scripts/build-apk.sh aarch64 x86_64
       - name: Sign the app with a key for this build only
         run: |
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          password=$(openssl rand -hex 24)
-          keytool -genkeypair -keystore "$RUNNER_TEMP/preview.jks" -storepass "$password" \
-            -alias preview -keyalg RSA -keysize 3072 -validity 365 -dname 'CN=Nod preview'
+          export NOD_ANDROID_KEYSTORE_PASSWORD=$(openssl rand -hex 24)
+          keytool -genkeypair -keystore "$RUNNER_TEMP/preview.p12" -storetype PKCS12 \
+            -storepass:env NOD_ANDROID_KEYSTORE_PASSWORD -alias preview -keyalg RSA -keysize 3072 \
+            -validity 365 -dname 'CN=Nod preview'
           mkdir -p "$RUNNER_TEMP/apk"
           for abi in arm64 x86_64; do
-            built=$(find mobile/src-tauri/gen/android/app/build/outputs/apk -name "*$abi*release*unsigned.apk")
-            test "$(echo "$built" | wc -l)" = 1
-            "$tools/zipalign" -P 16 -f 4 "$built" "$RUNNER_TEMP/apk/nod-android-$abi.apk"
-            NOD_PREVIEW_PASSWORD=$password "$tools/apksigner" sign --ks "$RUNNER_TEMP/preview.jks" \
-              --ks-pass env:NOD_PREVIEW_PASSWORD "$RUNNER_TEMP/apk/nod-android-$abi.apk"
-            "$tools/apksigner" verify --verbose "$RUNNER_TEMP/apk/nod-android-$abi.apk"
+            bash mobile/scripts/sign-apk.sh "$abi" "$RUNNER_TEMP/apk/nod-android-$abi.apk" "$RUNNER_TEMP/preview.p12" preview
           done
-          rm "$RUNNER_TEMP/preview.jks"
+          rm "$RUNNER_TEMP/preview.p12"
           (cd "$RUNNER_TEMP/apk" && sha256sum ./*.apk | tee SHA256SUMS && ls -la)
       - uses: actions/upload-artifact@v4
         with:
@@ -110,6 +89,53 @@ jobs:
             ${{ runner.temp }}/apk/nod-android-arm64.apk
             ${{ runner.temp }}/apk/SHA256SUMS
           retention-days: 14
+
+  release-apk:
+    name: Build and check the release app with a throwaway key
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+          components: rustfmt
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('mobile/package-lock.json', 'mobile/src-tauri/Cargo.lock', 'mobile/scripts/prepare-android.mjs') }}
+          restore-keys: gradle-
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/src-tauri
+      - name: Read the version to be released
+        run: echo "NOD_DESKTOP_VERSION=$(node -p "require('./desktop/release.json').version")" >> "$GITHUB_ENV"
+      - name: Build the app
+        timeout-minutes: 40
+        run: |
+          node mobile/scripts/release-identity.mjs
+          bash mobile/scripts/build-apk.sh aarch64
+      - name: Sign and check it as a release, with a key made for this run
+        run: |
+          export NOD_ANDROID_KEYSTORE_PASSWORD=$(openssl rand -hex 32)
+          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.p12" -storetype PKCS12 \
+            -storepass:env NOD_ANDROID_KEYSTORE_PASSWORD -keypass:env NOD_ANDROID_KEYSTORE_PASSWORD \
+            -alias nod -keyalg RSA -keysize 4096 -validity 10950 -dname CN=Nod
+          keytool -exportcert -keystore "$RUNNER_TEMP/throwaway.p12" -storetype PKCS12 \
+            -storepass:env NOD_ANDROID_KEYSTORE_PASSWORD -alias nod -file "$RUNNER_TEMP/throwaway.der"
+          export NOD_ANDROID_CERT_SHA256=$(sha256sum "$RUNNER_TEMP/throwaway.der" | cut -d ' ' -f 1)
+          export NOD_ANDROID_KEYSTORE_BASE64=$(base64 -w 0 "$RUNNER_TEMP/throwaway.p12")
+          rm "$RUNNER_TEMP/throwaway.p12" "$RUNNER_TEMP/throwaway.der"
+          bash mobile/scripts/sign-release-apk.sh "$RUNNER_TEMP/release-check/nod.apk"
 
   web:
     runs-on: ubuntu-24.04
@@ -148,51 +174,48 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: link-host
-          path: ${{ runner.temp }}/work
-      - uses: actions/download-artifact@v4
-        with:
           name: apk-x86_64
           path: ${{ runner.temp }}/work
       - uses: actions/download-artifact@v4
         with:
           name: web
           path: ${{ runner.temp }}/work/web
-      - name: Start Nod and the link
+      - name: Install the QR code maker and the libraries Nod needs
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qrencode libwebkit2gtk-4.1-0
+      - name: Start the released Nod with phone access on
         env:
           GH_TOKEN: ${{ github.token }}
           WORK: ${{ runner.temp }}/work
+          POSTGRES: ${{ job.services.postgres.id }}
         run: |
+          source mobile/scripts/nod-computer.sh
           cd "$WORK"
           mv nod-android-x86_64.apk nod.apk
-          chmod +x host
-          gh release download --repo "$GITHUB_REPOSITORY" --pattern nod-linux-x86_64-headless --pattern SHA256SUMS
-          grep ' nod-linux-x86_64-headless$' SHA256SUMS | sha256sum --check
-          chmod +x nod-linux-x86_64-headless
-          mkdir -p data link
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern nod-linux-x86_64 --pattern SHA256SUMS
+          grep ' nod-linux-x86_64$' SHA256SUMS | sha256sum --check
+          chmod +x nod-linux-x86_64
+          mkdir -p data
           openssl rand -hex 32 > token
-          NOD_WEB_ROOT="$WORK/web" NOD_SERVER=1 NOD_HOST=127.0.0.1 PORT=4310 NOD_DATA_DIR="$WORK/data" \
+          NOD_WEB_ROOT="$WORK/web" NOD_DATA_DIR="$WORK/data" \
             NOD_AUTH_TOKEN="$(cat token)" NOD_VAULT_KEY="$(openssl rand -base64 32)" \
             DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres \
-            nohup ./nod-linux-x86_64-headless > nod.log 2>&1 &
+            nohup ./nod-linux-x86_64 --headless --port 4310 > nod.log 2>&1 &
           for _ in $(seq 1 60); do
-            curl -fsS -H "Authorization: Bearer $(cat "$WORK/token")" http://127.0.0.1:4310/api/session > /dev/null 2>&1 && break
+            nod /api/session > /dev/null 2>&1 && break
             sleep 1
           done
-          curl -fsS -H "Authorization: Bearer $(cat "$WORK/token")" http://127.0.0.1:4310/api/session > /dev/null || { cat "$WORK/nod.log"; exit 1; }
-          nohup "$WORK/host" 4310 "$WORK/token" "$WORK/link" > "$WORK/link/log.txt" 2>&1 &
-          for _ in $(seq 1 60); do test -s "$WORK/link/code.txt" && break; sleep 1; done
-          test -s "$WORK/link/code.txt" || { cat "$WORK/link/log.txt"; exit 1; }
+          nod /api/session > /dev/null || { cat nod.log; exit 1; }
+          docker exec "$POSTGRES" psql -U postgres -v ON_ERROR_STOP=1 -c \
+            "UPDATE settings SET body = body || '{\"onboardingCompleted\":true}' WHERE key = 'session'"
+          nod /api/devices -X PATCH -d '{"enabled":true}' | jq -e .running
       - name: Allow hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Install the QR code maker
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qrencode
       - name: Pair and open Nod on a phone
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -214,7 +237,6 @@ jobs:
           name: emulator-screens
           path: |
             ${{ runner.temp }}/work/screens
-            ${{ runner.temp }}/work/link/log.txt
             ${{ runner.temp }}/work/nod.log
           retention-days: 7
           if-no-files-found: ignore

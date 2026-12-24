@@ -97,6 +97,73 @@ impl Drop for ProcessTree {
     }
 }
 
+pub fn registered_distributions() -> Vec<(String, PathBuf)> {
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+        use windows_sys::Win32::System::Registry::{
+            HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW,
+            RegGetValueW, RegOpenKeyExW,
+        };
+        let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+        let root = wide(r"Software\Microsoft\Windows\CurrentVersion\Lxss");
+        let mut key: HKEY = std::ptr::null_mut();
+        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, root.as_ptr(), 0, KEY_READ, &mut key) }
+            != ERROR_SUCCESS
+        {
+            return Vec::new();
+        }
+        let read = |entry: &[u16], value: &str| {
+            let value = wide(value);
+            let mut buffer = [0u16; 1024];
+            let mut size = std::mem::size_of_val(&buffer) as u32;
+            let status = unsafe {
+                RegGetValueW(
+                    key,
+                    entry.as_ptr(),
+                    value.as_ptr(),
+                    RRF_RT_REG_SZ,
+                    std::ptr::null_mut(),
+                    buffer.as_mut_ptr().cast(),
+                    &mut size,
+                )
+            };
+            let length = buffer.iter().position(|unit| *unit == 0).unwrap_or(0);
+            (status == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&buffer[..length]))
+        };
+        let mut found = Vec::new();
+        for index in 0..256 {
+            let mut entry = [0u16; 256];
+            let mut length = entry.len() as u32;
+            let status = unsafe {
+                RegEnumKeyExW(
+                    key,
+                    index,
+                    entry.as_mut_ptr(),
+                    &mut length,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            };
+            if status != ERROR_SUCCESS {
+                break;
+            }
+            if let Some(name) = read(&entry, "DistributionName") {
+                let disk = read(&entry, "BasePath").unwrap_or_default();
+                found.push((name, PathBuf::from(disk)));
+            }
+        }
+        unsafe { RegCloseKey(key) };
+        found
+    }
+}
+
 pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
     #[cfg(not(windows))]
     {

@@ -3,6 +3,11 @@ RUN apk add --no-cache curl tar ca-certificates
 COPY src/providers/docker/install-rtk.sh /tmp/install-rtk.sh
 RUN sh /tmp/install-rtk.sh
 
+FROM alpine:3.21 AS career-ops
+RUN apk add --no-cache curl tar ca-certificates nodejs npm
+COPY src/providers/docker/install-career-ops.sh src/providers/docker/career-ops-lock.json /tmp/career-ops-install/
+RUN sh /tmp/career-ops-install/install-career-ops.sh
+
 FROM alpine:3.21
 ARG NOD_SOURCE_REVISION=""
 LABEL org.opencontainers.image.revision=$NOD_SOURCE_REVISION
@@ -17,6 +22,8 @@ RUN apk add --no-cache yt-dlp
 COPY --chmod=555 src/providers/docker/save-video.py /usr/local/bin/save-video
 COPY --from=rtk --chmod=555 /opt/rtk/bin/rtk /usr/local/bin/rtk
 COPY --from=rtk /opt/rtk/LICENSE /usr/share/doc/rtk/LICENSE
+COPY --from=career-ops /opt/career-ops /opt/career-ops
+COPY --chmod=555 src/providers/docker/career-ops /usr/local/bin/career-ops
 RUN addgroup -g 1000 node && adduser -u 1000 -G node -s /bin/sh -D node \
     && mkdir -p /workspace /home/node/.local/bin \
     && chown -R node:node /workspace /home/node \

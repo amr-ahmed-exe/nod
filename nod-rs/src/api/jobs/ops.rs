@@ -1,6 +1,10 @@
+use super::super::job_openings;
+use super::super::job_scan_filters::{scan_location_filter, scan_titles};
 use super::*;
+use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 const LIMIT_FIELDS: [&str; 4] = ["inviteLimits", "noLuck", "waves", "applyLimits"];
 const DEFAULT_BOARDS: [(&str, &str); 6] = [
@@ -11,7 +15,7 @@ const DEFAULT_BOARDS: [(&str, &str); 6] = [
     ("We Work Remotely", "weworkremotely"),
     ("Working Nomads", "workingnomads"),
 ];
-pub(in crate::api) const TAILORING_RULES: &str = "Keep the owner's words, facts, order and length. Change only what fits this person, such as grammatical gender agreement in Arabic, the form of their name, or the spacing around the greeting. Never invent facts about the owner or the person, and never add links, claims, flattery or new requests. Keep {greeting} exactly as written: Nod fills it in for the time of day when the message is shown. changes is one or two short sentences on what you changed and why, and empty when nothing changed.";
+pub(in crate::api) const TAILORING_RULES: &str = "Keep the owner's words, facts, order and length. Change only what fits this person, such as grammatical gender agreement in Arabic, the form of their name, or the spacing around the greeting, and the few words around the job or programme when they don't suit it, such as a track that only repeats the job's name or a job called a programme. Keep the name of the job or programme exactly as written. Never invent facts about the owner or the person, and never add links, claims, flattery or new requests. Keep {greeting} exactly as written: Nod fills it in for the time of day when the message is shown. changes is one or two short sentences on what you changed and why, and empty when nothing changed.";
 
 type Write<'a> = &'a dyn Fn(&str, &[u8]) -> Result<(), String>;
 type Read<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
@@ -184,11 +188,15 @@ fn programme_lines(profile: &Value) -> Vec<String> {
                 .iter()
                 .map(|entry| {
                     let tracks = strings(entry, "tracks");
-                    if tracks.is_empty() {
-                        text(entry, "name")
-                    } else {
-                        format!("{}: {}", text(entry, "name"), tracks.join(", "))
+                    let mut line = text(entry, "name");
+                    let company = text(entry, "company");
+                    if !company.is_empty() {
+                        line = format!("{line} @ {company}");
                     }
+                    if !tracks.is_empty() {
+                        line = format!("{line}: {}", tracks.join(", "));
+                    }
+                    line
                 })
                 .collect()
         })
@@ -208,7 +216,27 @@ fn profile_notes(profile: &Value) -> String {
     )
 }
 
-fn brief(profile: &Value) -> String {
+fn experience(cv: &str) -> Vec<String> {
+    static DATED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?-u:\b)(?:(?:19|20)[0-9]{2}|present|expected|graduat\w*|student|intern(?:ship)?|years?)(?-u:\b)")
+            .expect("experience pattern")
+    });
+    cv.lines()
+        .map(|line| {
+            line.replace(['#', '*', '_', '`', '>', '|'], " ")
+                .split_whitespace()
+                .collect::<Vec<&str>>()
+                .join(" ")
+                .chars()
+                .take(160)
+                .collect::<String>()
+        })
+        .filter(|line| DATED.is_match(line))
+        .take(12)
+        .collect()
+}
+
+fn brief(profile: &Value, cv: &str) -> String {
     let identity = [text(profile, "name"), text(profile, "intro")]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -217,7 +245,7 @@ fn brief(profile: &Value) -> String {
     let place = text(profile, "location");
     let authorization = text(profile, "workAuthorization");
     format!(
-        "# Triage brief\n\nNod writes this file from the owner's job profile for short checks. Full scoring also reads cv.md and modes/_profile.md.\n\n## Identity\n{}\nLocation: {}. Work authorization: {}.\n\n## Target roles\n{}\n\n## Regions\n{}\n\n## Quick check\n- A role that matches a target role in a listed region can pass.\n- A role that needs work authorization the profile doesn't show, or a seniority far from the CV, fails.\n- Anything else is marginal: say why in one line.\n",
+        "# Triage brief\n\nNod writes this file from the owner's job profile for short checks. Full scoring also reads cv.md and modes/_profile.md.\n\n## Identity\n{}\nLocation: {}. Work authorization: {}.\n\n## Target roles\n{}\n\n## Regions\n{}\n\n## Experience, from the CV\n{}\n\n## Quick check\n- A role that matches a target role in a listed region can pass.\n- A role that needs work authorization the profile doesn't show, or clearly more years of experience than the CV shows, fails, however well its title fits. So does one for graduates only while the CV shows a student.\n- Anything else is marginal: say why in one line.\n",
         or_not_set(identity),
         if place.is_empty() { "not set" } else { &place },
         if authorization.is_empty() {
@@ -226,7 +254,8 @@ fn brief(profile: &Value) -> String {
             &authorization
         },
         bullets(&strings(profile, "targetRoles"), "Not set."),
-        bullets(&strings(profile, "regions"), "Any.")
+        bullets(&strings(profile, "regions"), "Any."),
+        bullets(&experience(cv), "Not set.")
     )
 }
 
@@ -240,14 +269,13 @@ fn scan_config(profile: &Value, portals: &Value) -> Option<Value> {
     let mut config = Map::new();
     config.insert(
         "title_filter".to_string(),
-        json!({ "positive": roles, "negative": [] }),
+        json!({ "positive": scan_titles(&roles), "negative": [] }),
     );
     if !regions.is_empty() {
-        let mut allow = regions.clone();
-        if !allow.iter().any(|region| region == "Remote") {
-            allow.push("Remote".to_string());
-        }
-        config.insert("location_filter".to_string(), json!({ "allow": allow }));
+        config.insert(
+            "location_filter".to_string(),
+            scan_location_filter(&regions, &text(profile, "location")),
+        );
     }
     config.insert("tracked_companies".to_string(), json!([]));
     config.insert(
@@ -277,7 +305,8 @@ pub(in crate::api) fn career_ops_files(
         pretty(&career_ops_profile(profile)),
     );
     files.insert("modes/_profile.md".to_string(), profile_notes(profile));
-    files.insert("modes/_brief.md".to_string(), brief(profile));
+    let markdown = main.map(|cv| text(cv, "markdown")).unwrap_or_default();
+    files.insert("modes/_brief.md".to_string(), brief(profile, &markdown));
     match main {
         Some(cv) if !text(cv, "markdown").is_empty() => {
             files.insert("cv.md".to_string(), format!("{}\n", text(cv, "markdown")));
@@ -880,7 +909,7 @@ pub(in crate::api) fn draft_prepare(
         }
     }
     let (saved, missing, _) =
-        make_draft(store, owner, &person, replace, extra).map_err(reply_error)?;
+        make_draft(store, owner, &person, replace, false, extra).map_err(reply_error)?;
     let next = if missing.iter().any(|name| name == "template") {
         Some("The owner has no saved message template. Ask them to save one on the Jobs page, Templates tab.".to_string())
     } else if !missing.is_empty() {
@@ -930,6 +959,19 @@ fn contact_tokens(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn kept_words(store: &Store, owner: &str, person: &Value) -> Vec<String> {
+    let mut words = job_openings::saved_opening(&person["opening"])
+        .map(|opening| job_openings::opening_words(&opening))
+        .unwrap_or_default();
+    if let Some(company) = owned_get(store, "job_companies", owner, &text(person, "companyId")) {
+        let name = spoken_company(&text(&company, "name"));
+        if !name.is_empty() {
+            words.push(name);
+        }
+    }
+    words
+}
+
 pub(in crate::api) fn draft_save(
     store: &Store,
     owner: &str,
@@ -967,6 +1009,9 @@ pub(in crate::api) fn draft_save(
         .any(|token| !known.contains(token))
     {
         return Err("draft_save doesn't add a link or contact the message didn't have. The owner adds those themselves.".to_string());
+    }
+    if job_openings::drops(&body, &before, &kept_words(store, owner, &person)) {
+        return Err("Your text no longer names the company and the job or programme as the message does. To ask this person about another one, call draft_prepare with postingId, programme or role, so Nod remembers it.".to_string());
     }
     let (now, then) = (body.chars().count(), before.chars().count());
     if now * 10 > then * 13 + 400 {
@@ -1135,6 +1180,19 @@ mod tests {
             run(&files, |workspace| sync(&store, "owner", workspace, false)).expect("third sync");
         assert_eq!(removed["removed"], json!(["cv.md"]));
         assert!(!files.borrow().contains_key("shared/career-ops/cv.md"));
+
+        let (written, _) = career_ops_files(
+            &json!({ "targetRoles": ["Cloud Engineer"], "regions": ["Egypt"], "location": "Egypt" }),
+            &json!({}),
+            None,
+        );
+        let portals: Value = serde_json::from_str(&written["portals.yml"]).expect("portals");
+        assert!(
+            portals["location_filter"]["allow"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("Cairo"))
+        );
     }
 
     #[test]
@@ -1275,6 +1333,16 @@ mod tests {
         assert_eq!(saved["draftRevision"], json!(4));
         let kept = store.get("job_people", &person).unwrap();
         assert_eq!(text(&kept, "draftEditedBy"), "nod");
+        let mut asked = kept.clone();
+        asked["opening"] =
+            json!({ "by": "owner", "title": "the role", "programme": "", "track": "" });
+        store.put("job_people", &person, &asked).unwrap();
+        let renamed = draft_save(
+            &store,
+            "owner",
+            &args("Hi Sam, I would love to talk about Acme.", "Shorter.", 4),
+        );
+        assert!(renamed.unwrap_err().contains("no longer names"));
         store
             .put(
                 "job_people",

@@ -1,13 +1,34 @@
 ---
-title: Your Android phone
-description: Use Nod on an Android phone, connected to your own server or to the Nod desktop app.
+title: Your phone
+description: Use Nod on an Android phone or an iPhone, connected to your own server or to the Nod desktop app.
 sidebar:
   order: 9
 ---
 
 You can open Nod on an Android phone. The app connects to one of two places: your own [self-hosted server](/deploy/self-host/), or the Nod desktop app on your computer.
 
-The Android app is a preview and isn't part of a release yet. It works with Android 9 or newer, and it is in English or Arabic, following your phone's language.
+The app works with Android 9 or newer on 64-bit ARM phones, which most phones are. It is in English or Arabic, following your phone's language. There is no iPhone app; [on an iPhone](#on-an-iphone), you add your server to the Home Screen instead.
+
+## Install the app
+
+The app isn't in an app store. From version 0.5.1, a Nod release carries it as `nod-android-arm64.apk`.
+
+1. On your phone, open the [latest release](https://github.com/amr-ahmed-exe/nod/releases/latest) in your browser and download `nod-android-arm64.apk`. Your browser may warn about the file type.
+2. Open the downloaded file. Android says it can't install apps from your browser yet. Open the setting it offers, allow installs from this source, and go back.
+3. Select **Install**. If Play Protect offers to scan the app first, let it.
+4. Open **Nod**. You can now turn that setting off again until the next update.
+
+Google plans to require, on certified Android phones, that an app's developer is registered with it. Nod's app isn't registered. Direct downloads aren't affected yet, and Google says the requirement spreads worldwide in 2027. From then, a phone installs or updates this app only after a one-time setup that includes a day's wait. See [Android developer verification](https://developer.android.com/developer-verification).
+
+### If you used a preview build
+
+A preview build is a separate app, named **Nod** or **Nod preview**. Uninstall it, install the release, and connect again. If it was paired with your computer, select **Remove** next to the old phone in **Settings → Devices**.
+
+### Update the app
+
+Android doesn't update the app by itself. When a newer release carries it, the app says so as it starts, and **Open the download page** takes you to that release in your browser. Download the new APK and open it. Your pairing and sign-in stay. If you select **Open Nod** instead, it doesn't stop on that screen again for that version.
+
+To find this out, the app asks GitHub for the latest release each time it starts. It sends nothing about you or your chats, and GitHub sees your phone's network address.
 
 ## Connect to your server
 
@@ -33,6 +54,18 @@ A server can't reach your computer, so these don't exist there, on the phone or 
 - [Your Chrome browser](/connect/personal-chrome/) and [your ego lite browser](/connect/ego-lite/).
 - [Chat with OpenCode](/connect/models/#chat-with-opencode).
 - [Computer use](/connect/computer-use/).
+
+## On an iPhone
+
+An iPhone can add your own server to its Home Screen and open it full screen, with the same phone screens. This needs a server with [HTTPS](/deploy/self-host/#add-public-https). It doesn't work with the desktop app on a home computer. It hasn't been tried on a real iPhone yet, and there are no notifications yet.
+
+1. In Safari, open your server's address, such as `https://nod.example.com`.
+2. Tap **Share**, then **Add to Home Screen**. If Safari shows **Open as Web App**, leave it on. Tap **Add**.
+3. Open **Nod** from the Home Screen and enter your authentication token. The Home Screen app keeps its own sign-in, apart from Safari's, for up to 30 days.
+
+Links to other sites open outside Nod. Without a connection to your server, nothing is available, because nothing is stored on the phone for offline use.
+
+The same works in Chrome on an Android phone, if you don't want the Android app: open the menu, then tap **Add to Home screen** or **Install and create shortcut**.
 
 ## Connect to your computer
 
@@ -64,6 +97,7 @@ Your computer adds your owner key to each request itself, so the key never goes 
 Your computer refuses these requests from a phone:
 
 - Manage phones, browser helpers and messaging channels.
+- See, make or restore [backups](/deploy/desktop-app/#backups).
 - Add or remove model connections and connected apps, or import skills.
 - Open or change the [Vault](/trust/vault/), save a sign-in, or enter a password or payment details. The phone does show when Nod used a saved sign-in, on the **Usage** page.
 - Open the settings pages for [local files](/connect/local-files/) or computer use.
@@ -78,9 +112,17 @@ Work you start from a paired phone counts as started by you in the desktop app. 
 Turn off **Local file access** in **Settings → Privacy & data** if a phone shouldn't reach them. Turn off the other tools you turned on for your computer in the same way.
 :::
 
+## The screens on your phone
+
+The app opens on your list of chats, with a bar at the bottom for **Chats**, **Artifacts**, **Apps** and **More**. Android's Back closes what is open, then returns to the list. See [On a phone](/use/chat/#on-a-phone).
+
+Settings that only your computer can change show why on the phone. See [What a phone can't do](#what-a-phone-cant-do).
+
 ## What the app can't do yet
 
-Voice, file downloads and notifications don't work in the Android app yet.
+Voice, file downloads and notifications don't work in the Android app yet. Nothing on your phone tells you that a reply or an approval card is waiting, so open the app to check, or connect [Telegram or WhatsApp](/use/channels/).
+
+The app does no work in the background, so you don't need to change battery settings for it. If your phone closes it, open it again and it reconnects.
 
 ## Related resources
 

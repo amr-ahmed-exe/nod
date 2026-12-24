@@ -1,4 +1,4 @@
-use super::text;
+use super::{job_postings, text};
 use crate::db::Store;
 use crate::runtime::outbound::{self, RequestClass, SystemDnsResolver};
 use crate::util::{iso_now, parse_iso, sha256_hex, uuid};
@@ -7,6 +7,8 @@ use std::sync::Mutex;
 
 pub const PAGE_BYTES: usize = 1024 * 1024;
 const MOST_CANDIDATES: usize = 100;
+const DELETED_TWIN_DAYS: i64 = 90;
+pub(super) const DELETED_POSTINGS: &str = "job_deleted_postings";
 const TRACKING: [&str; 33] = [
     "gh_src",
     "fbclid",
@@ -510,7 +512,7 @@ pub fn company_key(name: &str) -> String {
     super::jobs::company_key(name)
 }
 
-fn placeholder_company(name: &str) -> bool {
+pub(super) fn placeholder_company(name: &str) -> bool {
     let folded = fold(name);
     folded.is_empty() || PLACEHOLDER_COMPANIES.contains(&folded.as_str())
 }
@@ -598,50 +600,16 @@ pub fn candidate_from(row: &Value, detail: &str) -> Result<Candidate, String> {
 }
 
 pub fn ensure_company(store: &Store, owner: &str, name: &str) -> Option<String> {
-    let name = clean(name, 160);
-    if placeholder_company(&name) {
-        return None;
-    }
-    let key = company_key(&name);
-    if key.is_empty() {
-        return None;
-    }
-    let existing = store
-        .matching_field("job_companies", "key", std::slice::from_ref(&key))
-        .into_iter()
-        .find(|company| {
-            company
-                .get("owner")
-                .and_then(Value::as_str)
-                .is_none_or(|value| value.is_empty() || value == owner)
-        });
-    if let Some(company) = existing {
-        return Some(text(&company, "id"));
-    }
-    let id = uuid();
-    let now = iso_now();
-    store
-        .put(
-            "job_companies",
-            &id,
-            &json!({
-                "id": id,
-                "owner": owner,
-                "name": name,
-                "key": key,
-                "status": "auto",
-                "linkedinSlug": "",
-                "careersUrl": Value::Null,
-                "revision": 0,
-                "createdAt": now,
-                "updatedAt": now
-            }),
-        )
-        .ok()?;
-    Some(id)
+    super::job_companies::join(store, owner, name, None)
 }
 
-fn link_id(owner: &str, url_key: &str) -> String {
+pub(super) fn import_guard() -> std::sync::MutexGuard<'static, ()> {
+    IMPORT_GUARD
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub(super) fn link_id(owner: &str, url_key: &str) -> String {
     sha256_hex(format!("{owner}\n{url_key}").as_bytes())
         .chars()
         .take(40)
@@ -654,6 +622,8 @@ pub struct ImportReport {
     pub known: usize,
     pub merged: usize,
     pub skipped: usize,
+    pub again: usize,
+    pub deleted: usize,
     pub problems: Vec<String>,
     pub created: Vec<Value>,
 }
@@ -668,6 +638,15 @@ impl ImportReport {
             "skipped": self.skipped,
             "postings": self.created.iter().take(shown).cloned().collect::<Vec<Value>>()
         });
+        if self.again > 0 {
+            value["checkAgain"] = json!(format!(
+                "Nod can now read what {} earlier postings ask for, so they need a new short check: jobs list {{scored:'none'}}.",
+                self.again
+            ));
+        }
+        if self.deleted > 0 {
+            value["deletedByOwner"] = json!(self.deleted);
+        }
         if !self.problems.is_empty() {
             value["problems"] = json!(self.problems);
         }
@@ -688,15 +667,26 @@ pub fn import_rows(
     detail: &str,
     rows: &[Value],
 ) -> ImportReport {
-    let _guard = IMPORT_GUARD
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    import_links(store, owner, kind, detail, rows, true)
+}
+
+pub(super) fn import_links(
+    store: &Store,
+    owner: &str,
+    kind: &str,
+    detail: &str,
+    rows: &[Value],
+    confirmed: bool,
+) -> ImportReport {
+    let _guard = import_guard();
     let mut report = ImportReport {
         read: rows.len(),
         new: 0,
         known: 0,
         merged: 0,
         skipped: 0,
+        again: 0,
+        deleted: 0,
         problems: Vec::new(),
         created: Vec::new(),
     };
@@ -722,32 +712,55 @@ pub fn import_rows(
         let link = link_id(owner, &row.url_key);
         if let Some(mut known) = store.get("job_posting_links", &link) {
             known["lastSeenAt"] = json!(now);
+            if confirmed {
+                known["unconfirmed"] = Value::Null;
+            }
             let _ = store.put("job_posting_links", &link, &known);
             if let Some(mut posting) = store.get("job_postings", &text(&known, "postingId")) {
                 posting["lastSeenAt"] = json!(now);
+                if job_postings::learned(&mut posting, &row.excerpt) == Some(true) {
+                    report.again += 1;
+                }
                 let _ = store.put("job_postings", &text(&posting, "id"), &posting);
             }
             report.known += 1;
             continue;
         }
         let print = fingerprint(&row.company, &row.title, &row.location);
+        let applied_since =
+            crate::util::iso(crate::util::now() - chrono::Duration::days(DELETED_TWIN_DAYS));
+        if deleted_by_owner(store, owner, &link, print.as_deref(), &applied_since) {
+            report.known += 1;
+            report.deleted += 1;
+            continue;
+        }
+        let applied = |posting: &Value| text(posting, "status") == "applied";
         let twin = print.as_ref().and_then(|value| {
             store
                 .matching_field("job_postings", "fingerprint", std::slice::from_ref(value))
                 .into_iter()
-                .find(|posting| {
+                .filter(|posting| {
                     posting
                         .get("owner")
                         .and_then(Value::as_str)
                         .is_none_or(|stored| stored == owner)
-                        && !posting
-                            .get("sources")
-                            .and_then(Value::as_array)
-                            .is_some_and(|sources| {
-                                sources.iter().any(|source| {
-                                    text(source, "kind") == kind && text(source, "detail") == detail
-                                })
-                            })
+                        && (applied(posting) && text(posting, "appliedAt") > applied_since
+                            || !posting
+                                .get("sources")
+                                .and_then(Value::as_array)
+                                .is_some_and(|sources| {
+                                    sources.iter().any(|source| {
+                                        text(source, "kind") == kind
+                                            && text(source, "detail") == detail
+                                    })
+                                }))
+                })
+                .min_by_key(|posting| {
+                    (
+                        !applied(posting),
+                        text(posting, "firstSeenAt"),
+                        text(posting, "id"),
+                    )
                 })
         });
         let id = match twin {
@@ -831,11 +844,35 @@ pub fn import_rows(
                 "source": kind,
                 "detail": row.detail,
                 "url": row.url,
+                "unconfirmed": (!confirmed).then_some(true),
                 "lastSeenAt": now
             }),
         );
     }
     report
+}
+
+fn deleted_by_owner(
+    store: &Store,
+    owner: &str,
+    link: &str,
+    print: Option<&str>,
+    since: &str,
+) -> bool {
+    if store.exists(DELETED_POSTINGS, link) {
+        return true;
+    }
+    let Some(print) = print else {
+        return false;
+    };
+    let same = |collection| {
+        store
+            .matching_field(collection, "fingerprint", &[print.to_string()])
+            .into_iter()
+            .filter(|doc| doc["owner"].as_str().is_none_or(|stored| stored == owner))
+    };
+    same(DELETED_POSTINGS).any(|doc| text(&doc, "deletedAt").as_str() > since)
+        && same("job_postings").next().is_none()
 }
 
 fn push_source(posting: &mut Value, kind: &str, detail: &str, url: &str) {

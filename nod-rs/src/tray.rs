@@ -5,6 +5,7 @@ pub enum TrayAction {
     CheckForUpdates,
     RestartToUpdate,
     Quit,
+    Close,
 }
 
 #[cfg(windows)]
@@ -40,7 +41,8 @@ mod platform {
 
     const IDM_OPEN: usize = 1001;
     const IDM_UPDATE: usize = 1002;
-    const IDM_QUIT: usize = 1003;
+    const IDM_CLOSE: usize = 1003;
+    const IDM_QUIT: usize = 1004;
 
     type TrayCallback = Arc<dyn Fn(TrayAction) + Send + Sync>;
 
@@ -122,6 +124,7 @@ mod platform {
                             }
                         }
                         IDM_QUIT => (shared.callback)(TrayAction::Quit),
+                        IDM_CLOSE => (shared.callback)(TrayAction::Close),
                         _ => {}
                     }
                 }
@@ -242,7 +245,7 @@ mod platform {
         let class = wide("NodTrayMessageWindow");
         let title = wide("Nod Tray");
         let hwnd = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
-        !hwnd.is_null() && unsafe { PostMessageW(hwnd, WM_COMMAND, IDM_QUIT, 0) != 0 }
+        !hwnd.is_null() && unsafe { PostMessageW(hwnd, WM_COMMAND, IDM_CLOSE, 0) != 0 }
     }
 
     pub fn request_show() -> bool {

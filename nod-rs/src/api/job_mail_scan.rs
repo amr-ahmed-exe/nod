@@ -1,3 +1,4 @@
+use super::job_accepts::{self, same_start};
 use super::job_sources::{clean, fold, host_of, job_url_key, site_of};
 use super::locale::Lang;
 use super::{owner_language, text};
@@ -9,6 +10,8 @@ use std::collections::BTreeSet;
 pub const MOST_EMAILS: usize = 200;
 pub const MOST_LABELS: usize = 20;
 const MAX_LINKS: usize = 500;
+const MOST_PROFILE_LINKS: usize = 20;
+const MOST_ACCEPTS_AGAIN: usize = 20;
 const LOOK_BACK_MS: i64 = 14 * 86_400_000;
 const FIRST_LOOK_BACK_MS: i64 = 2 * 86_400_000;
 const OVERLAP_MS: i64 = 3_600_000;
@@ -718,6 +721,7 @@ pub struct Eligible {
     pub id: String,
     pub name: String,
     pub key: String,
+    pub aliases: Vec<String>,
     pub domains: Vec<String>,
     pub boards: BTreeSet<String>,
     pub postings: Vec<EligiblePosting>,
@@ -773,16 +777,36 @@ pub fn eligible(store: &Store, owner: &str) -> Vec<Eligible> {
             continue;
         }
         let key = text(&company, "key");
-        let mut urls: Vec<String> = Vec::new();
-        let careers = text(&company, "careersUrl");
-        if !careers.is_empty() {
-            urls.push(careers);
+        let mut urls: Vec<String> = vec![text(&company, "careersUrl")];
+        if let Some(origins) = company.get("applyOrigins").and_then(Value::as_array) {
+            urls.extend(
+                origins
+                    .iter()
+                    .filter_map(|origin| origin.as_str().map(str::to_string)),
+            );
         }
-        urls.extend(mine.iter().map(|posting| text(posting, "url")));
+        let linked: Vec<(&Value, Vec<Value>)> = mine
+            .iter()
+            .map(|posting| {
+                let links =
+                    store.matching_field("job_posting_links", "postingId", &[text(posting, "id")]);
+                (*posting, links)
+            })
+            .collect();
+        urls.extend(
+            linked
+                .iter()
+                .flat_map(|(_, links)| links)
+                .filter(|link| text(link, "source") != "email" && link["unconfirmed"] != true)
+                .map(|link| text(link, "url")),
+        );
+        let aliases = super::job_companies::alias_keys(&company);
         let mut domains: Vec<String> = Vec::new();
         let mut boards = BTreeSet::new();
         for url in urls.iter().filter(|url| !url.is_empty()) {
-            if let Some(domain) = careers_domain(url, &key)
+            if let Some(domain) = std::iter::once(&key)
+                .chain(&aliases)
+                .find_map(|key| careers_domain(url, key))
                 && !domains.contains(&domain)
             {
                 domains.push(domain);
@@ -795,18 +819,14 @@ pub fn eligible(store: &Store, owner: &str) -> Vec<Eligible> {
             id,
             name: text(&company, "name"),
             key,
+            aliases,
             domains,
             boards,
-            postings: mine
+            postings: linked
                 .iter()
-                .map(|posting| {
+                .map(|(posting, links)| {
                     let mut keys = vec![text(posting, "urlKey")];
-                    let extra = store.matching_field(
-                        "job_posting_links",
-                        "postingId",
-                        &[text(posting, "id")],
-                    );
-                    keys.extend(extra.iter().map(|link| text(link, "urlKey")));
+                    keys.extend(links.iter().map(|link| text(link, "urlKey")));
                     EligiblePosting {
                         id: text(posting, "id"),
                         title: text(posting, "title"),
@@ -856,7 +876,9 @@ pub fn employer_of<'a>(mail: &Mail, companies: &'a [Eligible]) -> Employer<'a> {
             .find(|posting| posting.keys.iter().any(|key| keys.contains(key)))
     };
     let named = |company: &Eligible| {
-        company.key.len() >= 3 && words.contains(&format!(" {} ", company.key))
+        std::iter::once(&company.key)
+            .chain(&company.aliases)
+            .any(|key| key.len() >= 3 && words.contains(&format!(" {key} ")))
     };
     let titled = |company: &Eligible| {
         company.postings.iter().any(|posting| {
@@ -1060,18 +1082,63 @@ enum Match {
     Unmatched,
 }
 
-fn person_for(store: &Store, owner: &str, mail: &Mail, name: &str, open: &[&str]) -> Match {
-    let (slugs, members) = profile_keys(&mail.links);
+fn own_profiles(store: &Store) -> BTreeSet<String> {
+    let urls: Vec<String> = super::jobs::profile_state(store)
+        .pointer("/profile/links")
+        .and_then(Value::as_array)
+        .map(|links| links.iter().map(|link| text(link, "url")).collect())
+        .unwrap_or_default();
+    profile_keys(&urls).0
+}
+
+fn profile_links(links: &[String]) -> Vec<String> {
+    links
+        .iter()
+        .filter(|link| {
+            let (slugs, members) = profile_keys(std::slice::from_ref(link));
+            !slugs.is_empty() || !members.is_empty()
+        })
+        .take(MOST_PROFILE_LINKS)
+        .cloned()
+        .collect()
+}
+
+fn subject_keys(links: &[String], own: &BTreeSet<String>) -> (BTreeSet<String>, Option<String>) {
+    links
+        .iter()
+        .map(|link| profile_keys(std::slice::from_ref(link)))
+        .find(|(slugs, members)| {
+            slugs.len() + members.len() > 0 && !slugs.iter().any(|slug| own.contains(slug))
+        })
+        .map(|(slugs, members)| {
+            let sender = slugs.iter().chain(members.iter()).next().cloned();
+            (slugs.into_iter().chain(members).collect(), sender)
+        })
+        .unwrap_or_default()
+}
+
+fn person_for(
+    store: &Store,
+    owner: &str,
+    links: &[String],
+    name: &str,
+    open: &[&str],
+    accept: bool,
+) -> Match {
+    let (slugs, members) = profile_keys(links);
+    let own = own_profiles(store);
+    let (subject, sender) = subject_keys(links, &own);
+    let stranger = slugs.iter().any(|slug| !own.contains(slug));
     let key = fold(name);
     let everyone = people_of(store, owner);
+    let profile_of = |person: &Value| text(person, "profileKey");
     let linked: Vec<Value> = everyone
         .iter()
         .filter(|person| {
-            let profile = text(person, "profileKey").to_lowercase();
             let urn = text(person, "memberUrn");
-            slugs.contains(&profile)
+            slugs.contains(&profile_of(person).to_lowercase())
                 || members.contains(&urn)
-                || members.contains(&text(person, "profileKey"))
+                || members.contains(&profile_of(person))
         })
         .cloned()
         .collect();
@@ -1082,6 +1149,27 @@ fn person_for(store: &Store, owner: &str, mail: &Mail, name: &str, open: &[&str]
             Match::Ambiguous(linked)
         };
     }
+    let full = key.contains(' ');
+    let whole = |person: &Value| fold(&text(person, "name")) == key;
+    let keyed = |person: &Value| profile_of(person).starts_with("ACoAA");
+    let is_subject = |person: &Value| {
+        let urn = text(person, "memberUrn");
+        subject.contains(&profile_of(person))
+            || subject.contains(&profile_of(person).to_lowercase())
+            || (!urn.is_empty() && subject.contains(&urn))
+    };
+    let could = |person: &Value| {
+        same_start(&text(person, "name"), &key)
+            && (!accept
+                || is_subject(person)
+                || sender.as_ref().is_none_or(|sender| {
+                    if sender.starts_with("ACoAA") {
+                        text(person, "memberUrn").is_empty() && !keyed(person)
+                    } else {
+                        keyed(person)
+                    }
+                }))
+    };
     let pick = |person: &Value, by: &'static str| {
         if open.contains(&text(person, "status").as_str()) {
             Match::Matched(person.clone(), by)
@@ -1089,32 +1177,53 @@ fn person_for(store: &Store, owner: &str, mail: &Mail, name: &str, open: &[&str]
             Match::Already(person.clone())
         }
     };
-    let found: Vec<&Value> = linked
+    let exact: Vec<&Value> = linked
         .iter()
-        .filter(|person| fold(&text(person, "name")) == key)
+        .filter(|person| full && whole(person))
         .collect();
+    let found = if exact.is_empty() {
+        linked
+            .iter()
+            .filter(|person| is_subject(person) && same_start(&text(person, "name"), &key))
+            .collect()
+    } else {
+        exact
+    };
     if found.len() == 1 {
-        let person = found[0];
-        let by = if slugs.contains(&text(person, "profileKey").to_lowercase()) {
+        let by = if slugs.contains(&profile_of(found[0]).to_lowercase()) {
             "slug"
         } else {
             "member id"
         };
-        return pick(person, by);
+        return pick(found[0], by);
     }
     if found.len() > 1 {
         return Match::Ambiguous(found.into_iter().cloned().collect());
     }
+    let is_open = |person: &&Value| open.contains(&text(person, "status").as_str());
     let named: Vec<&Value> = everyone
         .iter()
-        .filter(|person| open.contains(&text(person, "status").as_str()))
-        .filter(|person| fold(&text(person, "name")) == key)
+        .filter(is_open)
+        .filter(|person| could(person))
         .collect();
-    if named.len() == 1 {
-        return pick(named[0], "name");
+    let same: Vec<&Value> = named
+        .iter()
+        .copied()
+        .filter(|person| whole(person))
+        .collect();
+    if same.len() == 1 && full && (!accept || keyed(same[0]) || !stranger) {
+        return pick(same[0], "name");
     }
-    if named.len() > 1 {
-        return Match::Ambiguous(named.into_iter().cloned().collect());
+    let possible = if accept { named } else { same };
+    if !possible.is_empty() {
+        return Match::Ambiguous(possible.into_iter().cloned().collect());
+    }
+    if let Some(past) = everyone
+        .iter()
+        .filter(|person| !is_open(person))
+        .find(|person| could(person) && whole(person))
+    {
+        return Match::Already(past.clone());
     }
     let nameless: Vec<Value> = linked
         .iter()
@@ -1125,6 +1234,27 @@ fn person_for(store: &Store, owner: &str, mail: &Mail, name: &str, open: &[&str]
         return Match::Ambiguous(nameless);
     }
     Match::Unmatched
+}
+
+pub fn settle_accept(store: &Store, owner: &str, event: &str, by: &str, person: &Value, at: &str) {
+    set_person_status(store, owner, person, "accepted", at);
+    let Some(mut recorded) = store.get("job_events", event) else {
+        return;
+    };
+    recorded["kind"] = json!("mail_accept");
+    recorded["detail"] = json!(by);
+    recorded["personId"] = json!(text(person, "id"));
+    if let Err(error) = store.put("job_events", event, &recorded) {
+        eprintln!("Could not record the accept: {error}");
+    }
+}
+
+fn accepted_notice(lang: Lang, person: &Value, company: &str, by: &str) -> (String, Value) {
+    let name = text(person, "name");
+    let notice = lang.say("jobmail.accepted", &[("who", &who(lang, &name, company))]);
+    let entry =
+        json!({ "personId": text(person, "id"), "name": name, "company": company, "by": by });
+    (notice, entry)
 }
 
 pub fn set_person_status(store: &Store, owner: &str, person: &Value, status: &str, at: &str) {
@@ -1240,6 +1370,21 @@ pub fn scan(
         ));
     }
     let companies = eligible(store, owner);
+    job_accepts::drop_old_accepts(store, owner);
+    let invited: Vec<Value> = people_of(store, owner)
+        .into_iter()
+        .filter(|person| text(person, "status") == "invited")
+        .collect();
+    let again: Vec<Value> = job_accepts::waiting(store, owner)
+        .into_iter()
+        .filter(|accept| {
+            let key = fold(&text(accept, "name"));
+            invited
+                .iter()
+                .any(|person| same_start(&text(person, "name"), &key))
+        })
+        .take(MOST_ACCEPTS_AGAIN)
+        .collect();
     let addressed = |mail: &Mail| {
         mail.recipients
             .iter()
@@ -1315,7 +1460,7 @@ pub fn scan(
                 &["invited", "accepted", "asked"]
             };
             let kind = if is_accept { "accept" } else { "reply" };
-            match person_for(store, owner, mail, &name, open) {
+            match person_for(store, owner, &mail.links, &name, open, is_accept) {
                 Match::Unmatched if !is_accept => {
                     claim(
                         store,
@@ -1332,7 +1477,17 @@ pub fn scan(
                         Match::Ambiguous(people) => ("ambiguous", people),
                         _ => ("unmatched", Vec::new()),
                     };
-                    claim(store, owner, mail, &format!("mail_{problem}"), kind, &[]);
+                    if claim(store, owner, mail, &format!("mail_{problem}"), kind, &[]) && is_accept
+                    {
+                        job_accepts::keep_accept(
+                            store,
+                            owner,
+                            &event_id(owner, &mail.id),
+                            &name,
+                            &mail.date,
+                            &profile_links(&mail.links),
+                        );
+                    }
                     to_ask.push(json!({
                         "kind": kind,
                         "problem": problem,
@@ -1361,16 +1516,9 @@ pub fn scan(
                     if is_accept {
                         claim(store, owner, mail, "mail_accept", by, &[("personId", &id)]);
                         set_person_status(store, owner, &person, "accepted", &mail.date);
-                        notices.push(lang.say(
-                            "jobmail.accepted",
-                            &[("who", &who(lang, &text(&person, "name"), &company))],
-                        ));
-                        accepted.push(json!({
-                            "personId": id,
-                            "name": text(&person, "name"),
-                            "company": company,
-                            "by": by
-                        }));
+                        let (notice, entry) = accepted_notice(lang, &person, &company, by);
+                        notices.push(notice);
+                        accepted.push(entry);
                     } else {
                         claim(
                             store,
@@ -1518,6 +1666,42 @@ pub fn scan(
         );
         employer_replies.push(entry);
     }
+    for accept in &again {
+        let links: Vec<String> = accept["links"]
+            .as_array()
+            .map(|links| {
+                links
+                    .iter()
+                    .filter_map(|link| link.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let found = person_for(
+            store,
+            owner,
+            &links,
+            &text(accept, "name"),
+            &["invited"],
+            true,
+        );
+        let Match::Matched(person, by) = found else {
+            continue;
+        };
+        if !job_accepts::take_accept(store, &text(accept, "id")) {
+            continue;
+        }
+        settle_accept(
+            store,
+            owner,
+            &text(accept, "id"),
+            by,
+            &person,
+            &text(accept, "at"),
+        );
+        let (notice, entry) = accepted_notice(lang, &person, &company_name(store, &person), by);
+        notices.push(notice);
+        accepted.push(entry);
+    }
     counts.insert("accepted".to_string(), json!(accepted.len()));
     counts.insert("personReplies".to_string(), json!(person_replies.len()));
     counts.insert("employerReplies".to_string(), json!(employer_replies.len()));
@@ -1592,7 +1776,7 @@ pub fn scan(
     let asking = if to_ask.is_empty() {
         ""
     } else {
-        "Ask the owner in one short message who each toAsk entry is, by its name and date, and save their answer with person_update. "
+        "Ask the owner in one short message who each toAsk entry is, by its name and date, and save their answer with person_update. Accepts also wait on the Sources tab of the Jobs page, where the owner can pick the person or dismiss one. "
     };
     let quiet = if asking.is_empty() && reasons.is_empty() {
         " Nothing needs the owner: send nothing."
@@ -1630,6 +1814,7 @@ fn stamp_outcome(store: &Store, collection: &str, id: &str, outcome: &str, at: &
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::iso;
     use std::cell::Cell;
 
     const ACCOUNT: &str = "me@gmail.com";
@@ -1749,6 +1934,222 @@ mod tests {
         assert_eq!(again.result["counts"]["accepted"], json!(0));
         assert!(again.notices.is_empty());
         assert_eq!(again.result["counts"]["seenBefore"], json!(3));
+    }
+
+    fn linkedin_mail(id: &str, sender: &str, subject: &str, links: &[&str]) -> Value {
+        let body = links
+            .iter()
+            .map(|slug| format!("https://www.linkedin.com/comm/in/{slug}?trk=synthetic"))
+            .collect::<Vec<String>>()
+            .join("\n");
+        let mut mail = message(
+            id,
+            &format!("LinkedIn <{sender}@linkedin.com>"),
+            subject,
+            &body,
+            Some("linkedin.com"),
+        );
+        mail["messageTimestamp"] = json!(iso(chrono::Utc::now() - chrono::Duration::minutes(1)));
+        mail
+    }
+
+    fn accept_mail(id: &str, name: &str, links: &[&str]) -> Value {
+        linkedin_mail(
+            id,
+            "invitations",
+            &format!("{name} accepted your invitation"),
+            links,
+        )
+    }
+
+    fn scan_mail(store: &Store, messages: &[Value]) -> Value {
+        let reader = |_: &str, _: usize| Ok(messages.to_vec());
+        scan(store, "owner", &state(), ACCOUNT, &reader, &never)
+            .expect("scan")
+            .result
+    }
+
+    fn status_of(store: &Store, id: &str) -> String {
+        text(&store.get("job_people", id).unwrap(), "status")
+    }
+
+    fn waiting_names(store: &Store) -> Vec<String> {
+        let mut names: Vec<String> = job_accepts::waiting(store, "owner")
+            .iter()
+            .map(|accept| text(accept, "name"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_first_name_accept_matches_by_its_profile_link_and_a_waiting_one_is_tried_again() {
+        let store = Store::open_in_memory().expect("store");
+        company(&store, "c1", "Acme", "acme");
+        person(&store, "ada", "Ada Example", "ada-z", "invited", "c1");
+        person(&store, "kim", "Kim Example", "kim-z", "invited", "c1");
+        person(&store, "lee", "Lee Example", "lee-z", "invited", "c1");
+        let first = scan_mail(
+            &store,
+            &[
+                accept_mail("m1", "Ada", &["ada-z"]),
+                accept_mail("m2", "Kim", &[]),
+                accept_mail("m3", "Lee", &["another-lee"]),
+            ],
+        );
+        assert_eq!(first["counts"]["accepted"], json!(1));
+        assert_eq!(first["counts"]["toAsk"], json!(2));
+        assert_eq!(status_of(&store, "ada"), "accepted");
+        assert_eq!(status_of(&store, "kim"), "invited");
+        assert_eq!(status_of(&store, "lee"), "invited");
+        assert_eq!(waiting_names(&store), ["Kim", "Lee"]);
+        person(
+            &store,
+            "second",
+            "Lee Second",
+            "another-lee",
+            "invited",
+            "c1",
+        );
+        let later = scan_mail(&store, &[]);
+        assert_eq!(later["counts"]["accepted"], json!(1));
+        assert_eq!(status_of(&store, "second"), "accepted");
+        assert_eq!(status_of(&store, "lee"), "invited");
+        assert_eq!(waiting_names(&store), ["Kim"]);
+        let event = store.get("job_events", &event_id("owner", "m3")).unwrap();
+        assert_eq!(event["kind"], json!("mail_accept"));
+        assert_eq!(event["personId"], json!("second"));
+    }
+
+    #[test]
+    fn an_accept_whose_profile_link_is_someone_elses_waits_instead_of_matching_by_name() {
+        let store = Store::open_in_memory().expect("store");
+        company(&store, "c1", "Acme", "acme");
+        store.set_setting(
+            "job_profile",
+            &json!({ "profile": { "links": [{ "label": "LinkedIn", "url": "https://www.linkedin.com/in/sam-owner/" }] } }),
+        );
+        let cases: [(&str, &[&str], &str); 7] = [
+            ("stranger", &["someone-else"], "invited"),
+            ("mine", &["someone-else", "sam-owner"], "invited"),
+            ("only-me", &["sam-owner"], "accepted"),
+            ("nobody", &[], "accepted"),
+            ("member", &["ACoAASyntheticMemberWWWW01"], "accepted"),
+            ("several", &["someone-else", "one-more"], "invited"),
+            ("them", &["them-w"], "accepted"),
+        ];
+        let mut messages = Vec::new();
+        for (name, links, _) in &cases {
+            let full = format!("Synthetic {name}-w");
+            person(&store, name, &full, &format!("{name}-w"), "invited", "c1");
+            messages.push(accept_mail(name, &full, links));
+        }
+        person(
+            &store,
+            "keyed",
+            "Keyed Example",
+            "ACoAASyntheticMemberWWWW02",
+            "invited",
+            "c1",
+        );
+        messages.push(accept_mail("keyed", "Keyed Example", &["keyed-example"]));
+        person(&store, "known", "Known Example", "known-w", "invited", "c1");
+        let mut known = store.get("job_people", "known").unwrap();
+        known["memberUrn"] = json!("ACoAASyntheticMemberWWWW03");
+        store.put("job_people", "known", &known).unwrap();
+        messages.push(accept_mail(
+            "known",
+            "Known Example",
+            &["ACoAASyntheticMemberWWWW04"],
+        ));
+        person(&store, "full", "Full Example", "full-w", "invited", "c1");
+        messages.push(accept_mail("full", "Full", &["a-stranger", "full-w"]));
+        scan_mail(&store, &messages);
+        for (name, _, status) in &cases {
+            assert_eq!(status_of(&store, name), *status, "{name}");
+        }
+        assert_eq!(status_of(&store, "keyed"), "accepted");
+        assert_eq!(status_of(&store, "known"), "invited");
+        assert_eq!(status_of(&store, "full"), "invited");
+        assert_eq!(
+            waiting_names(&store),
+            [
+                "Full",
+                "Known Example",
+                "Synthetic mine-w",
+                "Synthetic several-w",
+                "Synthetic stranger-w"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_first_name_message_from_a_stranger_changes_nothing() {
+        let store = Store::open_in_memory().expect("store");
+        company(&store, "c1", "Acme", "acme");
+        person(&store, "kim", "Kim Example", "kim-z", "invited", "c1");
+        let result = scan_mail(
+            &store,
+            &[linkedin_mail(
+                "m1",
+                "messages-noreply",
+                "Kim just messaged you",
+                &["kim-stranger"],
+            )],
+        );
+        assert_eq!(result["counts"]["ignored"], json!(1));
+        assert_eq!(result["counts"]["toAsk"], json!(0));
+        assert_eq!(status_of(&store, "kim"), "invited");
+        assert!(job_accepts::waiting(&store, "owner").is_empty());
+    }
+
+    #[test]
+    fn a_company_gets_no_reply_address_from_a_job_alert_email() {
+        let store = Store::open_in_memory().expect("store");
+        company(&store, "c1", "Acme", "acme");
+        let alert = |source: &str, url: &str| {
+            json!({
+                "url": url, "title": "Data Engineer", "company": "Acme",
+                "location": "Remote", "detail": source
+            })
+        };
+        let import = |source: &str, url: &str| {
+            super::super::job_sources::import_rows(
+                &store,
+                "owner",
+                source,
+                source,
+                &[alert(source, url)],
+            )
+        };
+        assert_eq!(import("web", "https://jobs.example.test/openings/1").new, 1);
+        assert_eq!(
+            import("email", "https://acme-careers.test/jobs/12345-engineer").merged,
+            1
+        );
+        let mut posting = store.all("job_postings").remove(0);
+        posting["status"] = json!("applied");
+        store
+            .put("job_postings", &text(&posting, "id"), &posting)
+            .unwrap();
+        let domains = || eligible(&store, "owner").remove(0).domains;
+        assert!(domains().is_empty(), "{:?}", domains());
+        let scheduled = |url: &str| {
+            super::super::job_sources::import_links(
+                &store,
+                "owner",
+                "web",
+                "web",
+                &[alert("web", url)],
+                false,
+            )
+        };
+        scheduled("https://acme-jobs.test/jobs/777-engineer");
+        assert!(domains().is_empty(), "{:?}", domains());
+        let mut approved = store.get("job_companies", "c1").unwrap();
+        approved["applyOrigins"] = json!(["https://acme-careers.test"]);
+        store.put("job_companies", "c1", &approved).unwrap();
+        assert_eq!(domains(), ["acme-careers.test"]);
     }
 
     #[test]

@@ -317,6 +317,77 @@ mod tests {
         }
     }
 
+    const REFUSED_TO_PHONES: [(&str, &str); 29] = [
+        ("GET", "/api/devices"),
+        ("GET", "/api/backups"),
+        ("POST", "/api/backups"),
+        ("POST", "/api/backups/restore"),
+        ("PATCH", "/api/devices"),
+        ("POST", "/api/devices/pairing"),
+        ("POST", "/api/helper-pairing/start"),
+        ("GET", "/api/helper/profile"),
+        ("POST", "/api/jobs/helper/pairing"),
+        ("POST", "/api/channel-settings/telegram/pairing"),
+        ("GET", "/api/channel-settings/whatsapp/pairing"),
+        ("POST", "/api/models/keys"),
+        ("POST", "/api/models/endpoints"),
+        ("POST", "/api/models/opencode"),
+        ("POST", "/api/models/oauth"),
+        ("DELETE", "/api/models/connections/one"),
+        ("POST", "/api/apps/connect"),
+        ("POST", "/api/apps/mcp"),
+        ("POST", "/api/memory/added-skills"),
+        ("GET", "/api/vault"),
+        ("POST", "/api/browser-handoff/save-login"),
+        ("POST", "/api/credential-requests/one"),
+        ("POST", "/api/payment-requests/one"),
+        ("GET", "/api/local-files"),
+        ("GET", "/api/computer-use"),
+        ("PATCH", "/api/chrome-browser"),
+        ("POST", "/api/chrome-browser/connect"),
+        ("PATCH", "/api/ego-browser"),
+        ("PATCH", "/api/cli-tools"),
+    ];
+
+    struct PhoneBrowser {
+        device: Arc<Device>,
+        base: String,
+        cookie: String,
+    }
+
+    impl PhoneBrowser {
+        fn enter(device: Arc<Device>) -> Self {
+            let entry = ureq::get(&device.address()).call().unwrap();
+            let cookie = entry
+                .header("set-cookie")
+                .and_then(|header| header.split(';').next())
+                .unwrap()
+                .to_string();
+            Self {
+                base: format!("http://127.0.0.1:{}", device.port()),
+                device,
+                cookie,
+            }
+        }
+
+        fn call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, String) {
+            call(
+                method,
+                &format!("{}{path}", self.base),
+                ("cookie", &self.cookie),
+                body,
+            )
+        }
+
+        fn answers(&self) -> bool {
+            ureq::get(&format!("{}/api/session", self.base))
+                .set("cookie", &self.cookie)
+                .timeout(Duration::from_secs(5))
+                .call()
+                .is_ok()
+        }
+    }
+
     #[test]
     fn a_phone_pairs_once_reaches_nod_within_limits_and_is_cut_off_when_removed() {
         let store = Arc::new(Store::open_in_memory().unwrap());
@@ -334,9 +405,12 @@ mod tests {
         );
         assert!(!phone.is_on());
 
-        let (status, body) = computer("PATCH", "/api/devices", Some(json!({ "enabled": true })));
-        assert_eq!(status, 200, "{body}");
-        assert!(phone.is_on());
+        let switch = |on: bool| {
+            let (status, body) = computer("PATCH", "/api/devices", Some(json!({ "enabled": on })));
+            assert_eq!(status, 200, "{body}");
+            assert_eq!(phone.is_on(), on);
+        };
+        switch(true);
         let (status, body) = computer(
             "POST",
             "/api/devices/pairing",
@@ -349,104 +423,93 @@ mod tests {
             ..PairingCode::parse(made["code"].as_str().unwrap()).unwrap()
         };
 
+        let folder = std::env::temp_dir().join(format!("nod-phone-{}", crate::util::uuid()));
+        let key_file = folder.join("device.key");
+        let computer_file = folder.join("computer.json");
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .unwrap();
-        let (device, second) = runtime.block_on(async {
-            let endpoint = nod_link::local_endpoint(SecretKey::generate())
-                .await
-                .unwrap();
+        let start_app = |connection| {
+            runtime.block_on(async {
+                let key = nod_link::load_key(&key_file).unwrap();
+                let endpoint = nod_link::local_endpoint(key).await.unwrap();
+                let saved = Computer::load(&computer_file).unwrap().unwrap();
+                Device::open(endpoint, saved, connection, "app://home".to_string(), None)
+                    .await
+                    .unwrap()
+            })
+        };
+        let (connection, second) = runtime.block_on(async {
+            let key = nod_link::load_key(&key_file).unwrap();
+            let endpoint = nod_link::local_endpoint(key).await.unwrap();
             let (_, connection) = Device::pair(&endpoint, &code).await.unwrap();
-            let device = Device::open(
-                endpoint,
-                Computer {
-                    address: code.computer.clone(),
-                },
-                Some(connection),
-                "app://home".to_string(),
-                None,
-            )
-            .await
-            .unwrap();
             let other = nod_link::local_endpoint(SecretKey::generate())
                 .await
                 .unwrap();
-            (device, Device::pair(&other, &code).await)
+            (connection, Device::pair(&other, &code).await)
         });
         assert!(second.unwrap_err().is_refused());
-
-        let entry = ureq::get(&device.address()).call().unwrap();
-        let cookie = entry
-            .header("set-cookie")
-            .and_then(|header| header.split(';').next())
-            .unwrap()
-            .to_string();
-        let base = format!("http://127.0.0.1:{}", device.port());
-        let from_phone = |method: &str, path: &str, body: Option<Value>| {
-            call(method, &format!("{base}{path}"), ("cookie", &cookie), body)
+        let save = || {
+            let address = phone.address().unwrap();
+            Computer { address }.save(&computer_file).unwrap();
         };
-        let (status, session) = from_phone("GET", "/api/session", None);
+        save();
+        let first = PhoneBrowser::enter(start_app(Some(connection)));
+        let (status, session) = first.call("GET", "/api/session", None);
         assert_eq!(status, 200, "{session}");
         assert!(!session.contains(&server.auth_token));
-        assert_eq!(from_phone("GET", "/api/vault/activity", None).0, 200);
-        for (method, path, body) in [
-            ("GET", "/api/vault", None),
-            ("GET", "/api/devices", None),
-            ("POST", "/api/devices/pairing", Some(json!({}))),
-            ("PATCH", "/api/devices", Some(json!({ "enabled": false }))),
-            (
-                "PATCH",
-                "/api/preferences",
-                Some(json!({ "localFilesEnabled": true })),
-            ),
-            (
-                "PATCH",
-                "/api/preferences",
-                Some(json!({ "commandsWithoutAsking": true })),
-            ),
-        ] {
-            let (status, answer) = from_phone(method, path, body);
+        assert_eq!(first.call("GET", "/api/vault/activity", None).0, 200);
+        for (method, path) in REFUSED_TO_PHONES {
+            let body = matches!(method, "POST" | "PATCH").then(|| json!({}));
+            let (status, answer) = first.call(method, path, body);
             assert_eq!(status, 403, "{method} {path}: {answer}");
         }
+        for switched in ["localFilesEnabled", "commandsWithoutAsking"] {
+            let body = json!({ switched: true });
+            let (status, answer) = first.call("PATCH", "/api/preferences", Some(body));
+            assert_eq!(status, 403, "{switched}: {answer}");
+        }
+        assert_eq!(computer("GET", "/api/vault", None).0, 200);
         assert!(phone.is_on());
-        assert_eq!(
-            from_phone(
-                "PATCH",
-                "/api/preferences",
-                Some(json!({ "localFilesEnabled": false }))
-            )
-            .0,
-            200
-        );
+        let off = json!({ "localFilesEnabled": false });
+        assert_eq!(first.call("PATCH", "/api/preferences", Some(off)).0, 200);
 
+        runtime.block_on(first.device.close());
+        let reloaded = PhoneBrowser::enter(start_app(None));
+        assert_eq!(reloaded.call("GET", "/api/session", None).0, 200);
         let listed: Value = serde_json::from_str(&computer("GET", "/api/devices", None).1).unwrap();
+        assert_eq!(listed["devices"].as_array().unwrap().len(), 1);
         assert_eq!(listed["devices"][0]["name"], json!("Test phone"));
         assert_eq!(listed["devices"][0]["connected"], json!(true));
         assert_eq!(listed["devices"][0]["route"], json!("direct"));
         assert!(listed["codeExpiresAt"].is_null());
         let id = listed["devices"][0]["id"].as_str().unwrap().to_string();
 
+        switch(false);
+        assert!(!reloaded.answers());
+        switch(true);
+        save();
+        let back = PhoneBrowser::enter(start_app(None));
+        assert_eq!(back.call("GET", "/api/session", None).0, 200);
+
         let removed = computer("DELETE", &format!("/api/devices/{id}"), None);
         assert_eq!(removed.0, 200, "{}", removed.1);
         let mut status = 200;
         for _ in 0..100 {
-            status = from_phone("GET", "/api/session", None).0;
+            status = back.call("GET", "/api/session", None).0;
             if status == 502 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(status, 502);
-        assert!(device.was_refused());
+        assert!(back.device.was_refused());
         let listed: Value = serde_json::from_str(&computer("GET", "/api/devices", None).1).unwrap();
         assert_eq!(listed["devices"], json!([]));
 
-        assert_eq!(
-            computer("PATCH", "/api/devices", Some(json!({ "enabled": false }))).0,
-            200
-        );
-        assert!(!phone.is_on());
+        switch(false);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

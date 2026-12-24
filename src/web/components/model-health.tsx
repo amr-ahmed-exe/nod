@@ -93,21 +93,23 @@ export function ModelHealthSection() {
                   </span>
                 )}
               </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={models.busy || Boolean(checking)}
-                aria-label={uiText('models.check', { modelId: choice?.name ?? row.modelId })}
-                onClick={() => void check(row)}
-              >
-                {checking === key ? (
-                  <LoaderCircle size={14} aria-hidden="true" />
-                ) : (
-                  <RefreshCw size={14} aria-hidden="true" />
-                )}
-                {checking === key ? uiText('common.checking_2') : uiText('common.check_4')}
-              </Button>
+              {connection?.provider !== 'opencode-cli' && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={models.busy || Boolean(checking)}
+                  aria-label={uiText('models.check', { modelId: choice?.name ?? row.modelId })}
+                  onClick={() => void check(row)}
+                >
+                  {checking === key ? (
+                    <LoaderCircle size={14} aria-hidden="true" />
+                  ) : (
+                    <RefreshCw size={14} aria-hidden="true" />
+                  )}
+                  {checking === key ? uiText('common.checking_2') : uiText('common.check_4')}
+                </Button>
+              )}
             </li>
           );
         })}

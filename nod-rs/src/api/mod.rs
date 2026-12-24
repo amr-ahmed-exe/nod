@@ -7,6 +7,8 @@ pub mod approvals;
 pub mod apps;
 pub mod artifacts;
 mod avatar;
+#[cfg(any(feature = "desktop", test))]
+mod backups;
 mod bot_migration;
 mod bot_pass;
 mod bot_themes;
@@ -38,19 +40,28 @@ pub mod feedback;
 #[cfg(feature = "desktop")]
 pub mod file_save;
 pub mod interactions;
+pub mod job_accepts;
 pub mod job_apply;
+pub mod job_companies;
 pub mod job_events;
 pub mod job_helper;
 pub mod job_import;
 pub mod job_mail;
 pub mod job_mail_scan;
+pub mod job_openings;
+pub mod job_postings;
+pub mod job_records;
 pub mod job_report;
+pub mod job_scan_filters;
 pub mod job_sources;
+pub mod job_status;
+pub mod job_text;
 pub mod job_tool;
 pub mod jobs;
 pub mod local_files;
 pub mod locale;
 mod mail_hint;
+mod mail_patience;
 pub mod mail_screen;
 mod mail_verdicts;
 pub mod manage_apps;
@@ -157,6 +168,10 @@ impl Reply {
         Self::json(status, json!({ "error": message.into() }))
     }
 
+    pub fn coded(status: u16, code: &str, message: impl Into<String>) -> Self {
+        Self::json(status, json!({ "error": message.into(), "code": code }))
+    }
+
     pub fn text(status: u16, body: String, content_type: &'static str) -> Self {
         Self {
             status,
@@ -228,6 +243,12 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| chat::handle(ctx))
         .or_else(|| browser::handle(ctx))
         .or_else(|| computer_use::handle(ctx))
+        .or_else(|| {
+            #[cfg(any(feature = "desktop", test))]
+            return backups::handle(ctx);
+            #[cfg(not(any(feature = "desktop", test)))]
+            None
+        })
         .or_else(|| devices::handle(ctx))
         .or_else(|| chrome_browser::handle(ctx))
         .or_else(|| cli_delegate::handle(ctx))
@@ -240,9 +261,12 @@ pub fn dispatch(ctx: &Ctx) -> Reply {
         .or_else(|| approvals::handle(ctx))
         .or_else(|| traces::handle(ctx))
         .or_else(|| interactions::handle(ctx))
+        .or_else(|| job_accepts::handle(ctx))
         .or_else(|| job_mail::handle(ctx))
         .or_else(|| onboarding::handle(ctx))
         .or_else(|| job_helper::handle(ctx))
+        .or_else(|| job_records::handle(ctx))
+        .or_else(|| job_companies::handle(ctx))
         .or_else(|| jobs::handle(ctx))
         .or_else(|| pages::handle(ctx))
         .or_else(|| payments::handle(ctx))
@@ -314,7 +338,7 @@ pub fn settle_onboarding(store: &Store) {
 }
 
 #[cfg(feature = "desktop")]
-pub use browser_handoff::computer_in_use;
+pub use browser_handoff::{computer_in_use, reply_running};
 
 pub fn onboarding_completed(store: &Store) -> bool {
     flag(&session_state(store), "onboardingCompleted", true)

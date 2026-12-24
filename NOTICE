@@ -23,6 +23,12 @@ Additional Credits and Fork Attributions (amr-ahmed-exe/nod)
 - Community Fork Inspiration: mohamed0s/nod
   Pages (Artifacts) and Jobs workflow concepts integrated into Nod-RS.
 
+- career-ops job scanner: career-ops-hq/career-ops (https://github.com/career-ops-hq/career-ops)
+  MIT License, Copyright (c) 2026 Santiago Fernández de Valderrama. Version 1.39.0
+  (commit abefa6dbdb57fd2971c0d24ec563f24de57477ca) is installed unchanged in the
+  workspace image at /opt/career-ops, with its licence text at /opt/career-ops/LICENSE;
+  Nod keeps only the files its scans use.
+
 - Rust Runtime & Fork Maintenance: amr-ahmed-exe/nod
   Native Rust desktop/headless server runtime (nod-rs), Alpine Linux guest
   container optimizations, System Tray background execution, automatic

@@ -574,7 +574,10 @@ fn has_room(store: &Store, agent: Option<&str>, settings: &Settings) -> bool {
 pub(crate) fn maintenance_failure(store: &Store) -> Value {
     store
         .setting(MEMORY_MAINTENANCE)
-        .filter(|value| !text(value, "message").is_empty())
+        .filter(|value| {
+            let message = text(value, "message");
+            !message.is_empty() && message != crate::opencode::NOT_HERE
+        })
         .map_or(
             Value::Null,
             |value| json!({ "message": text(&value, "message"), "at": text(&value, "at") }),
@@ -615,6 +618,9 @@ pub(crate) fn reflect_batch(store: &Store, ask: Ask<'_>) -> Sweep {
         set_watermark(store, Some(&watermark()), 0);
         return Sweep::Idle;
     };
+    if crate::llm::only_opencode(store) {
+        return Sweep::Idle;
+    }
     let limit = cutoff();
     let fetched = match store.messages_after("user", (from, after), BATCH) {
         Ok(rows) => rows,
@@ -1134,6 +1140,40 @@ mod tests {
         assert_eq!(reflect_batch(&store, &ask), Sweep::Learned(1));
         assert_eq!(*calls.borrow(), 1);
         assert!(maintenance_failure(&store).is_null());
+    }
+
+    #[test]
+    fn upkeep_with_only_opencode_is_skipped_until_another_model_is_configured() {
+        let _program = crate::opencode::test_support::fake();
+        let store = Store::open_in_memory().unwrap();
+        crate::opencode::test_support::connect(&store);
+        start(&store);
+        put(
+            &store,
+            FIRST,
+            "user",
+            "I adopted a dog named Biscuit",
+            "2026-01-02T10:00:00.000Z",
+            "main",
+        );
+        store.set_setting(
+            MEMORY_MAINTENANCE,
+            &json!({ "message": crate::opencode::NOT_HERE, "at": iso_now() }),
+        );
+        let calls = RefCell::new(0);
+        let ask = |_: &str, _: &str| {
+            *calls.borrow_mut() += 1;
+            reply(&[])
+        };
+        assert_eq!(reflect_batch(&store, &ask), Sweep::Idle);
+        assert_eq!(*calls.borrow(), 0);
+        assert!(maintenance_failure(&store).is_null());
+        let waiting = read_settings(&store, OWNER, None);
+        assert_eq!(waiting.retries, 0);
+        assert!(waiting.reflected.unwrap().starts_with("2026-01-01"));
+        crate::opencode::test_support::back_up(&store, 9);
+        assert_eq!(reflect_batch(&store, &ask), Sweep::Learned(0));
+        assert_eq!(*calls.borrow(), 1);
     }
 
     #[test]

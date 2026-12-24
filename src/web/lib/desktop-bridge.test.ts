@@ -63,4 +63,22 @@ describe('desktop bridge contract', () => {
     }
     expect(unguarded).toEqual([]);
   });
+
+  it('has a text in both languages for every reason the private browser update reports', () => {
+    const source = readFileSync(
+      new URL('../../../nod-rs/src/runtime/image_update.rs', import.meta.url),
+      'utf8',
+    );
+    const reasons = new Set(
+      [...source.matchAll(/(?:known\(|caused\(\s*)"(\w+)"/g)].map((match) => match[1] as string),
+    );
+    expect(reasons.size).toBeGreaterThan(5);
+    for (const language of ['en', 'ar']) {
+      const texts = JSON.parse(
+        readFileSync(new URL(`../locale/interface/${language}.json`, import.meta.url), 'utf8'),
+      ) as Record<string, string>;
+      const missing = [...reasons].filter((reason) => !texts[`shell.update_reason_${reason}`]);
+      expect(missing).toEqual([]);
+    }
+  });
 });

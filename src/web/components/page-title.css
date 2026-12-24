@@ -78,12 +78,13 @@
 }
 :root[data-desktop='true'] .page-header {
   z-index: 21;
-  padding-inline-end: calc(16px + var(--window-controls-width, 0px));
+  padding-inline-end: max(16px, var(--window-controls-width, 0px) + 8px);
 }
 :root[data-desktop='true'] .page-header.is-large {
-  padding-inline-end: calc(
-    max(var(--page-inline), calc((100% - var(--page-width)) / 2 + var(--page-inline))) +
-      var(--window-controls-width, 0px)
+  padding-inline-end: max(
+    var(--page-inline),
+    (100% - var(--page-width)) / 2 + var(--page-inline),
+    var(--window-controls-width, 0px) + 8px
   );
 }
 @media (max-width: 640px) {

@@ -122,7 +122,7 @@ pub(super) fn usable(message: &Value) -> bool {
     let role = text(message, "role");
     (role == "user" || role == "assistant")
         && !text(message, "text").trim().is_empty()
-        && !text(message, "streamId").starts_with("model-failure:")
+        && super::super::chat::is_model_reply(message)
         && message.get("hiddenAt").is_none_or(Value::is_null)
 }
 

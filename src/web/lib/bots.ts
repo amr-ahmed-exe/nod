@@ -3,6 +3,7 @@ import type { Activity } from '../../shared/contracts';
 import type { Bot } from '../../shared/bots';
 import { plainText } from '../../shared/plain-text';
 import { uiText } from './chat-language';
+import { formatDayLabel, formatTime, isSameDay } from './date-format';
 
 export type { Bot };
 
@@ -47,6 +48,10 @@ export function botLine(bot: Bot) {
   return last.from === 'owner'
     ? uiText('common.you_3', { text: plainText(last.text) })
     : plainText(last.text);
+}
+
+export function chatTime(at: string) {
+  return isSameDay(at, new Date()) ? formatTime(at) : formatDayLabel(at);
 }
 
 export const ChatBot = createContext<string | undefined>(undefined);

@@ -7,6 +7,7 @@ import { api, errorMessage, post } from '../lib/api';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { usePageData } from '../hooks/use-page-data';
+import { readUiPreference, writeUiPreference } from '../lib/ui-preferences';
 
 const QrCode = lazy(() => import('qrcode.react').then((module) => ({ default: module.QRCodeSVG })));
 
@@ -34,6 +35,45 @@ const watchDevicesMs = 15000;
 function remaining(milliseconds: number) {
   const seconds = Math.ceil(milliseconds / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function phoneBrowser() {
+  if (!window.isSecureContext || window.matchMedia?.('(display-mode: standalone)').matches)
+    return null;
+  const { standalone } = navigator as Navigator & { standalone?: boolean };
+  if (standalone !== undefined) return standalone ? null : 'ios';
+  const agent = navigator.userAgent;
+  return /Android/.test(agent) && !/; wv\)/.test(agent) ? 'android' : null;
+}
+
+function HomeScreenHint() {
+  useInterfaceLanguage();
+  const [dismissed, setDismissed] = useState(
+    () => readUiPreference('nod.home-screen-hint') === 'dismissed',
+  );
+  const platform = phoneBrowser();
+  if (dismissed || !platform) return null;
+  return (
+    <section className="account-region">
+      <SettingRow
+        label={uiText('devices.home_screen')}
+        description={uiText(
+          platform === 'ios' ? 'devices.home_screen_ios' : 'devices.home_screen_android',
+        )}
+      >
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            writeUiPreference('nod.home-screen-hint', 'dismissed');
+            setDismissed(true);
+          }}
+        >
+          {uiText('common.got_it')}
+        </Button>
+      </SettingRow>
+    </section>
+  );
 }
 
 export function DevicesSettings({ shown }: { shown: boolean }) {
@@ -64,7 +104,13 @@ export function DevicesSettings({ shown }: { shown: boolean }) {
     if (used) setCode(null);
   }, [used]);
   if (!data) return loadError ? <Notice>{loadError}</Notice> : null;
-  if (!data.available) return <p className="field-hint">{uiText('devices.desktop_only')}</p>;
+  if (!data.available)
+    return (
+      <>
+        <p className="field-hint">{uiText('devices.desktop_only')}</p>
+        <HomeScreenHint />
+      </>
+    );
 
   async function run(action: () => Promise<void>) {
     setBusy(true);

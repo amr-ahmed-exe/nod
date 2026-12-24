@@ -789,6 +789,7 @@ type CandidateResult = Result<CandidateOutput, CandidateError>;
 
 pub const PLAN_COST: f64 = f64::NAN;
 
+pub const HELD_BACK: &str = "and the next request can be sent in";
 pub const TURN_STOPPED: &str = "The owner stopped this turn, so Nod ran no further actions.";
 
 fn halt_if_stopped<S: Fn() -> bool>(stopped: &S, emitted_any: bool) -> Result<(), CandidateError> {
@@ -2276,7 +2277,9 @@ fn prefer_idle<E: FnMut(StreamEvent<'_>)>(
         return;
     }
     chain[1..].iter().for_each(warm);
-    let Some(next) = (1..chain.len()).find(|index| !full(&chain[*index])) else {
+    let Some(next) = (1..chain.len())
+        .find(|index| chain[*index].provider != crate::opencode::PROVIDER && !full(&chain[*index]))
+    else {
         return;
     };
     let skip = model_health::Skip {
@@ -2513,8 +2516,16 @@ where
         Err(failure) => Err(CandidateError {
             retryable: !failure.stopped && !failure.acted && !failure.emitted,
             emitted_any: failure.emitted || failure.acted,
+            cause: Cause {
+                kind: failure
+                    .service
+                    .then(|| model_health::classify(None, &failure.message))
+                    .filter(|kind| {
+                        !matches!(kind, Kind::Other | Kind::ContextTooLong | Kind::NoPictures)
+                    }),
+                wait: None,
+            },
             message: failure.message,
-            cause: Default::default(),
         }),
     }
 }
@@ -2535,6 +2546,17 @@ pub fn can_answer_once(store: &Store, selection: &Value) -> bool {
         .unwrap_or_default();
     build_candidate(store, &connections, selection)
         .is_ok_and(|candidate| candidate.provider != crate::opencode::PROVIDER)
+}
+
+pub fn only_opencode(store: &Store) -> bool {
+    let state = crate::api::models_state(store);
+    crate::opencode::chosen(&state, &state["selection"])
+        && !state["backups"].as_array().is_some_and(|backups| {
+            backups
+                .iter()
+                .take(3)
+                .any(|backup| can_answer_once(store, backup))
+        })
 }
 
 pub fn complete_with_selection(
@@ -2565,6 +2587,29 @@ pub fn complete_with_selection_stream<F>(
 where
     F: FnMut(StreamEvent<'_>),
 {
+    complete_with_selection_until(
+        store,
+        primary_override,
+        backups_override,
+        system_prompt,
+        history,
+        &|| false,
+        on_event,
+    )
+}
+
+pub fn complete_with_selection_until<F>(
+    store: &Store,
+    primary_override: Option<&Value>,
+    backups_override: Option<&[Value]>,
+    system_prompt: Option<&str>,
+    history: &[(String, String)],
+    stopped: &dyn Fn() -> bool,
+    on_event: F,
+) -> Result<CompletionOutcome, String>
+where
+    F: FnMut(StreamEvent<'_>),
+{
     complete_with_tools_stream(
         store,
         primary_override,
@@ -2583,7 +2628,7 @@ where
                 })
                 .collect()
         },
-        || false,
+        stopped,
         |_| None,
     )
 }
@@ -2705,9 +2750,7 @@ where
         .unwrap_or_default();
 
     for item in raw_backups.into_iter().take(3) {
-        if let Ok(cand) = build_candidate(store, &connections, &item)
-            && cand.provider != crate::opencode::PROVIDER
-        {
+        if let Ok(cand) = build_candidate(store, &connections, &item) {
             let k = format!("{}:{}", cand.connection_id, cand.model_id);
             if seen.insert(k) {
                 chain.push(cand);
@@ -2720,6 +2763,15 @@ where
             return Err(crate::opencode::NOT_HERE.to_string());
         }
     }
+    let follows_chat = program.is_some_and(|chat| chat.unattended)
+        && primary_override.is_none_or(Value::is_null)
+        && primary.provider == crate::opencode::PROVIDER;
+    let primary = if follows_chat {
+        chain.sort_by_key(|candidate| candidate.provider == crate::opencode::PROVIDER);
+        chain[0].clone()
+    } else {
+        primary
+    };
 
     let mut errors: Vec<String> = Vec::new();
     let mut route = model_health::Route::default();
@@ -3744,7 +3796,7 @@ fn limited_failure(wait: Duration, limit: Option<u32>) -> RoundFailure {
         format!(" {}", model_health::LIMIT_ADVICE)
     };
     let mut failure = RoundFailure::new(
-        format!("{words}, and the next request can be sent in {seconds} seconds.{advice}"),
+        format!("{words}, {HELD_BACK} {seconds} seconds.{advice}"),
         true,
         false,
     );

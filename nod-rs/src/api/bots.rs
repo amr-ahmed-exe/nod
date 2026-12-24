@@ -161,6 +161,7 @@ fn skill_for_tool(tool: &str) -> Option<&'static str> {
         "memory_find" | "memory_read" | "history_search" | "skills" => Some("memory"),
         other
             if other == super::cli_delegate::NAME
+                || other == super::computer_command::NAME
                 || other.starts_with("workspace_")
                 || other.starts_with("local_files_") =>
         {
@@ -797,7 +798,7 @@ pub fn conversation_section(
             !hidden.contains(&text(message, "id"))
                 && message.get("hiddenAt").is_none_or(Value::is_null)
                 && !text(message, "text").trim().is_empty()
-                && !text(message, "streamId").starts_with("model-failure:")
+                && super::chat::is_model_reply(message)
         });
     let samples =
         json!({ "owner": language_sample(owner, true), "nod": language_sample(nod, false) });
@@ -1355,7 +1356,7 @@ fn recent_bot_excerpts(store: &Store, bot: &Value, limit: usize) -> Vec<String> 
         .filter(|m| {
             let role = text(m, "role");
             (role == "user" || role == "assistant")
-                && !text(m, "streamId").starts_with("model-failure:")
+                && super::chat::is_model_reply(m)
                 && !text(m, "text").trim().is_empty()
         })
         .collect();
@@ -1659,13 +1660,10 @@ fn checked_model(store: &Store, raw: &Value) -> Result<Value, Box<Reply>> {
     if selection.is_null() {
         return Err(invalid("Choose a connected model."));
     }
-    let Some((connection, _)) = super::selected_model_override(store, Some(&selection)) else {
+    if super::selected_model_override(store, Some(&selection)).is_none() {
         return Err(invalid(
             "That model is not connected. Choose one from Models.",
         ));
-    };
-    if connection["provider"] == json!(crate::opencode::PROVIDER) {
-        return Err(invalid(crate::opencode::ONLY_MAIN));
     }
     Ok(selection)
 }
@@ -2278,6 +2276,7 @@ pub fn remove_bot(
     );
     for thread in threads {
         super::chat::stop_work(store, live, &thread);
+        crate::opencode::release(store, &thread);
     }
     retire_archived(store, live);
     Ok(bot)

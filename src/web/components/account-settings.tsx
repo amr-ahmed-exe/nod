@@ -10,15 +10,19 @@ import {
   useState,
 } from 'react';
 import { ArrowUpRight } from './icons';
+import { ArrowLeft } from './common-icons';
+import { usePhoneLayout } from '../hooks/use-phone-layout';
 import type { AccountControls, AccountTab } from './account-menu';
 import { Switch } from './check-controls';
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Notice } from './ui';
+import { BackupSettings } from './backup-settings';
 import { DataSharing } from './data-sharing';
 import { SettingRow } from './setting-row';
 import { CommandsSettings } from './commands-settings';
 import { ApprovalCheckSettings } from './approval-check-settings';
 import { LocalFilesSettings } from './local-files-settings';
 import { ComputerUseSettings } from './computer-use-settings';
+import { PrivateBrowserSettings } from './image-update';
 import { ChromeBrowserSettings } from './chrome-browser-settings';
 import { CliToolsSettings } from './cli-tools-settings';
 import { EgoBrowserSettings } from './ego-browser-settings';
@@ -39,12 +43,12 @@ import {
   desktopSettingsAvailable,
   removeDesktopData,
 } from '../lib/desktop';
-import { guardNavigation, navigate } from '../lib/navigation';
+import { backTo, guardNavigation, navigate } from '../lib/navigation';
 import { SettingsNav } from './settings-nav';
 import { captureAnalytics, type AnalyticsProperties } from '../lib/analytics';
 import { errorMessage } from '../lib/api';
 
-import { isSettingsPage, settingsSections } from '../lib/settings-sections';
+import { isSettingsPage, settingsListPath, settingsSections } from '../lib/settings-sections';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 const Usage = lazy(() =>
@@ -66,6 +70,7 @@ const Vault = lazy(() =>
 export function AccountSettings({
   account,
   open,
+  list,
   initialTab,
   openRequest,
   onOpenChange,
@@ -75,6 +80,7 @@ export function AccountSettings({
 }: {
   account: AccountControls;
   open: boolean;
+  list: boolean;
   initialTab: AccountTab;
   openRequest: number;
   onOpenChange(open: boolean): void;
@@ -85,6 +91,8 @@ export function AccountSettings({
   useInterfaceLanguage();
   const id = useId();
   const desktop = desktopSettingsAvailable();
+  const phone = usePhoneLayout();
+  const listView = phone && list;
   const native = useDesktopSettings(desktop && open);
   const { drafts, register } = useSettingsDrafts();
   const selected =
@@ -181,6 +189,7 @@ export function AccountSettings({
     memorySourceView.current = null;
     const frame = requestAnimationFrame(() => {
       content.current?.scrollTo({ top: 0 });
+      if (listView) return;
       const heading = document.getElementById(`${id}-${selected.id}`);
       const target = heading?.checkVisibility()
         ? heading
@@ -188,7 +197,7 @@ export function AccountSettings({
       target?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [open, selected.id, openRequest]);
+  }, [open, selected.id, openRequest, listView]);
   useEffect(() => {
     if (!open) return;
     const key = `${openRequest}:${section}`;
@@ -267,10 +276,28 @@ export function AccountSettings({
       >
         <DialogContent
           className="account-settings settings-dialog"
-          initialFocus={() => document.getElementById(`${id}-${selected.id}`)}
+          initialFocus={() => (listView ? null : document.getElementById(`${id}-${selected.id}`))}
           finalFocus={false}
+          data-phone-view={phone ? (listView ? 'list' : 'section') : undefined}
         >
           <DialogTitle className="sr-only">{uiText('common.settings')}</DialogTitle>
+          {phone && (
+            <header className="settings-phone-bar">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={uiText(listView ? 'common.close_2' : 'phone.back_to_settings')}
+                onClick={() =>
+                  listView ? requestExit(() => onOpenChange(false)) : backTo(settingsListPath)
+                }
+              >
+                <ArrowLeft size={20} aria-hidden="true" />
+              </Button>
+              <span className="settings-phone-title">
+                {listView ? uiText('common.settings') : selected.title()}
+              </span>
+            </header>
+          )}
           <SettingsNav active={section} onSection={onSection} />
           <div className="settings-main">
             <div className="settings-scroll" ref={content}>
@@ -411,6 +438,7 @@ export function AccountSettings({
                   <h2 id={`${id}-computer`} tabIndex={-1}>
                     {uiText('common.computer')}
                   </h2>
+                  <PrivateBrowserSettings />
                   <ComputerUseSettings />
                   <ChromeBrowserSettings />
                   <EgoBrowserSettings />
@@ -503,6 +531,7 @@ export function AccountSettings({
                   <ApprovalCheckSettings />
                   <CommandsSettings />
                   <LocalFilesSettings />
+                  {desktopRuntimeAvailable() && <BackupSettings />}
                   {desktopRuntimeAvailable() && (
                     <section className="account-region">
                       <SettingRow

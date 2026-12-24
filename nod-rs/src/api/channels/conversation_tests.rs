@@ -1,5 +1,5 @@
 use super::tests::{
-    configure_telegram, configure_whatsapp, queued_target, telegram_update, whatsapp_payload,
+    configure_telegram, configure_whatsapp, queued_target, telegram_update, typed, whatsapp_payload,
 };
 use super::*;
 use crate::api::script_model::{self, Answer, Script, call, replies, say};
@@ -336,7 +336,7 @@ fn a_forwarded_message_quoted_text_and_a_forwarded_caption_are_never_owner_words
     let first_request = &script.seen()[0];
     assert!(first_request.contains("Forwarded message, not written by the owner"));
     assert!(telegram.texts()[0].contains("Approval needed"));
-    let own = text_message(51, "Remind me every Monday at 9am to send the report");
+    let own = text_message(151, "Remind me every Monday at 9am to send the report");
     assert_eq!(tell(&script, 2, own), 1);
     drain(&script);
     assert_eq!(
@@ -919,7 +919,7 @@ fn a_turn_continued_after_a_phone_card_is_answered_keeps_the_phone_limits() {
     tell(&script, 1, text_message(81, "Ask me which one"));
     drain(&script);
     assert_eq!(script.seen().len(), 2);
-    tell(&script, 2, text_message(82, "2"));
+    tell(&script, 2, text_message(182, "2"));
     drain(&script);
     let turns = phone_turns(&script);
     assert_eq!(turns.len(), 2, "{turns:?}");
@@ -1058,9 +1058,12 @@ fn card_on_the_phone(
                 "id": format!("row-{number}"),
                 "owner": crate::api::OWNER,
                 "provider": "telegram",
+                "accountId": "123456",
+                "senderId": "42",
                 "approvalId": id,
                 "providerMessageId": provider_message,
-                "state": "sent"
+                "state": "sent",
+                "updatedAt": iso_now()
             }),
         )
         .unwrap();
@@ -1157,7 +1160,7 @@ fn only_cards_that_belong_in_the_chat_app_are_approved_from_a_phone() {
             card_on_the_phone(&script, number, kind, title, preview, action.clone());
         allow_press(&script, number, &provider_message);
         assert_eq!(status_of(&script, &id), "pending", "{kind} {title}: button");
-        let typed = answer_approval_text(&script.store, &script.live, "yes", None);
+        let typed = answer_approval_text(&script.store, &script.live, &typed("yes", 100_000));
         assert_eq!(
             status_of(&script, &id),
             "pending",
@@ -1189,7 +1192,7 @@ fn only_cards_that_belong_in_the_chat_app_are_approved_from_a_phone() {
         "Run echo again",
         json!({ "commands": ["echo again"] }),
     );
-    let said = answer_approval_text(&script.store, &script.live, "no", None).unwrap();
+    let said = answer_approval_text(&script.store, &script.live, &typed("no", 100_000)).unwrap();
     assert!(!said.is_empty());
     assert_ne!(status_of(&script, &id), "pending");
 
@@ -1400,8 +1403,15 @@ fn a_tool_of_an_app_on_the_owners_own_computer_is_decided_in_a_nod_client() {
         allow_press(&script, 900 + index as i64, &provider_message);
         assert_eq!(status_of(&script, &id), "pending", "{connection}");
         assert_eq!(
-            answer_approval_text(store, &script.live, "yes", Some(&provider_message))
-                .map(|said| said.contains("Open Nod")),
+            answer_approval_text(
+                store,
+                &script.live,
+                &crate::api::channels::Inbound {
+                    reply_to: Some(provider_message.clone()),
+                    ..typed("yes", 100_000)
+                }
+            )
+            .map(|said| said.contains("Open Nod")),
             Some(true),
             "{connection}"
         );

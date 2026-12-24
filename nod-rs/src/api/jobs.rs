@@ -1,4 +1,6 @@
+use super::job_openings::{self, OpeningInputs};
 use super::{Ctx, Reply, preferences_state, text};
+use super::{job_companies, job_postings};
 use crate::db::Store;
 use crate::util::{iso_now, parse_iso, uuid};
 use chrono::{Duration, TimeZone, Timelike, Utc};
@@ -15,6 +17,7 @@ const CV_MIME_DOCX: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const KEPT_REVISIONS: usize = 20;
 const DAY_MS: i64 = 86_400_000;
+const MOST_LISTED: i64 = 100_000;
 const CV_TEXT_CHARS: usize = 200_000;
 const CV_CONVERSION_PROMPT: &str = "Convert the CV below into clean Markdown for the owner's job search. Preserve every fact, date, role, employer, skill, contact detail and link. Do not invent, summarize away or omit anything. Return only Markdown, without a code fence or commentary.";
 const JOB_PLACEHOLDERS: &[&str] = &[
@@ -85,6 +88,7 @@ fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
             ("GET", [id]) => Some(get_company(ctx, id)),
             ("PUT", [id, "no-luck"]) => Some(set_company_no_luck(ctx, id)),
             ("POST", [id, "no-luck"]) => Some(set_company_no_luck(ctx, id)),
+            ("PUT", [id, "opening"]) => Some(set_company_opening(ctx, id)),
             _ => None,
         };
     }
@@ -92,7 +96,7 @@ fn dispatch_dynamic(ctx: &Ctx) -> Option<Reply> {
     if let Some(rest) = ctx.path.strip_prefix("/api/jobs/people/") {
         let parts: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
         return match (ctx.method, parts.as_slice()) {
-            ("PATCH", [id]) => Some(update_person(ctx, id)),
+            ("PATCH", [id]) => Some(update_person(ctx, id, true)),
             ("POST", [id, "draft"]) => Some(remake_person_draft(ctx, id)),
             ("PUT", [id, "draft"]) => Some(save_person_draft(ctx, id)),
             _ => None,
@@ -688,7 +692,7 @@ fn cv_revisions(store: &Store, owner: &str, cv_id: &str) -> Vec<Value> {
         .collect()
 }
 
-fn expire_artifacts(store: &Store, owner: &str, ids: &[Option<String>], cv_id: &str) {
+pub(super) fn expire_artifacts(store: &Store, owner: &str, ids: &[Option<String>], cv_id: &str) {
     for id in ids.iter().flatten() {
         let referenced = owned_docs(store, "cvs", owner).iter().any(|cv| {
             text(cv, "id") != cv_id
@@ -1434,7 +1438,7 @@ fn validate_profile(body: &Value) -> Result<Value, String> {
         let programme = programme
             .as_object()
             .ok_or_else(|| "Each programme must be an object.".to_string())?;
-        strict_keys(programme, &["name", "tracks"], "programme")?;
+        strict_keys(programme, &["name", "company", "tracks"], "programme")?;
         let name = trimmed_text(
             programme.get("name").unwrap_or(&Value::Null),
             "programme.name",
@@ -1443,13 +1447,24 @@ fn validate_profile(body: &Value) -> Result<Value, String> {
         if name.is_empty() {
             return Err("Programme name cannot be empty.".to_string());
         }
+        let company = programme
+            .get("company")
+            .map(|company| trimmed_text(company, "programme.company", 160))
+            .transpose()?;
+        if company.as_deref() == Some("") {
+            return Err("A programme needs a company after @, or no @.".to_string());
+        }
         let tracks = item_list(
             programme.get("tracks").unwrap_or(&Value::Null),
             "programme.tracks",
             50,
             160,
         )?;
-        clean_programmes.push(json!({ "name": name, "tracks": tracks }));
+        let mut clean_programme = json!({ "name": name, "tracks": tracks });
+        if let Some(company) = company {
+            clean_programme["company"] = json!(company);
+        }
+        clean_programmes.push(clean_programme);
     }
     clean.insert("programmes".to_string(), Value::Array(clean_programmes));
     clean.insert(
@@ -1662,7 +1677,7 @@ fn example_templates() -> Vec<Value> {
     ]
 }
 
-fn saved_templates(store: &Store) -> Vec<Value> {
+pub(super) fn saved_templates(store: &Store) -> Vec<Value> {
     store
         .setting("job_templates")
         .and_then(|doc| doc.get("templates").and_then(Value::as_array).cloned())
@@ -1841,6 +1856,17 @@ fn update_templates(ctx: &Ctx) -> Reply {
         .unwrap_or_else(|| json!({}));
     stored["templatesRevision"] = json!(current_revision + 1);
     ctx.store.set_setting("job_profile", &stored);
+    let changed: Vec<String> = saved_templates(ctx.store)
+        .iter()
+        .filter(|template| {
+            previous
+                .iter()
+                .find(|entry| text(entry, "language") == text(template, "language"))
+                .is_none_or(|entry| entry.get("body") != template.get("body"))
+        })
+        .map(|template| text(template, "language"))
+        .collect();
+    rewritten(ctx.store, ctx.owner, &changed);
     notify_jobs(ctx);
     Reply::ok(templates_view(ctx.store))
 }
@@ -2001,6 +2027,83 @@ pub(super) fn company_key(name: &str) -> String {
     words.join(" ")
 }
 
+pub(super) fn short_name(name: &str) -> Option<(String, String)> {
+    static SPLIT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i),\s+(?:now|formerly)\s+|\s+\(").expect("short name pattern")
+    });
+    let cleaned = clean_word(name, 160);
+    let short = SPLIT.split(&cleaned).next().unwrap_or("").to_string();
+    let key = employer_key(&short);
+    (!key.is_empty() && key != employer_key(name)).then_some((short, key))
+}
+
+pub(super) fn employer_key(name: &str) -> String {
+    if super::job_sources::placeholder_company(name) {
+        String::new()
+    } else {
+        company_key(name)
+    }
+}
+
+pub(super) fn spoken_company(name: &str) -> String {
+    short_name(name).map_or_else(|| name.to_string(), |(short, _)| short)
+}
+
+pub(super) fn company_named(store: &Store, owner: &str, name: &str) -> Option<String> {
+    job_companies::find(&owned_docs(store, "job_companies", owner), name, None).map(|(id, _)| id)
+}
+
+fn name_words(key: &str) -> Vec<String> {
+    [super::locale::Lang::English, super::locale::Lang::Arabic]
+        .into_iter()
+        .flat_map(|lang| {
+            lang.say(key, &[])
+                .split('|')
+                .filter(|word| !word.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<String>>()
+        })
+        .collect()
+}
+
+pub(super) fn first_name(name: &str) -> String {
+    let characters: Vec<char> = name.chars().collect();
+    let mut spaced = String::with_capacity(name.len());
+    for (index, character) in characters.iter().enumerate() {
+        spaced.push(*character);
+        if matches!(character, '.' | '/')
+            && characters
+                .get(index + 1..index + 3)
+                .is_some_and(|next| next.iter().all(|letter| letter.is_alphabetic()))
+        {
+            spaced.push(' ');
+        }
+    }
+    let mut words: Vec<&str> = spaced.split_whitespace().collect();
+    let titles = name_words("jobs.name_titles");
+    while words.len() > 1 && titles.contains(&words[0].trim_end_matches(['.', '/']).to_lowercase())
+    {
+        words.remove(0);
+    }
+    let joined = name_words("jobs.name_joined");
+    let mut count = 1;
+    while count < words.len() && joined.contains(&words[count - 1].to_lowercase()) {
+        count += 1;
+    }
+    let first = words[..count.min(words.len())].join(" ");
+    if first.chars().count() >= 3 && first.chars().all(char::is_uppercase) {
+        let mut letters = first.chars();
+        letters
+            .next()
+            .into_iter()
+            .map(String::from)
+            .chain([letters.as_str().to_lowercase()])
+            .collect()
+    } else {
+        first
+    }
+}
+
 fn person_times(person: &Value) -> Map<String, Value> {
     person
         .get("times")
@@ -2028,14 +2131,25 @@ pub(super) fn invite_counts(store: &Store, owner: &str) -> (i64, i64) {
     let week = local_day_start(store, 6);
     let mut today_count = 0;
     let mut week_count = 0;
-    for person in owned_docs(store, "job_people", owner) {
-        if let Some(invited) = person_time(&person, "invited") {
-            if invited >= week {
-                week_count += 1;
-            }
-            if invited >= today {
-                today_count += 1;
-            }
+    let deleted = store
+        .job_events_since(owner, "deleted_invite", &iso_ms(week), 1000)
+        .unwrap_or_else(|error| {
+            eprintln!("Could not count deleted invites: {error}");
+            Vec::new()
+        });
+    let kept = owned_docs(store, "job_people", owner)
+        .into_iter()
+        .filter_map(|person| person_time(&person, "invited"));
+    for invited in kept.chain(
+        deleted
+            .iter()
+            .filter_map(|event| millis(Some(&text(event, "createdAt")))),
+    ) {
+        if invited >= week {
+            week_count += 1;
+        }
+        if invited >= today {
+            today_count += 1;
         }
     }
     (today_count, week_count)
@@ -2043,7 +2157,9 @@ pub(super) fn invite_counts(store: &Store, owner: &str) -> (i64, i64) {
 
 fn chance_end(person: &Value, limits: &JobLimits) -> Option<i64> {
     match person_status(person).as_str() {
-        "invited" => person_time(person, "invited").map(|at| at + limits.no_accept_days * DAY_MS),
+        "invited" => person_time(person, "invited")
+            .or_else(|| millis(Some(&text(person, "createdAt"))))
+            .map(|at| at + limits.no_accept_days * DAY_MS),
         "asked" => person_time(person, "asked").map(|at| at + limits.no_reply_days * DAY_MS),
         "declined" => Some(person_time(person, "declined").unwrap_or(0)),
         _ => None,
@@ -2222,6 +2338,27 @@ fn apply_chat(store: &Store, owner: &str, company: &Value) -> Value {
     })
 }
 
+pub(super) fn people_link(company: &Value) -> Value {
+    let slug = text(company, "linkedinSlug");
+    let url = if slug.is_empty() {
+        format!(
+            "https://www.linkedin.com/search/results/companies/?keywords={}",
+            crate::util::url_encode_component(&text(company, "name"))
+        )
+    } else {
+        format!(
+            "https://www.linkedin.com/company/{}/people/",
+            crate::util::url_encode_component(&slug)
+        )
+    };
+    json!({ "url": url, "page": !slug.is_empty() })
+}
+
+pub(super) fn apply_chat_busy(store: &Store, owner: &str, company: &Value) -> bool {
+    let chat = apply_chat(store, owner, company);
+    chat["state"] == "starting" || chat["state"] == "open" && chat["progress"] != "done"
+}
+
 struct CompanySummary {
     company: Value,
     filters: BTreeSet<String>,
@@ -2241,13 +2378,14 @@ fn company_summary(
 ) -> CompanySummary {
     let id = text(company, "id");
     let status = text(company, "status");
-    let open_postings = postings
-        .iter()
-        .filter(|posting| matches!(text(posting, "status").as_str(), "new" | "shortlisted"))
-        .count() as i64;
-    let best_score = postings
-        .iter()
-        .filter(|posting| matches!(text(posting, "status").as_str(), "new" | "shortlisted"))
+    let open = || {
+        postings.iter().filter(|posting| {
+            matches!(text(posting, "status").as_str(), "new" | "shortlisted")
+                && !job_postings::closed(posting)
+        })
+    };
+    let open_postings = open().count() as i64;
+    let best_score = open()
         .filter_map(|posting| posting.get("score").and_then(Value::as_f64))
         .reduce(f64::max);
     let rule = if status == "auto" {
@@ -2373,6 +2511,8 @@ fn company_summary(
             "id": id,
             "name": text(company, "name"),
             "linkedinUrl": company.get("linkedinSlug").and_then(Value::as_str).filter(|slug| !slug.is_empty()).map(|slug| format!("https://www.linkedin.com/company/{}/", crate::util::url_encode_component(slug))),
+            "aliases": job_companies::alias_names(company),
+            "peopleLink": people_link(company),
             "careersUrl": company.get("careersUrl").cloned().unwrap_or(Value::Null),
             "openPostings": open_postings,
             "bestScore": best_score,
@@ -2419,8 +2559,8 @@ fn parse_company_query(ctx: &Ctx) -> Result<(String, Option<String>, usize), Str
                 let parsed = value
                     .parse::<i64>()
                     .map_err(|_| "The limit must be a whole number.".to_string())?;
-                if !(1..=500).contains(&parsed) {
-                    return Err("The limit must be between 1 and 500.".to_string());
+                if !(1..=MOST_LISTED).contains(&parsed) {
+                    return Err(format!("The limit must be between 1 and {MOST_LISTED}."));
                 }
                 limit = parsed as usize;
             }
@@ -2456,7 +2596,9 @@ fn summaries(
             };
             text(company, "name").to_lowercase().contains(search)
                 || (!company_key(search).is_empty()
-                    && text(company, "key").contains(&company_key(search)))
+                    && std::iter::once(text(company, "key"))
+                        .chain(job_companies::alias_keys(company))
+                        .any(|key| key.contains(&company_key(search))))
         })
         .map(|company| {
             let company_id = text(&company, "id");
@@ -2596,29 +2738,19 @@ pub(super) fn company_detail(store: &Store, owner: &str, id: &str) -> Option<Val
         .into_iter()
         .filter(|posting| text(posting, "companyId") == id)
         .collect();
-    postings.sort_by(|left, right| {
-        let left_score = left.get("score").and_then(Value::as_f64);
-        let right_score = right.get("score").and_then(Value::as_f64);
-        let order = match (left_score, right_score) {
-            (Some(left), Some(right)) => right
-                .partial_cmp(&left)
-                .unwrap_or(std::cmp::Ordering::Equal),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        };
-        order
-            .then_with(|| text(right, "firstSeenAt").cmp(&text(left, "firstSeenAt")))
-            .then_with(|| text(left, "id").cmp(&text(right, "id")))
-    });
+    postings.sort_by(posting_order);
     let first = super::job_events::first_drafts(store, owner);
+    let viewer = job_openings::viewer(store, owner);
     let mut detail = found.company;
     detail["people"] = Value::Array(
         people
             .iter()
-            .map(|person| person_view_in(store, person, first.as_ref()))
+            .map(|person| person_view_in(store, person, first.as_ref(), &viewer))
             .collect(),
     );
+    detail["opening"] = job_openings::for_company(store, owner, id)
+        .map_or(Value::Null, |opening| viewer.view(&opening));
+    detail["openings"] = Value::Array(job_openings::choices(store, owner, id));
     detail["postings"] = Value::Array(
         postings
             .iter()
@@ -2686,11 +2818,7 @@ pub(super) fn mark_no_luck(
     };
     let current_revision = int_field(&company, "revision").unwrap_or(0);
     if choice.marked != Some(true) && choice.revision != Some(current_revision) {
-        return Err((
-            409,
-            "This company changed since you loaded it. Reload it, then make your choice again."
-                .to_string(),
-        ));
+        return Err((409, COMPANY_CHANGED.to_string()));
     }
     let status = match choice.marked {
         Some(true) => "no_luck",
@@ -2728,8 +2856,8 @@ fn set_company_no_luck(ctx: &Ctx, id: &str) -> Reply {
         Ok(id) => id,
         Err(reply) => return reply,
     };
-    if let Err((status, error)) = mark_no_luck(ctx.store, ctx.owner, &id, &choice, "owner") {
-        return Reply::error(status, error);
+    if let Err(failure) = mark_no_luck(ctx.store, ctx.owner, &id, &choice, "owner") {
+        return refused(failure);
     }
     let apply = if choice.marked == Some(true) {
         super::job_apply::continue_or_start(ctx, &id)
@@ -2757,14 +2885,30 @@ fn person_owner(person: &Value) -> String {
 }
 
 pub(super) fn person_view(store: &Store, person: &Value) -> Value {
-    let first = super::job_events::first_drafts(store, &person_owner(person));
-    person_view_in(store, person, first.as_ref())
+    let owner = person_owner(person);
+    let first = super::job_events::first_drafts(store, &owner);
+    person_view_in(
+        store,
+        person,
+        first.as_ref(),
+        &job_openings::viewer(store, &owner),
+    )
+}
+
+pub(super) fn people_views(store: &Store, owner: &str, people: &[Value]) -> Vec<Value> {
+    let first = super::job_events::first_drafts(store, owner);
+    let viewer = job_openings::viewer(store, owner);
+    people
+        .iter()
+        .map(|person| person_view_in(store, person, first.as_ref(), &viewer))
+        .collect()
 }
 
 fn person_view_in(
     store: &Store,
     person: &Value,
     first: Option<&std::collections::HashSet<String>>,
+    viewer: &job_openings::Viewer,
 ) -> Value {
     let times = person_times(person);
     let mut clean_times = Map::new();
@@ -2811,7 +2955,12 @@ fn person_view_in(
             } else {
                 Value::Null
             },
-            "at": person.get("draftAt").cloned().unwrap_or(Value::Null)
+            "at": person.get("draftAt").cloned().unwrap_or(Value::Null),
+            "otherPosition": !draft.is_empty()
+                && !job_openings::names_opening(
+                    &draft,
+                    job_openings::saved_opening(&person["opening"]).as_ref()
+                )
         })
     };
     let limits = JobLimits::from_state(&profile_state(store));
@@ -2848,6 +2997,7 @@ fn person_view_in(
         "status": status,
         "statusAt": clean_times.get(&person_status(person)).cloned().unwrap_or(Value::Null),
         "times": clean_times,
+        "opening": viewer.opening(&person["opening"]),
         "draft": draft,
         "draftRevision": int_field(person, "draftRevision").unwrap_or(0),
         "draftInfo": draft_info,
@@ -2865,14 +3015,183 @@ fn language_or(value: &str, fallback: &str) -> String {
     }
 }
 
-pub(super) fn update_person(ctx: &Ctx, id: &str) -> Reply {
+fn opening_key(person: &Value) -> Option<job_openings::StoredOpening> {
+    job_openings::saved_opening(&person["opening"])
+}
+
+pub(super) fn draft_after_change(
+    store: &Store,
+    owner: &str,
+    before: &Value,
+    after: &Value,
+    replace: bool,
+) {
+    let status = person_status(after);
+    let accepted = status == "accepted" && person_status(before) != "accepted";
+    let moved = (opening_key(before) != opening_key(after)
+        || text(before, "companyId") != text(after, "companyId"))
+        && matches!(status.as_str(), "invited" | "accepted");
+    let prepared = !text(after, "draft").is_empty()
+        || !text(after, "draftState").is_empty()
+        || (status == "accepted" && !accepted);
+    if (moved || text(before, "language") != text(after, "language")) && prepared {
+        let _ = make_draft(store, owner, after, replace, moved, Map::new());
+    }
+    if accepted && let Some(person) = owned_get(store, "job_people", owner, &text(after, "id")) {
+        maybe_make_draft(store, owner, &person, true, Map::new());
+    }
+}
+
+fn rewritten(store: &Store, owner: &str, languages: &[String]) {
+    if languages.is_empty() {
+        return;
+    }
+    let templates = saved_templates(store);
+    let state = profile_state(store);
+    let fallback = state
+        .pointer("/profile/languageRule/default")
+        .and_then(Value::as_str)
+        .unwrap_or("en");
+    let mut people: Vec<Value> = owned_docs(store, "job_people", owner)
+        .into_iter()
+        .filter(|person| {
+            person_status(person) == "accepted"
+                && !matches!(text(person, "draftState").as_str(), "" | "edited")
+        })
+        .collect();
+    people.sort_by(|left, right| {
+        person_time(left, "accepted")
+            .cmp(&person_time(right, "accepted"))
+            .then_with(|| text(left, "id").cmp(&text(right, "id")))
+    });
+    for person in people {
+        let language = language_or(&text(&person, "draftLanguage"), &text(&person, "language"));
+        if template_for(&templates, &language, fallback)
+            .is_some_and(|used| languages.contains(&text(&used, "language")))
+        {
+            let _ = make_draft(store, owner, &person, false, false, Map::new());
+        }
+    }
+}
+
+const COMPANY_CHANGED: &str =
+    "This company changed since you loaded it. Reload it, then make your choice again.";
+const PERSON_CHANGED: &str =
+    "This person changed since you loaded the company. Reload it, then make your change again.";
+
+pub(super) fn refused((status, error): job_openings::Failure) -> Reply {
+    let code = match error.as_str() {
+        job_openings::CLOSED_POSTING => "job_closed",
+        job_openings::WRONG_POSTING => "job_wrong_posting",
+        COMPANY_CHANGED => "job_company_changed",
+        PERSON_CHANGED => "job_person_changed",
+        "Company not found." => "job_company_gone",
+        "Person not found." => "job_person_gone",
+        "That company name can't be tracked; use the employer's real name." => "job_company_name",
+        _ => return Reply::error(status, error),
+    };
+    Reply::coded(status, code, error)
+}
+
+pub(super) fn choose_opening(
+    store: &Store,
+    owner: &str,
+    company_id: &str,
+    choice: Option<&job_openings::OpeningChoice>,
+) -> Result<(), job_openings::Failure> {
+    let chosen = choice
+        .map(|choice| job_openings::chosen(store, owner, company_id, choice))
+        .transpose()?;
+    let Some(mut company) = owned_get(store, "job_companies", owner, company_id) else {
+        return Err((404, "Company not found.".to_string()));
+    };
+    let withdrawn = job_openings::saved_opening(&company["opening"]);
+    company["opening"] = chosen.map_or(Value::Null, |opening| opening.value());
+    store
+        .put("job_companies", company_id, &company)
+        .map_err(|error| (500, error))?;
+    let next = job_openings::for_company(store, owner, company_id);
+    if next.is_none() && withdrawn.is_none() {
+        return Ok(());
+    }
+    let mut people: Vec<Value> = owned_docs(store, "job_people", owner)
+        .into_iter()
+        .filter(|person| {
+            text(person, "companyId") == company_id
+                && matches!(person_status(person).as_str(), "invited" | "accepted")
+                && text(&person["opening"], "by") != "owner"
+        })
+        .collect();
+    people.sort_by(|left, right| {
+        text(left, "createdAt")
+            .cmp(&text(right, "createdAt"))
+            .then_with(|| text(left, "id").cmp(&text(right, "id")))
+    });
+    for person in people {
+        let own = opening_key(&person);
+        let target = match &next {
+            Some(next) => Some(job_openings::StoredOpening {
+                by: job_openings::By::Guess,
+                ..next.clone()
+            }),
+            None if own
+                .as_ref()
+                .zip(withdrawn.as_ref())
+                .is_some_and(|(own, gone)| {
+                    job_openings::opening_name(own) == job_openings::opening_name(gone)
+                }) =>
+            {
+                None
+            }
+            None => continue,
+        };
+        if target == own {
+            continue;
+        }
+        let mut updated = person.clone();
+        updated["opening"] = target.map_or(Value::Null, |opening| opening.value());
+        updated["revision"] = json!(int_field(&person, "revision").unwrap_or(0) + 1);
+        updated["updatedAt"] = json!(iso_now());
+        store
+            .put("job_people", &text(&person, "id"), &updated)
+            .map_err(|error| (500, error))?;
+        draft_after_change(store, owner, &person, &updated, false);
+    }
+    Ok(())
+}
+
+fn set_company_opening(ctx: &Ctx, id: &str) -> Reply {
+    let choice = match required_object(&ctx.body, "The position")
+        .and_then(|object| strict_keys(object, &["opening"], "The position").map(|()| object))
+        .and_then(|object| match object.get("opening") {
+            None => Err("The position needs opening.".to_string()),
+            Some(Value::Null) => Ok(None),
+            Some(value) => job_openings::opening_choice(value).map(Some),
+        }) {
+        Ok(choice) => choice,
+        Err(error) => return Reply::error(400, error),
+    };
+    let id = match parse_uuid(id, "The company id") {
+        Ok(id) => id,
+        Err(reply) => return reply,
+    };
+    if let Err(failure) = choose_opening(ctx.store, ctx.owner, &id, choice.as_ref()) {
+        return refused(failure);
+    }
+    notify_jobs(ctx);
+    Reply::ok(get_company_view(ctx.store, ctx.owner, &id))
+}
+
+pub(super) fn update_person(ctx: &Ctx, id: &str, replace_edits: bool) -> Reply {
     let object = match required_object(&ctx.body, "The person change") {
         Ok(object) => object,
         Err(error) => return Reply::error(400, error),
     };
     if let Err(error) = strict_keys(
         object,
-        &["name", "headline", "language", "status", "revision"],
+        &[
+            "name", "headline", "language", "status", "opening", "revision",
+        ],
         "The person change",
     ) {
         return Reply::error(400, error);
@@ -2912,22 +3231,32 @@ pub(super) fn update_person(ctx: &Ctx, id: &str) -> Reply {
             _ => return Reply::error(400, "Choose a valid person status."),
         },
     };
-    if name.is_none() && headline.is_none() && language.is_none() && status.is_none() {
-        return Reply::error(400, "Send a status, name, headline or language.");
+    let choice = match object
+        .get("opening")
+        .map(job_openings::opening_choice)
+        .transpose()
+    {
+        Ok(choice) => choice,
+        Err(error) => return Reply::error(400, error),
+    };
+    if name.is_none()
+        && headline.is_none()
+        && language.is_none()
+        && status.is_none()
+        && choice.is_none()
+    {
+        return Reply::error(400, "Send a status, name, headline, language or opening.");
     }
     let id = match parse_uuid(id, "The person id") {
         Ok(id) => id,
         Err(reply) => return reply,
     };
     let Some(current) = owned_get(ctx.store, "job_people", ctx.owner, &id) else {
-        return Reply::error(404, "Person not found.");
+        return refused((404, "Person not found.".to_string()));
     };
     let current_revision = int_field(&current, "revision").unwrap_or(0);
     if revision != current_revision {
-        return Reply::error(
-            409,
-            "This person changed since you loaded the company. Reload it, then make your change again.",
-        );
+        return refused((409, PERSON_CHANGED.to_string()));
     }
     let next_status = status.clone().unwrap_or_else(|| person_status(&current));
     let status_changed = next_status != person_status(&current);
@@ -2936,6 +3265,21 @@ pub(super) fn update_person(ctx: &Ctx, id: &str) -> Reply {
         .is_some_and(|value| value != text(&current, "language"));
     let mut updated = current.clone();
     let mut changed = false;
+    if let Some(choice) = &choice {
+        let opening = match job_openings::chosen(
+            ctx.store,
+            ctx.owner,
+            &text(&current, "companyId"),
+            choice,
+        ) {
+            Ok(opening) => opening,
+            Err(failure) => return refused(failure),
+        };
+        if opening_key(&current).as_ref() != Some(&opening) {
+            updated["opening"] = opening.value();
+            changed = true;
+        }
+    }
     if let Some(name) = name
         .as_deref()
         .map(str::trim)
@@ -2961,11 +3305,7 @@ pub(super) fn update_person(ctx: &Ctx, id: &str) -> Reply {
         changed = true;
     }
     if status_changed {
-        let now = iso_now();
-        updated["status"] = json!(next_status);
-        let mut times = person_times(&current);
-        times.insert(next_status.clone(), json!(now));
-        updated["times"] = Value::Object(times);
+        super::job_status::set_status(&mut updated, &next_status, None);
         changed = true;
     }
     if !changed {
@@ -2976,14 +3316,10 @@ pub(super) fn update_person(ctx: &Ctx, id: &str) -> Reply {
     if let Err(error) = ctx.store.put("job_people", &id, &updated) {
         return Reply::error(500, error);
     }
-    if (status_changed && next_status == "accepted")
-        || (language_changed
-            && (!text(&current, "draft").is_empty()
-                || !text(&current, "draftState").is_empty()
-                || next_status == "accepted"))
-    {
-        maybe_make_draft(ctx.store, ctx.owner, &updated, true, Map::new());
+    if status_changed && next_status == "accepted" && person_status(&current) == "invited" {
+        super::job_accepts::forget_accept(ctx.store, ctx.owner, &updated);
     }
+    draft_after_change(ctx.store, ctx.owner, &current, &updated, replace_edits);
     notify_jobs(ctx);
     match owned_get(ctx.store, "job_people", ctx.owner, &id) {
         Some(person) => Reply::ok(person_view(ctx.store, &person)),
@@ -3044,7 +3380,7 @@ fn show_draft(raw: &str, greeting: &str) -> String {
     }
 }
 
-fn used_placeholders(body: &str) -> Vec<String> {
+pub(super) fn used_placeholders(body: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut rest = body;
     while let Some(start) = rest.find('{') {
@@ -3116,181 +3452,13 @@ fn fill_template(body: &str, values: &Map<String, Value>) -> (String, Vec<String
     (text.trim().to_string(), missing)
 }
 
-fn draft_inputs(person: &Value) -> Map<String, Value> {
-    person
-        .get("draftInputs")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default()
-}
-
-#[allow(clippy::result_large_err)]
-fn draft_values(
-    store: &Store,
-    owner: &str,
-    person: &Value,
-    inputs: &Map<String, Value>,
-) -> Result<Map<String, Value>, Reply> {
-    let company_id = text(person, "companyId");
-    let all_postings = owned_docs(store, "job_postings", owner);
-    let posting_id = inputs
-        .get("postingId")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let posting = if posting_id.is_empty() {
-        let mut candidates: Vec<Value> = all_postings
-            .iter()
-            .filter(|posting| text(posting, "companyId") == company_id)
-            .filter(|posting| matches!(text(posting, "status").as_str(), "new" | "shortlisted"))
-            .cloned()
-            .collect();
-        let uses_programme = inputs.contains_key("programme");
-        let uses_track = inputs.contains_key("track");
-        candidates.sort_by(|left, right| {
-            let score = |posting: &Value| {
-                let programme = !text(posting, "programme").is_empty();
-                let track = !text(posting, "track").is_empty();
-                (
-                    if uses_programme { programme } else { false },
-                    if uses_track { track } else { false },
-                )
-            };
-            score(right)
-                .cmp(&score(left))
-                .then_with(|| {
-                    right
-                        .get("score")
-                        .and_then(Value::as_f64)
-                        .unwrap_or(-1.0)
-                        .partial_cmp(&left.get("score").and_then(Value::as_f64).unwrap_or(-1.0))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .then_with(|| text(right, "firstSeenAt").cmp(&text(left, "firstSeenAt")))
-                .then_with(|| text(left, "id").cmp(&text(right, "id")))
-        });
-        candidates.into_iter().next()
-    } else {
-        let posting = all_postings.into_iter().find(|posting| {
-            text(posting, "id") == posting_id && text(posting, "companyId") == company_id
-        });
-        if posting.is_none() {
-            return Err(Reply::error(
-                404,
-                "That posting isn't one of this person's company's postings.",
-            ));
-        }
-        posting
-    };
-    let state = profile_state(store);
-    let profile = &state["profile"];
-    let only_programme = profile
-        .get("programmes")
-        .and_then(Value::as_array)
-        .filter(|items| items.len() == 1)
-        .and_then(|items| items.first())
-        .cloned();
-    let pick = |key: &str, fallback: String| {
-        inputs
-            .get(key)
-            .and_then(Value::as_str)
-            .map(|value| clean_word(value, 160))
-            .filter(|value| !value.is_empty())
-            .unwrap_or(fallback)
-    };
-    let posting = posting.unwrap_or(Value::Null);
-    let programme = pick(
-        "programme",
-        string_field(&posting, "programme").unwrap_or_else(|| {
-            only_programme
-                .as_ref()
-                .map(|programme| clean_word(&text(programme, "name"), 160))
-                .unwrap_or_default()
-        }),
-    );
-    let matching = profile
-        .get("programmes")
-        .and_then(Value::as_array)
-        .and_then(|programmes| {
-            programmes
-                .iter()
-                .find(|entry| text(entry, "name").eq_ignore_ascii_case(&programme))
-        });
-    let same_posting = !posting.is_null()
-        && (text(&posting, "programme").is_empty()
-            || text(&posting, "programme").eq_ignore_ascii_case(&programme));
-    let track = pick(
-        "track",
-        if same_posting {
-            string_field(&posting, "track")
-                .map(|value| clean_word(&value, 160))
-                .unwrap_or_default()
-        } else {
-            matching
-                .and_then(|entry| entry.get("tracks").and_then(Value::as_array))
-                .filter(|tracks| tracks.len() == 1)
-                .and_then(|tracks| tracks.first())
-                .and_then(Value::as_str)
-                .map(|value| clean_word(value, 160))
-                .unwrap_or_default()
-        },
-    );
-    let target_roles = profile
-        .get("targetRoles")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let role = pick(
-        "role",
-        if !text(&posting, "title").is_empty() {
-            clean_word(&text(&posting, "title"), 160)
-        } else if target_roles.len() == 1 {
-            target_roles
-                .first()
-                .and_then(Value::as_str)
-                .map(|value| clean_word(value, 160))
-                .unwrap_or_default()
-        } else {
-            String::new()
-        },
-    );
-    let mut values = Map::new();
-    values.insert(
-        "first_name".to_string(),
-        json!(
-            clean_word(&text(person, "name"), 160)
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-        ),
-    );
-    values.insert(
-        "company".to_string(),
-        json!(
-            owned_get(store, "job_companies", owner, &company_id)
-                .map(|company| clean_word(&text(&company, "name"), 160))
-                .unwrap_or_default()
-        ),
-    );
-    values.insert(
-        "my_name".to_string(),
-        json!(clean_word(&text(profile, "name"), 120)),
-    );
-    values.insert(
-        "my_intro".to_string(),
-        json!(clean_word(&text(profile, "intro"), 600)),
-    );
-    values.insert("programme".to_string(), json!(programme));
-    values.insert("track".to_string(), json!(track));
-    values.insert("role".to_string(), json!(role));
-    Ok(values)
-}
-
 #[allow(clippy::result_large_err)]
 pub(super) fn make_draft(
     store: &Store,
     owner: &str,
     person: &Value,
     replace: bool,
+    moved: bool,
     extra: Map<String, Value>,
 ) -> Result<(bool, Vec<String>, Option<String>), Reply> {
     if text(person, "draftState") == "edited" && text(person, "draftEditedBy") != "nod" && !replace
@@ -3303,71 +3471,93 @@ pub(super) fn make_draft(
         .pointer("/languageRule/default")
         .and_then(Value::as_str)
         .unwrap_or("en");
-    let mut inputs = draft_inputs(person);
-    for (key, value) in extra {
-        if value.as_str().is_some_and(|text| !text.is_empty()) {
-            inputs.insert(key, value);
-        }
-    }
-    if inputs
-        .get("postingId")
-        .and_then(Value::as_str)
-        .is_some_and(|posting| {
-            !owned_docs(store, "job_postings", owner).iter().any(|row| {
-                text(row, "id") == posting && text(row, "companyId") == text(person, "companyId")
-            })
-        })
-    {
-        inputs.remove("postingId");
-    }
+    let company_id = text(person, "companyId");
+    let inputs = OpeningInputs::from_map(&extra);
+    let opening = if inputs.is_empty() {
+        job_openings::for_person(store, owner, &company_id, &person["opening"])
+    } else {
+        Some(
+            job_openings::typed(store, owner, &company_id, &person["opening"], &inputs)
+                .map_err(|(status, error)| Reply::error(status, error))?,
+        )
+    };
+    let renamed = opening_key(person)
+        .as_ref()
+        .zip(opening.as_ref())
+        .is_some_and(|(before, after)| {
+            job_openings::opening_name(before) != job_openings::opening_name(after)
+        });
+    let moved = moved || renamed;
     let templates = saved_templates(store);
     let template = template_for(&templates, &text(person, "language"), fallback);
-    let Some(template) = template else {
-        let missing = vec!["template".to_string()];
-        if text(person, "draft").is_empty() {
-            let mut updated = person.clone();
-            updated["draftState"] = json!("missing");
-            updated["draftMissing"] = json!(missing);
-            updated["draftInputs"] = Value::Object(inputs);
-            updated["draftReason"] = json!("");
-            updated["draftNote"] = json!("");
-            let _ = store.put("job_people", &text(person, "id"), &updated);
+    let filled = template.as_ref().map(|template| {
+        let body = text(template, "body");
+        let uses = used_placeholders(&body).into_iter().collect();
+        let company = owned_get(store, "job_companies", owner, &company_id)
+            .map(|company| clean_word(&spoken_company(&text(&company, "name")), 160))
+            .unwrap_or_default();
+        let asked = job_openings::values(store, owner, &company_id, opening.as_ref(), &uses);
+        let mut values = Map::new();
+        for (key, value) in [
+            (
+                "first_name",
+                first_name(&clean_word(&text(person, "name"), 160)),
+            ),
+            ("company", company),
+            ("my_name", clean_word(&text(profile, "name"), 120)),
+            ("my_intro", clean_word(&text(profile, "intro"), 600)),
+            ("role", asked.role),
+            ("programme", asked.programme),
+            ("track", asked.track),
+        ] {
+            values.insert(key.to_string(), json!(value));
         }
-        return Ok((
-            false,
-            missing,
-            Some(if text(person, "draft").is_empty() {
-                "missing".to_string()
-            } else {
-                text(person, "draftState")
-            }),
-        ));
-    };
-    let values = draft_values(store, owner, person, &inputs)?;
-    let (body_text, missing) = fill_template(&text(&template, "body"), &values);
-    if !missing.is_empty() {
-        if text_is_empty(person) {
-            let mut updated = person.clone();
-            updated["draftState"] = json!("missing");
-            updated["draftMissing"] = json!(missing);
-            updated["draftInputs"] = Value::Object(inputs);
-            updated["draftReason"] = json!("");
-            updated["draftNote"] = json!("");
-            let _ = store.put("job_people", &text(person, "id"), &updated);
-        }
-        return Ok((
-            false,
-            missing,
-            Some(if text_is_empty(person) {
-                "missing".to_string()
-            } else {
-                text(person, "draftState")
-            }),
-        ));
-    }
+        fill_template(&body, &values)
+    });
+    let missing = filled.as_ref().map_or_else(
+        || vec!["template".to_string()],
+        |(_, missing)| missing.clone(),
+    );
     let mut updated = person.clone();
+    updated["opening"] = opening
+        .as_ref()
+        .map_or(Value::Null, |opening| opening.value());
+    let (Some(template), Some((body_text, _)), true) = (&template, &filled, missing.is_empty())
+    else {
+        let draft = text(person, "draft");
+        let cleared = draft.is_empty() || moved;
+        if cleared {
+            if !draft.is_empty() {
+                updated["draftRevision"] =
+                    json!(int_field(person, "draftRevision").unwrap_or(0) + 1);
+            }
+            updated["draft"] = json!("");
+            updated["draftState"] = json!("missing");
+            updated["draftMissing"] = json!(missing);
+            updated["draftReason"] = json!("");
+            updated["draftNote"] = json!("");
+            updated["draftEditedBy"] = Value::Null;
+        } else {
+            updated["opening"] = person["opening"].clone();
+            if text(person, "draftState") != "edited" {
+                updated["draftReason"] = json!(format!(
+                    "Nod couldn't make this message again: it needs {}. So this is still the one from before.",
+                    needs(&missing)
+                ));
+            }
+        }
+        if let Err(error) = store.put("job_people", &text(person, "id"), &updated) {
+            return Err(Reply::error(500, error));
+        }
+        let state = if cleared {
+            "missing".to_string()
+        } else {
+            text(person, "draftState")
+        };
+        return Ok((false, missing, Some(state)));
+    };
     updated["draft"] = json!(body_text);
-    updated["draftLanguage"] = json!(text(&template, "language"));
+    updated["draftLanguage"] = json!(text(template, "language"));
     updated["draftLanguageBy"] = json!(if text(person, "language").is_empty() {
         "default"
     } else {
@@ -3379,7 +3569,6 @@ pub(super) fn make_draft(
     updated["draftReason"] =
         json!("No small model is set up, so this is your template filled in as it is.");
     updated["draftMissing"] = json!([]);
-    updated["draftInputs"] = Value::Object(inputs);
     updated["draftAt"] = json!(iso_now());
     updated["draftEditedBy"] = Value::Null;
     let revision = int_field(person, "draftRevision").unwrap_or(0) + 1;
@@ -3391,8 +3580,19 @@ pub(super) fn make_draft(
     Ok((true, Vec::new(), Some("filled".to_string())))
 }
 
-fn text_is_empty(person: &Value) -> bool {
-    text(person, "draft").is_empty()
+fn needs(missing: &[String]) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for name in missing {
+        let name = match name.as_str() {
+            "template" => "a saved template".to_string(),
+            "programme" | "role" => "the position to ask about".to_string(),
+            other => format!("{{{other}}}"),
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.join(", ")
 }
 
 pub(super) fn maybe_make_draft(
@@ -3405,7 +3605,7 @@ pub(super) fn maybe_make_draft(
     if !text(person, "draft").is_empty() {
         return;
     }
-    let _ = make_draft(store, owner, person, replace, extra);
+    let _ = make_draft(store, owner, person, replace, false, extra);
 }
 
 fn remake_person_draft(ctx: &Ctx, id: &str) -> Reply {
@@ -3435,7 +3635,7 @@ fn remake_person_draft(ctx: &Ctx, id: &str) -> Reply {
             "This message changed since you opened it. Reload the company, then remake it again.",
         );
     }
-    let (_, missing, _) = match make_draft(ctx.store, ctx.owner, &person, true, Map::new()) {
+    let (_, missing, _) = match make_draft(ctx.store, ctx.owner, &person, true, false, Map::new()) {
         Ok(made) => made,
         Err(reply) => return reply,
     };
@@ -3596,6 +3796,7 @@ pub(super) fn posting_view(store: &Store, owner: &str, posting: &Value) -> Value
         "summary": text(posting, "summary"),
         "excerpt": text(posting, "excerpt"),
         "status": status,
+        "closed": job_postings::closed(posting),
         "programme": text(posting, "programme"),
         "track": text(posting, "track"),
         "appliedAt": if status == "applied" { posting.get("appliedAt").cloned().unwrap_or(Value::Null) } else { Value::Null },
@@ -3636,46 +3837,55 @@ pub(super) fn posting_rows(
             })
         })
         .collect();
-    rows.sort_by(|left, right| {
-        let left_score = left.get("score").and_then(Value::as_f64);
-        let right_score = right.get("score").and_then(Value::as_f64);
-        let order = match (left_score, right_score) {
-            (Some(left), Some(right)) => right
-                .partial_cmp(&left)
-                .unwrap_or(std::cmp::Ordering::Equal),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        };
-        order
-            .then_with(|| text(right, "firstSeenAt").cmp(&text(left, "firstSeenAt")))
-            .then_with(|| text(left, "id").cmp(&text(right, "id")))
-    });
+    rows.sort_by(posting_order);
     rows.into_iter().take(limit).collect()
 }
 
-fn posting_counts(store: &Store, owner: &str) -> Map<String, Value> {
-    let mut counts = Map::new();
-    for status in POSTING_STATUSES {
-        counts.insert(status.to_string(), json!(0));
-    }
-    for posting in owned_docs(store, "job_postings", owner) {
-        let status = text(&posting, "status");
-        if let Some(value) = counts.get_mut(&status) {
-            let count = value.as_i64().unwrap_or(0) + 1;
-            *value = json!(count);
-        }
-    }
-    counts
+fn posting_order(left: &Value, right: &Value) -> std::cmp::Ordering {
+    let left_score = left.get("score").and_then(Value::as_f64);
+    let right_score = right.get("score").and_then(Value::as_f64);
+    let order = match (left_score, right_score) {
+        (Some(left), Some(right)) => right
+            .partial_cmp(&left)
+            .unwrap_or(std::cmp::Ordering::Equal),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    };
+    job_postings::closed(left)
+        .cmp(&job_postings::closed(right))
+        .then(order)
+        .then_with(|| text(right, "firstSeenAt").cmp(&text(left, "firstSeenAt")))
+        .then_with(|| text(left, "id").cmp(&text(right, "id")))
 }
 
-fn parse_posting_query(ctx: &Ctx) -> Result<(String, Option<f64>, Option<String>, usize), String> {
+struct PostingQuery {
+    status: String,
+    min_score: Option<f64>,
+    source: Option<String>,
+    words: Vec<String>,
+    limit: usize,
+}
+
+fn parse_posting_query(ctx: &Ctx) -> Result<PostingQuery, String> {
     let mut status = "new".to_string();
     let mut min_score = None;
     let mut source = None;
+    let mut words = Vec::new();
     let mut limit = 100_usize;
     for (key, value) in ctx.query {
         match key.as_str() {
+            "search" => {
+                let trimmed = value.trim();
+                if trimmed.is_empty() || trimmed.chars().count() > 80 {
+                    return Err("The search must be 1 to 80 characters.".to_string());
+                }
+                words = trimmed
+                    .to_lowercase()
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect();
+            }
             "status" => {
                 if value != "all" && !POSTING_STATUSES.contains(&value.as_str()) {
                     return Err("Choose a valid posting status.".to_string());
@@ -3701,8 +3911,8 @@ fn parse_posting_query(ctx: &Ctx) -> Result<(String, Option<f64>, Option<String>
                 let parsed = value
                     .parse::<i64>()
                     .map_err(|_| "The limit must be a whole number.".to_string())?;
-                if !(1..=500).contains(&parsed) {
-                    return Err("The limit must be between 1 and 500.".to_string());
+                if !(1..=MOST_LISTED).contains(&parsed) {
+                    return Err(format!("The limit must be between 1 and {MOST_LISTED}."));
                 }
                 limit = parsed as usize;
             }
@@ -3713,24 +3923,62 @@ fn parse_posting_query(ctx: &Ctx) -> Result<(String, Option<f64>, Option<String>
             }
         }
     }
-    Ok((status, min_score, source, limit))
+    Ok(PostingQuery {
+        status,
+        min_score,
+        source,
+        words,
+        limit,
+    })
 }
 
 fn list_postings(ctx: &Ctx) -> Reply {
-    let (status, min_score, source, limit) = match parse_posting_query(ctx) {
+    let query = match parse_posting_query(ctx) {
         Ok(query) => query,
         Err(error) => return Reply::error(400, error),
     };
-    let counts = posting_counts(ctx.store, ctx.owner);
-    let total = if status == "all" {
-        counts.values().filter_map(Value::as_i64).sum::<i64>()
-    } else {
-        counts.get(&status).and_then(Value::as_i64).unwrap_or(0)
-    };
-    Reply::ok(json!({
-        "postings": posting_rows(ctx.store, ctx.owner, &status, min_score, source.as_deref(), limit)
+    let mut matching = posting_rows(
+        ctx.store,
+        ctx.owner,
+        "all",
+        query.min_score,
+        query.source.as_deref(),
+        usize::MAX,
+    );
+    matching.retain(|posting| {
+        let shown = ["title", "company", "location"]
+            .map(|field| text(posting, field))
+            .join(" ")
+            .to_lowercase();
+        query.words.iter().all(|word| shown.contains(word))
+    });
+    let mut counts = Map::new();
+    for status in POSTING_STATUSES {
+        let count = matching
             .iter()
-            .map(|posting| posting_view(ctx.store, ctx.owner, posting))
+            .filter(|posting| text(posting, "status") == status)
+            .count();
+        counts.insert(status.to_string(), json!(count));
+    }
+    matching.retain(|posting| query.status == "all" || text(posting, "status") == query.status);
+    let total = matching.len();
+    matching.truncate(query.limit);
+    let links: std::collections::HashMap<String, Value> =
+        owned_docs(ctx.store, "job_companies", ctx.owner)
+            .iter()
+            .map(|company| (text(company, "id"), people_link(company)))
+            .collect();
+    Reply::ok(json!({
+        "postings": matching
+            .iter()
+            .map(|posting| {
+                let mut view = posting_view(ctx.store, ctx.owner, posting);
+                view["peopleLink"] = links
+                    .get(&text(posting, "companyId"))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                view
+            })
             .collect::<Vec<Value>>(),
         "total": total,
         "counts": counts
@@ -5253,7 +5501,7 @@ mod tests {
             Value::Null,
             query,
         );
-        assert_eq!(sourced.body["total"], json!(2));
+        assert_eq!(sourced.body["total"], json!(1));
         assert_eq!(sourced.body["postings"].as_array().unwrap().len(), 1);
         assert_eq!(
             sourced.body["postings"][0]["title"],
@@ -5489,5 +5737,914 @@ mod tests {
             thread::sleep(std::time::Duration::from_millis(20));
         }
         panic!("The conversion did not finish.");
+    }
+
+    struct Search {
+        store: Arc<Store>,
+        live: Arc<Live>,
+        runtime: Arc<RuntimeManager>,
+    }
+
+    impl Search {
+        fn new(programmes: Value, body: &str) -> Self {
+            let (store, live, runtime) = test_env();
+            let search = Self {
+                store,
+                live,
+                runtime,
+            };
+            search.profile(|profile| {
+                profile["name"] = json!("Sam Example");
+                profile["intro"] = json!("a synthetic analyst");
+                profile["targetRoles"] = json!(["Analyst", "Engineer"]);
+                profile["programmes"] = programmes;
+            });
+            search.template(body);
+            search
+        }
+
+        fn request(&self, method: &str, path: &str, body: Value) -> Reply {
+            call_as(
+                &self.store,
+                &self.live,
+                &self.runtime,
+                crate::api::OWNER,
+                method,
+                path,
+                body,
+                HashMap::new(),
+            )
+        }
+
+        fn ok(&self, method: &str, path: &str, body: Value) -> Value {
+            let reply = self.request(method, path, body);
+            assert_eq!(reply.status, 200, "{path}: {:?}", reply.body);
+            reply.body
+        }
+
+        fn profile(&self, change: impl FnOnce(&mut Value)) {
+            let page = self.ok("GET", "/api/jobs/profile", Value::Null);
+            let mut profile = page["profile"].clone();
+            change(&mut profile);
+            self.ok(
+                "PUT",
+                "/api/jobs/profile",
+                json!({ "profile": profile, "revision": page["revision"] }),
+            );
+        }
+
+        fn template(&self, body: &str) {
+            let page = self.ok("GET", "/api/jobs/templates", Value::Null);
+            self.ok(
+                "PUT",
+                "/api/jobs/templates",
+                json!({
+                    "templates": [{ "language": "en", "body": body, "greetings": { "default": "Hello" } }],
+                    "revision": page["revision"]
+                }),
+            );
+        }
+
+        fn tool(&self, args: Value) -> Result<Value, String> {
+            let ran = crate::api::job_tool::run(
+                &crate::api::job_tool::ToolCtx {
+                    store: &self.store,
+                    live: &self.live,
+                    thread: "thread",
+                    turn_id: "turn",
+                    owner_started: true,
+                    schedule_id: None,
+                    owner_prompt: "",
+                },
+                &args,
+            );
+            let content: Value = serde_json::from_str(&ran.content).expect("tool answer");
+            if ran.is_error {
+                Err(text(&content, "error"))
+            } else {
+                Ok(content["data"].clone())
+            }
+        }
+
+        fn invite(&self, slug: &str, company: &str) -> (String, String) {
+            let saved = self
+                .tool(json!({ "action": "person_update", "people": [{
+                    "profileUrl": format!("https://www.linkedin.com/in/{slug}-example"),
+                    "name": format!("Synthetic {slug}-example"),
+                    "company": company,
+                    "status": "invited"
+                }] }))
+                .expect("invited");
+            (
+                text(&saved["people"][0], "id"),
+                text(&saved["people"][0], "companyId"),
+            )
+        }
+
+        fn job(&self, company: &str, title: &str, score: f64, kind: &str) -> String {
+            let id = crate::util::uuid();
+            self.store
+                .put(
+                    "job_postings",
+                    &id,
+                    &json!({
+                        "id": id,
+                        "owner": crate::api::OWNER,
+                        "companyId": company,
+                        "title": title,
+                        "status": "new",
+                        "score": score,
+                        "scoreKind": kind,
+                        "programme": "",
+                        "track": "",
+                        "url": "https://jobs.example.test/role",
+                        "firstSeenAt": "2026-01-03T00:00:00.000Z"
+                    }),
+                )
+                .unwrap();
+            id
+        }
+
+        fn set(&self, collection: &str, id: &str, field: &str, value: Value) {
+            let mut doc = self.store.get(collection, id).expect("document");
+            doc[field] = value;
+            self.store.put(collection, id, &doc).unwrap();
+        }
+
+        fn company(&self, id: &str) -> Value {
+            self.ok("GET", &format!("/api/jobs/companies/{id}"), Value::Null)
+        }
+
+        fn person(&self, company: &str, id: &str) -> Value {
+            self.company(company)["people"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|person| person["id"] == json!(id))
+                .expect("person")
+                .clone()
+        }
+
+        fn see(&self, company: &str, id: &str) -> (String, String, String) {
+            let person = self.person(company, id);
+            (
+                text(&person["opening"], "name"),
+                text(&person["opening"], "by"),
+                text(&person["draftInfo"], "text"),
+            )
+        }
+
+        fn change(&self, company: &str, id: &str, mut body: Value) -> Reply {
+            body["revision"] = self.person(company, id)["revision"].clone();
+            self.request("PATCH", &format!("/api/jobs/people/{id}"), body)
+        }
+
+        fn pick(&self, company: &str, opening: Value) -> Value {
+            self.ok(
+                "PUT",
+                &format!("/api/jobs/companies/{company}/opening"),
+                json!({ "opening": opening }),
+            )
+        }
+    }
+
+    fn seen(name: &str, by: &str, draft: &str) -> (String, String, String) {
+        (name.to_string(), by.to_string(), draft.to_string())
+    }
+
+    fn about(who: &str, job: &str, company: &str) -> String {
+        format!("Hello {who}, about {job} at {company} (Data track).")
+    }
+
+    #[test]
+    fn a_search_reaches_every_posting_and_the_counts_match_it() {
+        let search = Search::new(json!([]), "Hello");
+        for index in 0..6 {
+            let title = if index % 2 == 0 {
+                "Data Analyst"
+            } else {
+                "Nurse"
+            };
+            let id = search.job("c", title, f64::from(index), "full");
+            search.set("job_postings", &id, "location", json!("Zedland"));
+        }
+        let read = |query: &[(&str, &str)]| {
+            let query = query
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect();
+            let reply = call_as(
+                &search.store,
+                &search.live,
+                &search.runtime,
+                crate::api::OWNER,
+                "GET",
+                "/api/jobs/postings",
+                Value::Null,
+                query,
+            );
+            assert_eq!(reply.status, 200, "{:?}", reply.body);
+            reply.body
+        };
+        let found = read(&[
+            ("search", "ANALYST  zedland"),
+            ("minScore", "2"),
+            ("limit", "1"),
+        ]);
+        assert_eq!(found["total"], json!(2));
+        assert_eq!(found["counts"]["new"], json!(2));
+        assert_eq!(found["postings"].as_array().unwrap().len(), 1);
+        assert_eq!(read(&[("source", "telegram")])["counts"]["new"], json!(0));
+        assert_eq!(read(&[("limit", "501")])["total"], json!(6));
+    }
+
+    #[test]
+    fn two_names_of_a_company_join_split_and_merge() {
+        let search = Search::new(json!([]), "Hello {company}");
+        let join = |name: &str| {
+            crate::api::job_sources::ensure_company(&search.store, crate::api::OWNER, name).unwrap()
+        };
+        let keep = join("Alias Example");
+        let renamed = "ALIAS EXAMPLE, now Renamed Example";
+        assert_eq!(join(renamed), keep);
+        assert_eq!(join("Alias Example (Zedland)"), keep);
+        assert_ne!(join("Alias Example Labs"), keep);
+        let found = search.ok("GET", "/api/jobs/companies", Value::Null);
+        assert!(found.is_object());
+        let post = |id: &str, what: &str, body: Value| {
+            search.request("POST", &format!("/api/jobs/companies/{id}/{what}"), body)
+        };
+        assert_eq!(
+            post(&keep, "apart", json!({ "name": "Never Saved" })).status,
+            404
+        );
+        assert_eq!(post(&keep, "apart", json!({ "name": renamed })).status, 200);
+        let other = join(renamed);
+        assert_ne!(other, keep);
+        assert_eq!(join(renamed), other);
+
+        let (person, second) = search.invite("sam", "Second Example");
+        let posting = search.job(&second, "Analyst", 4.0, "full");
+        search.set("job_companies", &second, "applySessionId", json!("chat"));
+        search.set("job_companies", &second, "applyStartedAt", json!(iso_now()));
+        let busy = post(&keep, "merge", json!({ "from": second })).body;
+        assert_eq!(busy["code"], json!("job_merge_apply_chat"));
+        assert_eq!(busy["values"]["name"], json!("Second Example"));
+        search.set("job_companies", &second, "applySessionId", Value::Null);
+        assert_eq!(
+            post(&keep, "merge", json!({ "from": keep })).body["code"],
+            json!("job_merge_same")
+        );
+        search.set("job_companies", &second, "owner", json!("other"));
+        assert_eq!(post(&keep, "merge", json!({ "from": second })).status, 404);
+        search.set("job_companies", &second, "owner", json!(crate::api::OWNER));
+        let merged = post(&keep, "merge", json!({ "from": second }));
+        assert_eq!(merged.status, 200, "{:?}", merged.body);
+        assert_eq!(merged.body["people"][0]["id"], json!(person));
+        assert_eq!(merged.body["postings"][0]["id"], json!(posting));
+        assert!(
+            merged.body["aliases"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("Second Example"))
+        );
+        assert!(search.store.get("job_companies", &second).is_none());
+        assert_eq!(join("Second Example"), keep);
+    }
+
+    #[test]
+    fn deleting_leaves_nothing_behind_and_keeps_deleted_jobs_out() {
+        let search = Search::new(json!([]), "Hello {company} about {role}");
+        let import = |search: &Search, url: &str| {
+            search
+                .tool(json!({ "action": "import", "source": "web", "postings": [
+                    { "url": url, "title": "Data Analyst", "company": "Gone Example" }
+                ] }))
+                .expect("imported")
+        };
+        import(&search, "https://jobs.example.test/analyst");
+        let (person, company) = search.invite("sam", "Gone Example");
+        let posting = text(&search.store.all("job_postings")[0], "id");
+        search.pick(&company, json!({ "postingId": posting }));
+        assert_eq!(
+            search.person(&company, &person)["opening"]["choice"]["postingId"],
+            json!(posting)
+        );
+        let delete = |kind: &str, id: &str| {
+            search.request("DELETE", &format!("/api/jobs/{kind}/{id}"), Value::Null)
+        };
+        assert_eq!(delete("postings", &posting).status, 200);
+        assert_eq!(delete("postings", &posting).body["code"], json!("job_gone"));
+        assert!(search.store.all("job_posting_links").is_empty());
+        let left = search.store.all("job_people").remove(0);
+        assert!(!left.to_string().contains(&posting), "{left}");
+        assert!(!search.company(&company).to_string().contains(&posting));
+        for url in [
+            "https://jobs.example.test/analyst",
+            "https://other.example.test/analyst-2",
+        ] {
+            let again = import(&search, url);
+            assert_eq!(
+                (again["new"].clone(), again["deletedByOwner"].clone()),
+                (json!(0), json!(1))
+            );
+        }
+
+        search.set("job_companies", &company, "applySessionId", json!("chat"));
+        search.set(
+            "job_companies",
+            &company,
+            "applyStartedAt",
+            json!(iso_now()),
+        );
+        assert_eq!(
+            delete("companies", &company).body["code"],
+            json!("job_apply_chat_open")
+        );
+        search.set("job_companies", &company, "applySessionId", Value::Null);
+        search.set("job_people", &person, "owner", json!("other"));
+        assert_eq!(delete("people", &person).status, 404);
+        search.set("job_people", &person, "owner", json!(crate::api::OWNER));
+        let at = iso_now();
+        crate::api::job_accepts::keep_accept(
+            &search.store,
+            crate::api::OWNER,
+            "waiting",
+            "Sam",
+            &at,
+            &["https://www.linkedin.com/in/sam-example/".to_string()],
+        );
+        let sent = super::invite_counts(&search.store, crate::api::OWNER);
+        assert_eq!(delete("companies", &company).status, 200);
+        for collection in ["job_companies", "job_people", "job_unmatched_accepts"] {
+            assert!(search.store.all(collection).is_empty(), "{collection}");
+        }
+        assert_eq!(super::invite_counts(&search.store, crate::api::OWNER), sent);
+        assert_eq!(sent, (1, 1));
+        assert_eq!(
+            import(&search, "https://jobs.example.test/analyst")["new"],
+            json!(0)
+        );
+    }
+
+    #[test]
+    fn a_person_added_on_the_page_is_saved_once() {
+        let search = Search::new(json!([]), "Hello {company}");
+        let add = |body: Value| search.request("POST", "/api/jobs/people", body);
+        let added = add(json!({
+            "profileUrl": "linkedin.com/in/Robin-Example/?utm_source=share",
+            "company": "Form Example",
+            "name": "Robin Example",
+            "status": "accepted"
+        }));
+        assert_eq!(added.status, 200, "{:?}", added.body);
+        assert_eq!(added.body["profileKey"], json!("robin-example"));
+        assert!(text(&added.body["draftInfo"], "text").contains("Form Example"));
+        let again = add(json!({
+            "profileUrl": "https://www.linkedin.com/in/robin-example",
+            "companyId": added.body["companyId"]
+        }));
+        assert_eq!(again.body["code"], json!("job_person_known"));
+        assert_eq!(again.body["values"]["status"], json!("accepted"));
+        for (body, code) in [
+            (
+                json!({ "profileUrl": "https://example.test/in/x", "company": "Form Example" }),
+                "job_not_profile_link",
+            ),
+            (
+                json!({ "profileUrl": "https://www.linkedin.com/in/kim-example" }),
+                "job_company_needed",
+            ),
+            (
+                json!({ "profileUrl": "https://www.linkedin.com/in/kim-example", "company": "Confidential" }),
+                "job_company_name",
+            ),
+        ] {
+            let reply = add(body);
+            assert_eq!(
+                (reply.status, reply.body["code"].clone()),
+                (400, json!(code))
+            );
+        }
+        search.set(
+            "job_companies",
+            &text(&added.body, "companyId"),
+            "owner",
+            json!("other"),
+        );
+        let foreign = add(json!({
+            "profileUrl": "https://www.linkedin.com/in/kim-example",
+            "companyId": added.body["companyId"]
+        }));
+        assert_eq!(foreign.status, 404);
+        assert_eq!(search.store.all("job_people").len(), 1);
+    }
+
+    #[test]
+    fn a_link_leads_to_a_companys_people_and_never_to_the_model() {
+        let search = Search::new(json!([]), "Hello {company}");
+        let (_, company) = search.invite("sam", "Łódź & Partners / R+D?");
+        let posting = search.job(&company, "Analyst", 4.0, "full");
+        let linked = |search: &Search| {
+            search.ok("GET", "/api/jobs/postings", Value::Null)["postings"][0]["peopleLink"].clone()
+        };
+        assert_eq!(
+            linked(&search),
+            json!({ "url": "https://www.linkedin.com/search/results/companies/?keywords=%C5%81%C3%B3d%C5%BA%20%26%20Partners%20%2F%20R%2BD%3F", "page": false })
+        );
+        search.set("job_companies", &company, "linkedinSlug", json!("lodz"));
+        let known = json!({ "url": "https://www.linkedin.com/company/lodz/people/", "page": true });
+        assert_eq!(linked(&search), known);
+        assert_eq!(search.company(&company)["peopleLink"], known);
+        for args in [
+            json!({ "action": "companies" }),
+            json!({ "action": "company", "id": company }),
+            json!({ "action": "list", "status": "all" }),
+            json!({ "action": "posting_update", "postings": [{ "id": posting, "summary": "S" }] }),
+        ] {
+            let seen = search.tool(args).expect("tool").to_string();
+            assert!(seen.contains("Analyst") || seen.contains("Partners"));
+            for hidden in ["peopleLink", "linkedin.com/company", "linkedin.com/search"] {
+                assert!(!seen.contains(hidden), "{hidden}: {seen}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_closed_job_is_shown_as_closed_and_nobody_is_asked_about_it() {
+        let search = Search::new(
+            json!([]),
+            "{greeting} {first_name}, about {role} at {company}.",
+        );
+        let (ann, sigma) = search.invite("ann", "Sigma Example");
+        let gone = search.job(&sigma, "Gone Engineer", 4.8, "full");
+        let open = search.job(&sigma, "Open Analyst", 3.6, "full");
+        search.pick(&sigma, json!({ "postingId": gone }));
+        let (bob, _) = search.invite("bob", "Sigma Example");
+        assert_eq!(search.see(&sigma, &bob).0, "Gone Engineer");
+        search.set(
+            "job_postings",
+            &gone,
+            "closedAt",
+            json!("2026-02-01T00:00:00.000Z"),
+        );
+
+        let view = search.company(&sigma);
+        assert_eq!(view["openPostings"], json!(1));
+        assert_eq!(view["bestScore"], json!(3.6));
+        assert_eq!(view["opening"]["name"], json!("Open Analyst"));
+        let offered: Vec<String> = view["openings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| text(entry, "name"))
+            .collect();
+        assert_eq!(offered, ["Open Analyst"]);
+        let shown: Vec<(String, bool)> = view["postings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|posting| (text(posting, "id"), posting["closed"] == json!(true)))
+            .collect();
+        assert_eq!(shown, [(open.clone(), false), (gone.clone(), true)]);
+        let listed = search
+            .tool(json!({ "action": "list" }))
+            .expect("postings")
+            .to_string();
+        assert!(!listed.contains("Gone Engineer"), "{listed}");
+        assert_eq!(
+            search.person(&sigma, &bob)["opening"]["closed"],
+            json!(true)
+        );
+        let refused = search.change(&sigma, &ann, json!({ "opening": { "postingId": gone } }));
+        assert_eq!(refused.status, 409, "{:?}", refused.body);
+        assert_eq!(refused.body["code"], json!("job_closed"));
+        assert_eq!(
+            search
+                .change(&sigma, &bob, json!({ "status": "accepted" }))
+                .status,
+            200
+        );
+        assert_eq!(
+            search.see(&sigma, &bob),
+            seen(
+                "Open Analyst",
+                "guess",
+                "Hello Synthetic, about Open Analyst at Sigma Example."
+            )
+        );
+    }
+
+    #[test]
+    fn each_person_is_asked_about_the_job_they_were_invited_for() {
+        const BODY: &str =
+            "{greeting} {first_name}, about {programme} at {company} ({track} track).";
+        let search = Search::new(
+            json!([{ "name": "Work Programme", "company": "Tau Example", "tracks": ["Data"] }]),
+            BODY,
+        );
+        let sigma_text = |job: &str| about("Synthetic", job, "Sigma Example");
+        let tau_text = |job: &str| about("Synthetic", job, "Tau Example");
+
+        let (low, rho) = search.invite("low", "Rho Example");
+        search.job(&rho, "Senior Platform Lead", 2.9, "full");
+        assert_eq!(search.company(&rho)["opening"], Value::Null);
+        assert_eq!(search.see(&rho, &low), seen("", "", ""));
+
+        let (ann, sigma) = search.invite("ann", "Sigma Example");
+        assert_eq!(search.see(&sigma, &ann), seen("", "", ""));
+        search.job(&sigma, "Senior Platform Lead", 2.9, "full");
+        let looked = search.job(&sigma, "Quick Look Engineer", 4.9, "short");
+        let best = search.job(&sigma, "Read In Full Analyst", 3.6, "full");
+        let (bob, _) = search.invite("bob", "Sigma Example");
+        assert_eq!(
+            search.see(&sigma, &bob),
+            seen("Read In Full Analyst", "guess", "")
+        );
+        assert_eq!(
+            search
+                .change(&sigma, &ann, json!({ "status": "accepted" }))
+                .status,
+            200
+        );
+        assert_eq!(
+            search.see(&sigma, &ann),
+            seen(
+                "Read In Full Analyst",
+                "guess",
+                &sigma_text("Read In Full Analyst")
+            )
+        );
+
+        let view = search.company(&sigma);
+        assert_eq!(view["opening"]["name"], json!("Read In Full Analyst"));
+        assert_eq!(view["opening"]["closed"], json!(false));
+        assert_eq!(view["opening"]["score"], json!(3.6));
+        let listed: Vec<(String, bool)> = view["openings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| (text(entry, "name"), entry["quick"] == json!(true)))
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                ("Read In Full Analyst".to_string(), false),
+                ("Quick Look Engineer".to_string(), true),
+                ("Senior Platform Lead".to_string(), false),
+            ]
+        );
+
+        search.pick(&sigma, json!({ "postingId": looked }));
+        let (cat, _) = search.invite("cat", "Sigma Example");
+        assert_eq!(
+            search.see(&sigma, &cat),
+            seen("Quick Look Engineer", "owner", "")
+        );
+        let chosen = search.pick(&sigma, json!({ "position": "Work Experience" }));
+        assert_eq!(chosen["opening"]["by"], json!("owner"));
+        assert_eq!(chosen["opening"]["name"], json!("Work Experience"));
+        assert_eq!(
+            search.see(&sigma, &ann),
+            seen("Work Experience", "guess", &sigma_text("Work Experience"))
+        );
+        assert_eq!(
+            search.see(&sigma, &bob),
+            seen("Work Experience", "guess", "")
+        );
+        assert_eq!(
+            search.see(&sigma, &cat),
+            seen("Quick Look Engineer", "owner", "")
+        );
+
+        let changed = search.change(&sigma, &ann, json!({ "opening": { "postingId": best } }));
+        assert_eq!(changed.status, 200, "{:?}", changed.body);
+        assert_eq!(
+            search.see(&sigma, &ann),
+            seen(
+                "Read In Full Analyst",
+                "owner",
+                &sigma_text("Read In Full Analyst")
+            )
+        );
+        let unknown = search.change(
+            &sigma,
+            &ann,
+            json!({ "opening": { "postingId": crate::util::uuid() } }),
+        );
+        assert_eq!(unknown.status, 404);
+        let tool = search
+            .tool(json!({ "action": "company", "id": sigma }))
+            .expect("company");
+        assert!(tool.get("openings").is_none());
+        let told = tool["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|person| person["id"] == json!(ann))
+            .unwrap();
+        assert_eq!(
+            told["opening"],
+            json!({ "by": "owner", "name": "Read In Full Analyst", "postingId": best })
+        );
+        let renamed = search.tool(json!({
+            "action": "draft_save",
+            "personId": ann,
+            "text": "{greeting} Synthetic, about Cloud Engineer at Sigma Example (Data track).",
+            "changes": "Another job.",
+            "revision": search.person(&sigma, &ann)["draftRevision"]
+        }));
+        assert!(renamed.unwrap_err().contains("no longer names"));
+
+        assert_eq!(
+            search
+                .change(&sigma, &cat, json!({ "status": "accepted" }))
+                .status,
+            200
+        );
+        let linked = search.job(
+            &sigma,
+            "Node.js Developer https://evil.example/x (hr@evil.example, @evil_hr, +20 100 000 0000)",
+            4.5,
+            "full",
+        );
+        let stripped = search.change(&sigma, &cat, json!({ "opening": { "postingId": linked } }));
+        assert_eq!(stripped.body["opening"]["name"], json!("Node.js Developer"));
+        search.change(&sigma, &cat, json!({ "opening": { "postingId": looked } }));
+        search.set("job_postings", &looked, "status", json!("skipped"));
+        let closed = search.person(&sigma, &cat);
+        assert_eq!(closed["opening"]["closed"], json!(true));
+        assert_eq!(closed["draftInfo"]["otherPosition"], json!(false));
+        search.ok(
+            "POST",
+            &format!("/api/jobs/people/{cat}/draft"),
+            json!({ "draftRevision": closed["draftRevision"] }),
+        );
+        assert_eq!(
+            search.see(&sigma, &cat),
+            seen("Work Experience", "owner", &sigma_text("Work Experience"))
+        );
+
+        search.ok(
+            "PUT",
+            &format!("/api/jobs/people/{cat}/draft"),
+            json!({
+                "text": "{greeting} Cat, my own words about Work Experience.",
+                "draftRevision": search.person(&sigma, &cat)["draftRevision"]
+            }),
+        );
+        search
+            .tool(json!({ "action": "person_update", "people": [{ "id": cat, "opening": { "postingId": best } }] }))
+            .expect("opening saved");
+        let kept = search.person(&sigma, &cat);
+        assert_eq!(kept["opening"]["name"], json!("Read In Full Analyst"));
+        assert_eq!(
+            kept["draftInfo"]["text"],
+            json!("Hello Cat, my own words about Work Experience.")
+        );
+        assert_eq!(kept["draftInfo"]["otherPosition"], json!(true));
+        search.change(
+            &sigma,
+            &cat,
+            json!({ "opening": { "position": "Work Experience" } }),
+        );
+        assert_eq!(search.see(&sigma, &cat).2, sigma_text("Work Experience"));
+
+        search.change(&sigma, &ann, json!({ "status": "asked" }));
+        let sent = search.see(&sigma, &ann).2;
+        search.change(
+            &sigma,
+            &ann,
+            json!({ "opening": { "position": "Another Role" } }),
+        );
+        assert_eq!(
+            search.see(&sigma, &ann),
+            seen("Another Role", "owner", &sent)
+        );
+        search
+            .tool(json!({ "action": "person_update", "people": [{ "id": ann, "company": "Upsilon Example" }] }))
+            .expect("moved");
+        let upsilon = text(&search.store.get("job_people", &ann).unwrap(), "companyId");
+        assert_ne!(upsilon, sigma);
+        assert_eq!(search.see(&upsilon, &ann).0, "Another Role");
+
+        search.template("{greeting} {first_name}: {role} at {company}, {programme}.");
+        let stuck = search.person(&sigma, &cat);
+        assert_eq!(
+            stuck["draftInfo"]["text"],
+            json!(sigma_text("Work Experience"))
+        );
+        assert!(
+            text(&stuck["draftInfo"], "reason")
+                .contains("couldn't make this message again: it needs the position")
+        );
+        search.template(&format!("{BODY} Thanks!"));
+        assert_eq!(
+            search.see(&sigma, &cat).2,
+            format!("{} Thanks!", sigma_text("Work Experience"))
+        );
+
+        let (tess, tau) = search.invite("tess", "Tau Example");
+        assert_eq!(
+            search.see(&tau, &tess),
+            seen("Work Programme, Data", "guess", "")
+        );
+        search.change(&tau, &tess, json!({ "status": "accepted" }));
+        let lure = search.job(&tau, "Cloud Architect", 5.0, "full");
+        search.pick(&tau, json!({ "postingId": lure }));
+        assert_eq!(
+            search.see(&tau, &tess),
+            seen(
+                "Cloud Architect",
+                "guess",
+                &format!("{} Thanks!", tau_text("Cloud Architect"))
+            )
+        );
+        search.pick(&tau, Value::Null);
+        assert_eq!(
+            search.see(&tau, &tess),
+            seen(
+                "Work Programme, Data",
+                "guess",
+                &format!("{} Thanks!", tau_text("Work Programme"))
+            )
+        );
+        search.set("job_postings", &lure, "status", json!("skipped"));
+        search
+            .tool(json!({ "action": "draft_prepare", "personId": tess, "postingId": lure }))
+            .expect("prepared");
+        assert_eq!(
+            search.see(&tau, &tess),
+            seen(
+                "Cloud Architect",
+                "owner",
+                &format!("{} Thanks!", tau_text("Cloud Architect"))
+            )
+        );
+        assert_eq!(
+            search.store.get("job_postings", &lure).unwrap()["status"],
+            json!("shortlisted")
+        );
+        assert!(search.store.delete("job_postings", &lure));
+
+        search
+            .tool(json!({ "action": "person_update", "people": [{ "id": cat, "company": "Tau Example" }] }))
+            .expect("moved");
+        assert_eq!(
+            search.see(&tau, &cat),
+            seen(
+                "Work Programme, Data",
+                "guess",
+                &format!("{} Thanks!", tau_text("Work Programme"))
+            )
+        );
+    }
+
+    #[test]
+    fn people_saved_before_openings_keep_working_and_get_their_message() {
+        let search = Search::new(
+            json!([{ "name": "Work Programme", "company": "Tau Example", "tracks": ["Data"] }]),
+            "{greeting} {first_name}, about {programme} at {company} ({track} track).",
+        );
+        let (old, sigma) = search.invite("old", "Sigma Example");
+        search.set("job_people", &old, "opening", Value::Null);
+        search.job(&sigma, "Senior Platform Lead", 3.2, "full");
+        search.job(&sigma, "Read In Full Analyst", 4.0, "full");
+        let person = search.person(&sigma, &old);
+        assert_eq!(person["opening"], Value::Null);
+        assert_eq!(
+            search
+                .change(&sigma, &old, json!({ "status": "accepted" }))
+                .status,
+            200
+        );
+        assert_eq!(
+            search.see(&sigma, &old),
+            seen(
+                "Read In Full Analyst",
+                "guess",
+                &about("Synthetic", "Read In Full Analyst", "Sigma Example")
+            )
+        );
+
+        let (named, _) = search.invite("named", "Sigma Example");
+        let (typed, _) = search.invite("typed", "Sigma Example");
+        let (other, _) = search.invite("other", "Sigma Example");
+        let (asked, _) = search.invite("asked", "Sigma Example");
+        let (waiting, tau) = search.invite("waiting", "Tau Example");
+        for id in [&named, &typed, &other, &asked, &waiting] {
+            search.set("job_people", id, "opening", Value::Null);
+        }
+        search.set(
+            "job_people",
+            &named,
+            "draft",
+            json!("About the Senior Platform Lead role."),
+        );
+        search.set(
+            "job_people",
+            &typed,
+            "draftInputs",
+            json!({ "role": "Typed Before", "postingId": crate::util::uuid() }),
+        );
+        search.set("job_people", &other, "draft", json!("About another role."));
+        search.set("job_people", &asked, "status", json!("asked"));
+        crate::api::job_openings::adopt(&search.store, crate::api::OWNER);
+        assert_eq!(search.see(&sigma, &named).0, "Senior Platform Lead");
+        assert_eq!(
+            search.see(&sigma, &typed),
+            seen("Typed Before", "owner", "")
+        );
+        assert_eq!(search.person(&sigma, &other)["opening"], Value::Null);
+        assert_eq!(search.person(&sigma, &asked)["opening"], Value::Null);
+        assert_eq!(
+            search.see(&tau, &waiting),
+            seen("Work Programme, Data", "guess", "")
+        );
+        assert_eq!(
+            search.see(&sigma, &other).2,
+            "About another role.".to_string()
+        );
+    }
+
+    #[test]
+    fn a_programme_goes_only_to_people_at_its_own_company() {
+        let search = Search::new(
+            json!([{ "name": "Synthetic Programme", "tracks": ["Data"] }]),
+            "{greeting} {first_name}: {programme} at {company} ({track}).",
+        );
+        let (inside, programme) = search.invite("rob", "Programme Example");
+        let (outside, elsewhere) = search.invite("sol", "Elsewhere Example, now Synthetic Group");
+        let (unknown, _) = search.invite("tim", "Nowhere Example");
+        search.job(&programme, "Junior Data Analyst", 4.0, "full");
+        search.job(&elsewhere, "Junior Data Analyst", 4.0, "full");
+        let made = |id: &str| {
+            search
+                .tool(json!({ "action": "draft_prepare", "personId": id }))
+                .expect("prepared")
+        };
+        let said = |id: &str| text(&made(id), "text");
+        assert!(said(&outside).contains(": Junior Data Analyst at Elsewhere Example (Data)"));
+        assert!(said(&unknown).contains(": Synthetic Programme at Nowhere Example (Data)"));
+        search.profile(|profile| {
+            profile["programmes"] = json!([
+                { "name": "Synthetic Programme", "company": "Programme Example Ltd", "tracks": ["Cloud"] },
+                { "name": "Second Programme", "company": "Another Example", "tracks": ["Data"] }
+            ]);
+        });
+        assert!(said(&inside).contains(": Synthetic Programme at Programme Example (Cloud)"));
+        assert!(said(&outside).contains(": Junior Data Analyst at Elsewhere Example (Data)"));
+        assert_eq!(made(&unknown)["missing"], json!(["programme", "track"]));
+        search.template("{first_name}: {role} at {company}, {programme} ({track}).");
+        assert_eq!(made(&outside)["missing"], json!(["programme"]));
+        let (half, _) = search.invite("half", "Lambda Example");
+        let named = search
+            .tool(json!({ "action": "draft_prepare", "personId": half, "programme": "Named Programme", "track": "T" }))
+            .expect("prepared");
+        assert_eq!(named["missing"], json!(["role"]));
+        let page = search.ok("GET", "/api/jobs/profile", Value::Null);
+        let mut bare = page["profile"].clone();
+        bare["programmes"] = json!([{ "name": "P", "company": " ", "tracks": [] }]);
+        let refused = search.request(
+            "PUT",
+            "/api/jobs/profile",
+            json!({ "profile": bare, "revision": page["revision"] }),
+        );
+        assert_eq!(refused.status, 400);
+    }
+
+    #[test]
+    fn a_first_name_skips_titles_and_keeps_a_name_of_two_parts_whole() {
+        for (name, first) in [
+            ("Robin Example", "Robin"),
+            ("Dr. Robin Example", "Robin"),
+            ("Eng.Robin Example", "Robin"),
+            ("Abd El Rahman Example", "Abd El Rahman"),
+            ("Abdel Rahman Example", "Abdel Rahman"),
+            ("ROBIN EXAMPLE", "Robin"),
+            ("Robin E.", "Robin"),
+            ("Dr.", "Dr."),
+            ("", ""),
+        ] {
+            assert_eq!(super::first_name(name), first, "{name}");
+        }
+        let arabic = |key: &str| {
+            crate::api::locale::Lang::Arabic
+                .say(key, &[])
+                .split('|')
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        let title = arabic("jobs.name_titles");
+        assert_eq!(
+            super::first_name(&format!("{title}/Robin Example")),
+            "Robin"
+        );
+        let joined = arabic("jobs.name_joined");
+        assert_eq!(
+            super::first_name(&format!("{joined} Rahman Example")),
+            format!("{joined} Rahman")
+        );
     }
 }

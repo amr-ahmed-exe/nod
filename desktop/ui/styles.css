@@ -30,14 +30,16 @@ body {
   inset: 0 0 auto;
   height: var(--desktop-titlebar-height);
   z-index: 20;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding-right: 6px;
   -webkit-app-region: drag;
   user-select: none;
 }
-.desktop-titlebar-controls,
+.desktop-window-layer {
+  position: fixed;
+  top: 6px;
+  inset-inline-end: 6px;
+  z-index: 2000;
+  -webkit-app-region: no-drag;
+}
 .desktop-window-controls {
   display: inline-flex;
   align-items: center;

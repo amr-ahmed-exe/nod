@@ -2,6 +2,7 @@ import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fail, sha256File, writeJson } from './release-lib.mjs';
+import { ANDROID_APP } from './release-platforms.mjs';
 
 export const UPDATE_SIGNATURE = 'SHA256SUMS.sig';
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
@@ -63,7 +64,8 @@ function sumsFor(stageDir, names) {
   );
 }
 
-export function writeMetadata(stageDir, plan, windows, linux, root, env = process.env) {
+export function writeMetadata(stageDir, plan, platforms, root, env = process.env) {
+  const { windows, linux, android } = platforms;
   const winRelease = {
     version: plan.version,
     source: plan.source,
@@ -112,6 +114,7 @@ export function writeMetadata(stageDir, plan, windows, linux, root, env = proces
   const names = [
     ...windows.files.map((file) => file.name),
     ...linux.files.map((file) => file.name),
+    android.name,
     'release.json',
     'release-win32-x64.json',
     'release-linux-x64.json',
@@ -163,6 +166,7 @@ export function writeNotes(root, plan, files) {
     downloads.push(
       '- [Linux x64 server, no GUI](' + releaseUrl(plan, 'nod-linux-x86_64-headless.tar.gz') + ')',
     );
+  downloads.push('- [Android 9 or newer, 64-bit ARM](' + releaseUrl(plan, ANDROID_APP) + ')');
   const runtime = files.find((file) => file.name === 'nod-Runtime-win32-x64.tar.gz');
   const descriptor = files.find((file) => file.name.indexOf('runtime-win32-x64-') === 0);
   if (runtime)
@@ -200,6 +204,16 @@ export function writeNotes(root, plan, files) {
   lines.push('');
   lines.push(
     'Linux: `tar -xzf nod-linux-x86_64.tar.gz`, then run `./nod`. On Debian or Ubuntu, install `nod-linux-x86_64.deb` instead.',
+  );
+  lines.push('');
+  lines.push(
+    'Android: open `' +
+      ANDROID_APP +
+      '` on the phone and allow the install. See [Your Android phone](https://github.com/' +
+      plan.repository +
+      '/blob/' +
+      plan.source +
+      '/docs/src/content/docs/connect/phone.md#install-the-app).',
   );
   lines.push('');
   lines.push('## Verify');

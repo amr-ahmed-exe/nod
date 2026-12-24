@@ -1,5 +1,6 @@
-use super::jobs;
+use super::job_openings;
 use super::{Ctx, Reply, text};
+use super::{job_companies, jobs};
 use crate::db::Store;
 use crate::runtime::RuntimeManager;
 use crate::server::{Live, constant_time_eq};
@@ -76,7 +77,7 @@ fn with_state<T>(run: impl FnOnce(&mut State) -> T) -> T {
     run(guard.get_or_insert_with(State::default))
 }
 
-fn write_lock() -> MutexGuard<'static, ()> {
+pub(super) fn write_lock() -> MutexGuard<'static, ()> {
     WRITES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -247,6 +248,7 @@ pub fn is_route(path: &str) -> bool {
             | "/api/helper/cv"
     ) || person_status_id(path).is_some()
         || company_no_luck_id(path).is_some()
+        || company_opening_id(path).is_some()
 }
 
 pub fn body_limit(path: &str) -> usize {
@@ -260,6 +262,12 @@ pub fn body_limit(path: &str) -> usize {
 fn person_status_id(path: &str) -> Option<&str> {
     path.strip_prefix("/api/helper/people/")
         .and_then(|rest| rest.strip_suffix("/status"))
+        .filter(|id| !id.is_empty() && !id.contains('/'))
+}
+
+fn company_opening_id(path: &str) -> Option<&str> {
+    path.strip_prefix("/api/helper/companies/")
+        .and_then(|rest| rest.strip_suffix("/opening"))
         .filter(|id| !id.is_empty() && !id.contains('/'))
 }
 
@@ -589,6 +597,9 @@ pub fn handle_helper(
         owner,
     };
     let path = request.url.split('?').next().unwrap_or("");
+    if !is_route(path) {
+        return plain(Out::fail(404, "Helper route not found."));
+    }
     if request.method != "POST" {
         return plain(Out::fail(405, "Helper routes take only POST requests."));
     }
@@ -1086,9 +1097,14 @@ fn route(services: &Services, path: &str, request: &Verified) -> Out {
         "/api/helper/profile" => profile(services, body),
         "/api/helper/connections" => connections(services, body),
         "/api/helper/cv" => empty(body).and_then(|_| cv(services)),
-        other => match (person_status_id(other), company_no_luck_id(other)) {
-            (Some(id), _) => person_status(services, id, body),
-            (None, Some(id)) => no_luck(services, &request.id, id, body),
+        other => match (
+            person_status_id(other),
+            company_no_luck_id(other),
+            company_opening_id(other),
+        ) {
+            (Some(id), _, _) => person_status(services, id, body),
+            (None, Some(id), _) => no_luck(services, &request.id, id, body),
+            (None, None, Some(id)) => company_opening(services, id, body),
             _ => Err(Out::fail(404, "Helper route not found.")),
         },
     };
@@ -1242,21 +1258,9 @@ fn lean(mut person: Value) -> Value {
 
 fn find_company(services: &Services, slug: Option<&str>, name: Option<&str>) -> Option<String> {
     let companies = jobs::owned_docs(services.store, "job_companies", services.owner);
-    if let Some(slug) = slug.filter(|slug| !slug.is_empty())
-        && let Some(found) = companies
-            .iter()
-            .find(|company| text(company, "linkedinSlug") == slug)
-    {
-        return Some(text(found, "id"));
-    }
-    let key = jobs::company_key(name?);
-    if key.is_empty() {
-        return None;
-    }
-    companies
-        .iter()
-        .find(|company| text(company, "key") == key)
-        .map(|company| text(company, "id"))
+    let slug = slug.filter(|slug| !slug.is_empty());
+    slug.and_then(|slug| job_companies::find_page(&companies, slug))
+        .or_else(|| job_companies::find(&companies, name?, slug).map(|(id, _)| id))
 }
 
 fn company(services: &Services, body: &Value) -> Done {
@@ -1442,13 +1446,15 @@ fn invites(services: &Services, helper: &str, body: &Value) -> Done {
     }
     let company_id = match known {
         Some(id) => id,
-        None => super::job_sources::ensure_company(services.store, services.owner, &name)
+        None => job_companies::join(services.store, services.owner, &name, Some(&slug))
             .ok_or_else(|| {
                 bad(format!(
                     "\"{name}\" isn't a company name Nod can use, so the invite wasn't saved."
                 ))
             })?,
     };
+    job_companies::add_alias(services.store, services.owner, &company_id, &name)
+        .map_err(|error| Out::fail(500, error))?;
     let mut company_doc =
         jobs::owned_get(services.store, "job_companies", services.owner, &company_id)
             .ok_or_else(|| Out::fail(404, "Company not found."))?;
@@ -1492,6 +1498,8 @@ fn invites(services: &Services, helper: &str, body: &Value) -> Done {
             }
             None => {
                 let now = iso_now();
+                let opening =
+                    job_openings::for_company(services.store, services.owner, &company_id);
                 let person = json!({
                     "id": uuid(),
                     "owner": services.owner,
@@ -1502,6 +1510,7 @@ fn invites(services: &Services, helper: &str, body: &Value) -> Done {
                     "headline": headline,
                     "language": "",
                     "status": "invited",
+                    "opening": opening.map_or(Value::Null, |opening| opening.value()),
                     "times": { "invited": now },
                     "revision": 0,
                     "createdAt": now,
@@ -1608,6 +1617,30 @@ fn no_luck(services: &Services, helper: &str, id: &str, body: &Value) -> Done {
     ))
 }
 
+fn helper_choice(value: &Value) -> Result<job_openings::OpeningChoice, Out> {
+    job_openings::opening_choice(value)
+        .and_then(|choice| choice.typed_names(job_openings::from_posting))
+        .map_err(bad)
+}
+
+fn company_opening(services: &Services, id: &str, body: &Value) -> Done {
+    let map = object(body, &["opening"], "The position")?;
+    let choice = match map.get("opening") {
+        None => return Err(bad("The position needs opening.")),
+        Some(Value::Null) => None,
+        Some(value) => Some(helper_choice(value)?),
+    };
+    if !is_uuid(id) {
+        return Err(bad("The company id must be a UUID."));
+    }
+    let id = id.to_ascii_lowercase();
+    let _guard = write_lock();
+    jobs::choose_opening(services.store, services.owner, &id, choice.as_ref())
+        .map_err(|(status, message)| Out::fail(status, message))?;
+    services.live.notify("jobs");
+    Ok(Out::json(200, json!({ "ok": true })))
+}
+
 fn accepted(services: &Services) -> Done {
     let mut people: Vec<Value> = jobs::owned_docs(services.store, "job_people", services.owner)
         .into_iter()
@@ -1621,27 +1654,35 @@ fn accepted(services: &Services) -> Done {
     people.truncate(50);
     let companies = jobs::owned_docs(services.store, "job_companies", services.owner);
     let waves = jobs::company_waves_by_id(services.store, services.owner);
-    let listed: Vec<Value> = people
-        .iter()
-        .filter_map(|person| {
-            let id = text(person, "companyId");
+    let mut openings = Map::new();
+    let listed: Vec<Value> = jobs::people_views(services.store, services.owner, &people)
+        .into_iter()
+        .filter_map(|view| {
+            let id = text(&view, "companyId");
             let company = companies.iter().find(|company| text(company, "id") == id)?;
-            let mut view = lean(jobs::person_view(services.store, person));
+            let mut view = lean(view);
             view["company"] = json!(text(company, "name"));
             view["waves"] = waves.get(&id).cloned().unwrap_or(Value::Null);
+            openings.entry(id.clone()).or_insert_with(|| {
+                Value::Array(job_openings::choices(services.store, services.owner, &id))
+            });
             Some(view)
         })
         .collect();
     Ok(Out::json(
         200,
-        json!({ "people": listed, "languages": jobs::template_languages(services.store) }),
+        json!({
+            "people": listed,
+            "openings": openings,
+            "languages": jobs::template_languages(services.store)
+        }),
     ))
 }
 
 fn person_status(services: &Services, id: &str, body: &Value) -> Done {
     let map = object(
         body,
-        &["status", "language", "make", "revision"],
+        &["status", "language", "opening", "make", "revision"],
         "The status change",
     )?;
     let revision = map
@@ -1654,9 +1695,13 @@ fn person_status(services: &Services, id: &str, body: &Value) -> Done {
         Some(Value::Bool(true)) => true,
         Some(_) => return Err(bad("The status change's make can only be true.")),
     };
-    if !map.contains_key("status") && !map.contains_key("language") && !make {
+    if !["status", "language", "opening"]
+        .iter()
+        .any(|key| map.contains_key(*key))
+        && !make
+    {
         return Err(bad(
-            "Send a status, a language, make: true or more than one.",
+            "Send a status, a language, an opening, make: true or more than one.",
         ));
     }
     if !is_uuid(id) {
@@ -1668,6 +1713,21 @@ fn person_status(services: &Services, id: &str, body: &Value) -> Done {
         if let Some(value) = map.get(key) {
             change.insert(key.to_string(), value.clone());
         }
+    }
+    if let Some(value) = map.get("opening") {
+        let opening = match helper_choice(value)? {
+            job_openings::OpeningChoice::Posting(id) => json!({ "postingId": id }),
+            job_openings::OpeningChoice::Position(position) => json!({ "position": position }),
+            job_openings::OpeningChoice::Programme {
+                programme,
+                track: None,
+            } => json!({ "programme": programme }),
+            job_openings::OpeningChoice::Programme {
+                programme,
+                track: Some(track),
+            } => json!({ "programme": programme, "track": track }),
+        };
+        change.insert("opening".to_string(), opening);
     }
     let current = jobs::owned_get(services.store, "job_people", services.owner, id)
         .ok_or_else(|| Out::fail(404, "Person not found."))?;
@@ -1693,7 +1753,7 @@ fn person_status(services: &Services, id: &str, body: &Value) -> Done {
             runtime: services.runtime,
             owner: services.owner,
         };
-        let reply = jobs::update_person(&ctx, id);
+        let reply = jobs::update_person(&ctx, id, false);
         if reply.status >= 400 {
             return Err(Out::fail(reply.status, text(&reply.body, "error")));
         }
@@ -1701,8 +1761,15 @@ fn person_status(services: &Services, id: &str, body: &Value) -> Done {
     let mut person = jobs::owned_get(services.store, "job_people", services.owner, id)
         .ok_or_else(|| Out::fail(404, "Person not found."))?;
     if make && text(&person, "draft").is_empty() {
-        jobs::make_draft(services.store, services.owner, &person, false, Map::new())
-            .map_err(|reply| Out::fail(reply.status, text(&reply.body, "error")))?;
+        jobs::make_draft(
+            services.store,
+            services.owner,
+            &person,
+            false,
+            false,
+            Map::new(),
+        )
+        .map_err(|reply| Out::fail(reply.status, text(&reply.body, "error")))?;
         person = jobs::owned_get(services.store, "job_people", services.owner, id)
             .ok_or_else(|| Out::fail(404, "Person not found."))?;
     }
@@ -1776,6 +1843,7 @@ fn connections(services: &Services, body: &Value) -> Done {
         person["times"] = Value::Object(times);
         bump(&mut person);
         save(services.store, &person)?;
+        super::job_accepts::forget_accept(services.store, services.owner, &person);
         jobs::maybe_make_draft(services.store, services.owner, &person, true, Map::new());
         accepted.push(text(&person, "id"));
     }
@@ -2150,6 +2218,10 @@ mod tests {
         );
         assert!(by_name.body["company"].is_object());
 
+        for name in ["Sam", "Dana"] {
+            let at = crate::util::iso_now();
+            crate::api::job_accepts::keep_accept(&env.store, owner, name, name, &at, &[]);
+        }
         let accepted = send(
             &env,
             owner,
@@ -2159,6 +2231,11 @@ mod tests {
             Change::default(),
         );
         assert_eq!(accepted.body["accepted"].as_array().unwrap().len(), 1);
+        let unmatched: Vec<Value> = crate::api::job_accepts::waiting(&env.store, owner)
+            .iter()
+            .map(|accept| accept["name"].clone())
+            .collect();
+        assert_eq!(unmatched, [json!("Dana")]);
         let listed = send(
             &env,
             owner,
@@ -2231,6 +2308,90 @@ mod tests {
         assert_eq!(cv.status, 200);
         assert_eq!(cv.raw, b"%PDF-1.4 synthetic");
         assert!(cv.disposition.contains("cv.pdf"));
+    }
+
+    #[test]
+    fn a_helper_chooses_openings_without_replacing_an_edited_message() {
+        let env = env();
+        let owner = "owner-openings";
+        let paired = pair(&env, owner);
+        let ask =
+            |route: &str, body: Value| send(&env, owner, &paired, route, &body, Change::default());
+        ask(
+            "invites",
+            json!({ "company": page(), "people": [person("Sam Helper", "sam-helper"), person("Kim Helper", "kim-helper")] }),
+        );
+        let company = ask("company", page()).body["company"].clone();
+        assert_eq!(company["opening"], Value::Null);
+        assert_eq!(company["openings"], json!([]));
+        let id = text(&company, "id");
+        let route = format!("companies/{id}/opening");
+
+        let chosen = ask(
+            &route,
+            json!({ "opening": { "position": "Work Experience" } }),
+        );
+        assert_eq!(chosen.status, 200, "{}", chosen.body);
+        for refused in [
+            json!({ "opening": { "postingId": "x" } }),
+            json!({ "opening": { "position": "https://jobs.example.test/apply" } }),
+            json!({ "opening": { "position": "Analyst", "track": "Data" } }),
+            json!({}),
+        ] {
+            assert_eq!(ask(&route, refused.clone()).status, 400, "{refused}");
+        }
+        let about = ask("company", page()).body["company"].clone();
+        assert_eq!(about["opening"]["name"], json!("Work Experience"));
+        let people = about["people"].as_array().unwrap();
+        assert_eq!(people.len(), 2);
+        for entry in people {
+            assert_eq!(entry["opening"]["name"], json!("Work Experience"));
+        }
+
+        let sam = people
+            .iter()
+            .find(|entry| entry["name"] == json!("Sam Helper"))
+            .unwrap();
+        let sam_id = text(sam, "id");
+        let status = format!("people/{sam_id}/status");
+        let accepted = ask(
+            &status,
+            json!({ "status": "accepted", "revision": sam["revision"] }),
+        );
+        assert_eq!(accepted.status, 200, "{}", accepted.body);
+        let mut stored = env.store.get("job_people", &sam_id).unwrap();
+        stored["draft"] = json!("My own words about Work Experience.");
+        stored["draftState"] = json!("edited");
+        stored["draftEditedBy"] = json!("owner");
+        env.store.put("job_people", &sam_id, &stored).unwrap();
+        let other = ask(
+            &status,
+            json!({ "opening": { "position": "Data Intern see www.example.test" }, "revision": accepted.body["revision"] }),
+        );
+        assert_eq!(
+            other.body["opening"]["name"],
+            json!("Data Intern see"),
+            "{}",
+            other.body
+        );
+        assert_eq!(
+            other.body["draftInfo"]["text"],
+            json!("My own words about Work Experience.")
+        );
+        assert_eq!(other.body["draftInfo"]["otherPosition"], json!(true));
+        let listed = ask("accepted", json!({}));
+        assert!(listed.body["openings"][&id].is_array(), "{}", listed.body);
+
+        let elsewhere = pair(&env, "owner-elsewhere");
+        let taken = send(
+            &env,
+            "owner-elsewhere",
+            &elsewhere,
+            &route,
+            &json!({ "opening": { "position": "Taken" } }),
+            Change::default(),
+        );
+        assert_eq!(taken.status, 404, "{}", taken.body);
     }
 
     #[test]

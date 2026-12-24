@@ -21,6 +21,10 @@ It compares this repository at version 0.4.9 with the original's `main` branch o
 - **Separate history and numbers.** The repository started on 25 November 2026 as a clean tree, with no shared Git history with the original. It caught up with the original's 0.10.16 on 14 December 2026 and has followed its own path since. Version 0.4.9 here and 0.11.x there are unrelated numbers.
 - **No data bridge.** Nothing here imports a chat, memory or Vault from the original's database.
 
+## Coming from the original Nod
+
+One Windows account holds one of the two. Both use the same install folder, data folder and private computer name, so this version's Setup and app stop, and change nothing, while the original is installed or its data is still there. Uninstalling the original keeps its data, so you also delete or rename that folder. See [Coming from the original Nod](/get-started/install-desktop/#coming-from-the-original-nod).
+
 ## At a glance
 
 | Part                   | Original                                                    | This version                                                                        |
@@ -147,6 +151,8 @@ Each row was checked against the original's code and docs on 18 December 2026. "
 | Model abilities and load: what a model can do comes from the provider's own list, then from what the model did before, then from one small test picture. Models that can't chat are hidden and refused. **Settings > Models** marks pictures and, where the provider publishes it, how busy a model is             | The original skips a backup that can't see pictures. Reading the provider's list, the test picture, hiding non-chat models and the load marks were not found                           |
 | Nod's own fixed texts (the `/clear` reply, status steps, cards, receipts, phone messages) in the language you write, Arabic or English                                                                                                                                                                             | Not found. Its fixed texts are English only                                                                                                                                            |
 
+Since that check, this version also added [an Android app](/connect/phone/) from 0.5.1. It connects to your own computer at home and away, or to a self-hosted server. It has no notifications yet.
+
 Both versions also have bots, artifacts, a Claude plan through Claude Code, built-in skills, `@` tags for bots, backup models, and editing of CSV and Excel files in the file panel. Both send pictures you attach to a model that can see them and skip a backup that can't. This version never calls a model blind from its name. This version reads PNG, JPEG, WebP, GIF and BMP, not HEIC, and it also reads photos sent from Telegram and WhatsApp and a screenshot of its private browser. The original ships 31 task guides. This version ships 37 task recipes that you can turn off one by one. The two sets and the two sheet editors were built separately and differ in detail.
 
 ## What the original has that this version doesn't
@@ -188,7 +194,6 @@ This list is current for 0.4.9. Items marked _live test_ are watched in the live
 
 ## What is planned
 
-- **An Android app in 0.5.0.** It connects to your own computer at home and away, or to a self-hosted server by its public address and a token, and its phone layout works like a chat app. The work is on separate branches and isn't in this version yet.
 - **Private repository access with a stored key**, later. For now, Nod reaches code through the connected GitHub app.
 - **A Chrome Web Store listing** for Nod for Chrome, which would remove the developer-mode notice.
 

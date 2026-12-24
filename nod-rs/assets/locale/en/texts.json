@@ -422,7 +422,7 @@
   "card.why.unasked_change": "Your message didn't clearly ask for this change.",
   "card.why.unnamed_sign_in": "Your message didn't clearly name this site.",
   "opencode.command.title": "Run a command on this computer",
-  "opencode.command.preview": "Folder: {folder}\nTime limit in seconds: {seconds}\n\nCommand:\n{command}",
+  "opencode.command.preview": "Runs on this computer, not in Nod's private computer.\nFolder: {folder}\nTime limit in seconds: {seconds}\n\nCommand:\n{command}",
   "opencode.edit.title": "Change a file on this computer",
   "opencode.edit.preview": "File: {path}\n\nReplace:\n{old}\n\nWith:\n{new}",
   "opencode.edit.preview_all": "File: {path}\n\nReplace every match of:\n{old}\n\nWith:\n{new}",
@@ -437,6 +437,8 @@
   "opencode.fetch.preview": "Address: {url}",
   "opencode.websearch.title": "Search the web with OpenCode",
   "opencode.websearch.preview": "Search for: {query}",
+  "opencode.not_here": "OpenCode works only in your own chats with Nod and its bots, and in schedules and background tasks, in the Nod desktop app. It cannot run phone chats, group chats, work handed to a bot or Nod's own small jobs. Choose another model for this or add a backup.",
+  "opencode.lacks_tools": "OpenCode can’t use your email, apps, files or memory in schedules and background tasks, so this run was not done. Choose another model for it, or for Schedules and tasks in Settings > Models, or add a backup on another provider.",
   "opencode.summary": "OpenCode asks to do this. Allow once runs this one request.",
   "health.kind.at_capacity": "{name} is at capacity",
   "step.health_at_capacity": "{name} is at capacity. Trying {next}.",
@@ -563,5 +565,7 @@
   "browser.file.upload_summary": "Nod asks to put one file into a field on {page}. Allow once uploads exactly this file; it does not retry if the page or the file changed.",
   "browser.file.download_summary": "Nod asks to click one control on {page} that downloads a file into the private workspace. Allow once runs this exact step; it does not retry if the page changed.",
   "jobs.request_words": "job|jobs|vacancy|vacancies|hiring|resume|cv|career|careers|recruiter|recruiters",
+  "jobs.name_titles": "dr|eng|engr|prof|mr|mrs|ms|miss",
+  "jobs.name_joined": "abd|abdel|abdul|abdal|abu|abo|abou|um|umm|el|al",
   "research.long_words": "deep research|deep dive|in depth|in-depth|thorough|comprehensive|exhaustive|take your time|as long as it takes"
 }

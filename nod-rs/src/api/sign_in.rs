@@ -931,6 +931,13 @@ mod tests {
             assert_eq!(notice(&rig), json!(true));
         }
 
+        rig.runtime.dismiss_runtime_notice().unwrap();
+        assert_eq!(notice(&rig), json!(true));
+        assert_eq!(
+            rig.runtime.status_json()["runtime"]["announceOlderBrowser"],
+            json!(false)
+        );
+
         rig.answer("hello", |_, _| {
             Err(BridgeError::unavailable("Docker is not answering."))
         });

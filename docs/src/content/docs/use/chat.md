@@ -283,7 +283,23 @@ Open the **Settings** page, then **Models** to choose the model Nod uses from yo
 
 ## Adjust the sidebar
 
-On a wide screen, move your pointer near the sidebar's right edge to reveal its middle button. Select it to expand or collapse the sidebar. You can also Tab to the button; on touch screens, it stays visible. Narrow screens use the navigation menu at the top.
+On a wide screen, move your pointer near the sidebar's right edge to reveal its middle button. Select it to expand or collapse the sidebar. You can also Tab to the button; on touch screens, it stays visible.
+
+## On a phone
+
+A phone, and any window narrower than 760 pixels, works like a messaging app. Each screen fills the width.
+
+- **Chats** is the first screen. It lists Nod, each bot and your rooms, each with its picture, name, the start of the last message, the time and a dot when there is something new. Select **+** to make a bot.
+- Select a chat to open it. Select the arrow at the top left, or use your phone's Back, to return to the list. Back from the list leaves the app.
+- Inside a chat, select its name to open its panel: tasks, schedules and settings. Back closes the panel and keeps the chat open.
+- Approval and choice cards appear in the chat. There is no browser panel: a handoff shows in the chat, and so does [Take over the browser](/use/browser/) when the chat has a page open.
+- The message box is one line high with the attach, microphone and send buttons beside it. It grows as you type, up to about six lines, and then scrolls.
+- **Settings** is a list of sections, each with a short summary, from **General** to **Devices**, **Usage** and **Vault**. Select one to open it full screen with its name at the top. Back returns to the list, and Back from the list returns to the screen you opened Settings from.
+- The bar at the bottom has **Chats**, **Artifacts**, **Apps** and **More**. **More** opens **Scheduled**, **Channels**, **Jobs**, **Settings** and **Report bug**. The bar hides inside a chat so the message box has the whole bottom of the screen.
+- Changing screens with the bar or Back asks first if you have unsaved edits in **Jobs** or **Settings**.
+- In Arabic the screens read from right to left, and the back arrow points to the right.
+
+Wider windows keep the sidebar.
 
 ## Keyboard shortcuts
 

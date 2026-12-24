@@ -1,0 +1,300 @@
+@media (max-width: 760px) {
+  .app-shell {
+    flex-direction: column;
+  }
+  .sidebar-resize {
+    display: none;
+  }
+  .app-shell[data-screen='list'] .workspace-frame,
+  .app-shell:not([data-screen='list']) .sidebar {
+    display: none;
+  }
+  .workspace-frame {
+    padding-bottom: 0;
+  }
+  .bot-top .button,
+  .chat-top-tools .button-icon,
+  .chat-back,
+  .panel-close {
+    width: 44px;
+    height: 44px;
+  }
+  :is(.bot-name, .bot-sub, .room-name, .chat-pill-name, .chat-pill-sub) {
+    unicode-bidi: plaintext;
+  }
+
+  :root[dir='ltr'] :is(.bot-name, .bot-sub, .room-name, .chat-pill-name, .chat-pill-sub) {
+    text-align: left;
+  }
+  :root[dir='rtl'] :is(.bot-name, .bot-sub, .room-name, .chat-pill-name, .chat-pill-sub) {
+    text-align: right;
+  }
+
+  .connection-notice {
+    top: 68px;
+  }
+  :root[data-desktop='true'] .connection-notice {
+    top: calc(var(--desktop-titlebar-height) + 68px);
+  }
+
+  .sidebar,
+  .sidebar-rail {
+    flex: 1;
+    width: 100%;
+    padding: 0 env(safe-area-inset-right, 0px) 8px env(safe-area-inset-left, 0px);
+    border: 0;
+    background: var(--color-bg-page);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .bot-nav {
+    flex: none;
+    gap: 0;
+  }
+  .bot-top {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    justify-content: space-between;
+    margin: 0;
+    padding: 0 8px;
+    padding-inline-start: 20px;
+  }
+  :is(.bot-top, .chat-top) {
+    align-items: center;
+    min-height: 60px;
+    background: var(--color-bg-page);
+  }
+  .bot-top-title {
+    display: block;
+    margin: 0;
+    color: var(--color-text);
+    font-size: 24px;
+    font-weight: 600;
+  }
+  :is(.bot-divider, .bot-thumb, .bot-foot) {
+    display: none;
+  }
+  :is(.bot-scroll, .bot-scroller, .bot-meta) {
+    display: contents;
+  }
+  .bot-list {
+    gap: 0;
+  }
+
+  :is(.bot-brand, .bot-item) {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    align-items: center;
+    column-gap: 14px;
+    min-height: 76px;
+    padding: 10px 16px;
+    border-radius: 0;
+    text-align: start;
+  }
+  :is(.bot-brand, .bot-item)[aria-current='page'] {
+    background: none;
+  }
+  :is(.bot-brand, .bot-item, .chat-pill):active {
+    background: var(--color-bg-strong);
+  }
+  :is(.bot-brand, .bot-item) > .av {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  .bot-name {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+    min-width: 0;
+    font-size: 17px;
+    line-height: 1.35;
+    text-align: start;
+  }
+  .bot-sub {
+    grid-column: 2 / 4;
+    grid-row: 2;
+    align-self: start;
+    min-width: 0;
+    font-size: 15px;
+    line-height: 1.4;
+    text-align: start;
+  }
+  .bot-time {
+    display: block;
+    grid-column: 3;
+    grid-row: 1;
+    align-self: end;
+    justify-self: end;
+    color: var(--color-text-tertiary);
+    font-size: 13px;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  :is(.bot-brand, .bot-item) > .bot-dot {
+    position: static;
+    grid-column: 3;
+    grid-row: 2;
+    align-self: start;
+    justify-self: end;
+    width: 12px;
+    height: 12px;
+    margin-top: 4px;
+  }
+  :is(.bot-brand, .bot-item):has(> .bot-dot) .bot-sub {
+    padding-inline-end: 24px;
+  }
+  :is(.bot-brand, .bot-item):has(> .bot-dot) .bot-name {
+    font-weight: 600;
+  }
+  :is(.bot-brand, .bot-item):has(> .bot-dot) .bot-time {
+    color: var(--color-text);
+    font-weight: 500;
+  }
+  .bot-sub-unread {
+    color: var(--color-text);
+  }
+
+  .chat-top {
+    position: relative;
+    inset: auto;
+    flex: none;
+    justify-content: flex-start;
+    gap: 2px;
+    padding: 0 4px;
+    border-bottom: 1px solid var(--color-border-secondary);
+    pointer-events: auto;
+  }
+  .chat-top > .chat-back {
+    display: inline-flex;
+  }
+  .chat-pill {
+    flex: 1;
+    justify-content: flex-start;
+    gap: 12px;
+    min-width: 0;
+    max-width: none;
+    height: 60px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 12px;
+    background: none;
+    box-shadow: none;
+    backdrop-filter: none;
+    text-align: start;
+  }
+  .chat-pill .av {
+    width: 40px;
+    height: 40px;
+  }
+  .chat-pill-text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .chat-pill-name {
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .chat-pill-sub {
+    display: block;
+    overflow: hidden;
+    color: var(--color-text-tertiary);
+    font-size: 13px;
+    line-height: 1.3;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .chat-top-tools {
+    position: static;
+    flex: none;
+    gap: 0;
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    backdrop-filter: none;
+  }
+  .chat-top-tools .chat-report-button {
+    display: none;
+  }
+  .chat-surface .chat-page .conversation-scroll {
+    padding-top: 8px;
+    mask-image: none;
+  }
+
+  .bot-panel {
+    inset: 0;
+    width: 100%;
+  }
+  .panel-head-top {
+    justify-content: flex-start;
+  }
+
+  .app-shell[data-screen='chat'] .workspace-frame {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .chat-page > .chat-bottom {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .composer {
+    --chat-action-size: 40px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 2px;
+    padding: 4px;
+  }
+  .composer .composer-editor p.is-editor-empty:first-child::before {
+    display: block;
+    float: none;
+    height: 1lh;
+    margin-bottom: -1lh;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .ghost-composer > p {
+    flex: 1;
+    min-width: 0;
+  }
+  .composer > .composer-attachments {
+    flex: 1 0 100%;
+  }
+  .composer > :has(> .composer-editor) {
+    flex: 1;
+    min-width: 0;
+  }
+  .composer-tools,
+  .composer-right,
+  .composer-left {
+    display: contents;
+  }
+  .composer.has-recording .composer-left {
+    display: block;
+    flex: 1 0 100%;
+    order: 9;
+    padding: 4px 8px;
+  }
+  .composer-attach {
+    order: -1;
+  }
+  .composer .composer-editor {
+    min-height: 40px;
+    max-height: min(144px, 30dvh);
+    padding: 7px 4px;
+    scrollbar-gutter: auto;
+  }
+  .composer .composer-editor p {
+    margin-bottom: 4px;
+  }
+  .send-button {
+    width: 40px;
+    height: 40px;
+  }
+}

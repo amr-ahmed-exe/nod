@@ -230,17 +230,53 @@ pub fn sweep_stranded_turns(store: &Store, live: &Live, started_before: &str) ->
         let _ = store.put("stopped-turns", &id, &json!({ "at": iso_now() }));
         turn["status"] = json!("failed");
         turn["finishedAt"] = json!(iso_now());
-        turn["error"] = json!(
-            owner_language::of_thread(store, &text(&turn, "threadId")).say("chat.stranded", &[])
-        );
+        let reason =
+            owner_language::of_thread(store, &text(&turn, "threadId")).say("chat.stranded", &[]);
+        turn["error"] = json!(reason);
         if store.put("turns", &id, &turn).is_ok() {
             swept += 1;
+            if text(&turn, "source") == "user" {
+                post_stranded_notice(store, &turn, &reason);
+            }
         }
     }
     if swept > 0 {
         live.broadcast(&json!({ "type": "refresh" }));
     }
     swept
+}
+
+const STRANDED_STREAM: &str = "stranded:";
+
+fn post_stranded_notice(store: &Store, turn: &Value, reason: &str) {
+    let turn_id = text(turn, "id");
+    let stream_id = format!("{STRANDED_STREAM}{turn_id}");
+    let id = super::task_handoff::derived_id(&stream_id);
+    let mut message = json!({
+        "id": id,
+        "owner": super::OWNER,
+        "threadId": text(turn, "threadId"),
+        "role": "assistant",
+        "text": reason,
+        "turnId": turn_id,
+        "streamId": stream_id,
+        "createdAt": iso_now(),
+        "attachments": [],
+        "reaction": Value::Null
+    });
+    if let Some(bot) = bots::get_bot(store, &text(turn, "botId")) {
+        message["botId"] = json!(text(&bot, "id"));
+        message["botName"] = json!(text(&bot, "name"));
+        message["botRole"] = json!(text(&bot, "role"));
+    }
+    if let Err(error) = store.put_once("messages", &id, &message) {
+        eprintln!("[Turn] Could not tell the chat that turn {turn_id} was interrupted: {error}");
+    }
+}
+
+pub(super) fn is_model_reply(message: &Value) -> bool {
+    let stream = text(message, "streamId");
+    !stream.starts_with("model-failure:") && !stream.starts_with(STRANDED_STREAM)
 }
 
 pub(super) fn cancel_thread_turns(store: &Store, thread: &str) -> usize {
@@ -838,6 +874,16 @@ pub(super) fn send_from_phone(
     Ok(text(&reply.body, "turnId"))
 }
 
+fn asked_thread(ctx: &Ctx) -> String {
+    let asked = super::text(&ctx.body, "threadId");
+    match non_empty_field(&ctx.body, "botId") {
+        Some(bot) if asked == bots::active_room_context(ctx.store, None, None).thread_id => {
+            bots::active_room_context(ctx.store, Some(&bot), None).thread_id
+        }
+        _ => asked,
+    }
+}
+
 fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply {
     let nod_note = ctx.body.get("handoffReturn").is_some_and(Value::is_object);
     let phone = super::phone_turn::provider_of(&super::text(&ctx.body, "channel"));
@@ -886,7 +932,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
     } else {
         message_id
     };
-    let requested_thread = super::text(&ctx.body, "threadId");
+    let requested_thread = asked_thread(ctx);
     if let Some(existing) = ctx.store.get("messages", &message_id) {
         if existing
             .get("owner")
@@ -967,8 +1013,7 @@ fn send_message(ctx: &Ctx, force_group: bool, work: Option<&WorkSeed>) -> Reply 
     if choice.is_some() && new_chat {
         return Reply::error(400, "Answer this choice in its own chat.");
     }
-    let requested = super::text(&ctx.body, "threadId");
-    if !new_chat && !requested.is_empty() && requested != current {
+    if !new_chat && !requested_thread.is_empty() && requested_thread != current {
         return Reply::error(
             409,
             "This conversation has been reset. Reload it before continuing.",
@@ -2183,9 +2228,8 @@ pub(super) fn spoken_messages(store: &Store, thread: &str) -> Vec<Value> {
         .filter(|message| {
             let role = text(message, "role");
             let shown = restarted.is_empty() || text(message, "createdAt") >= restarted;
-            let failed = text(message, "streamId").starts_with("model-failure:");
             shown
-                && (role == "user" || (role == "assistant" && !failed))
+                && (role == "user" || (role == "assistant" && is_model_reply(message)))
                 && text(message, "approvalId").is_empty()
                 && !text(message, "text").trim().is_empty()
         })
@@ -4033,6 +4077,20 @@ fn bounded_result(content: String) -> String {
     )
 }
 
+fn uses_program(store: &Store, primary: Option<&Value>, backups: Option<&[Value]>) -> bool {
+    let state = super::models_state(store);
+    let primary = primary
+        .filter(|selection| !selection.is_null())
+        .unwrap_or(&state["selection"]);
+    let backups = backups
+        .map(<[Value]>::to_vec)
+        .or_else(|| state["backups"].as_array().cloned())
+        .unwrap_or_default();
+    std::iter::once(primary)
+        .chain(backups.iter().take(3))
+        .any(|selection| crate::opencode::chosen(&state, selection))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn run_agent_with_tools<E>(
     store: &Store,
@@ -4147,15 +4205,12 @@ where
         super::ego_browser::augment(&mut tools);
         kept_tools.extend(["browser".to_string(), "browser_run".to_string()]);
     }
-    let program_chat = ego_owner
-        && bot_id == bots::MAIN_BOT_ID
-        && super::browser_handoff::in_app_turn(store, turn_id)
+    let unattended =
+        is_schedule_run || (task_session && super::browser_handoff::in_app_turn(store, turn_id));
+    let program_chat = (unattended
+        || (ego_owner && super::browser_handoff::in_app_turn(store, turn_id)))
         && !bots::is_room_thread(store, thread);
-    if program_chat
-        && super::selected_model_override(store, primary_override).is_some_and(|(connection, _)| {
-            connection["provider"] == json!(crate::opencode::PROVIDER)
-        })
-    {
+    if program_chat && uses_program(store, primary_override, backups_override) {
         kept_tools.extend(crate::opencode::BROWSER_TOOLS.map(str::to_string));
     }
     if compaction::is_shortened(store, thread) {
@@ -4370,8 +4425,24 @@ where
         bot_id,
         thread,
     };
+    let program_folder = std::cell::RefCell::new(None::<std::path::PathBuf>);
     let gated = |req: &crate::llm::ToolCallRequest, outside: bool| {
         let in_ego = super::ego_browser::chosen(&req.arguments);
+        if task_session
+            && program_folder.borrow().is_some()
+            && req.name == "browser"
+            && req.arguments["action"].as_str().is_some_and(|action| {
+                matches!(action, "download" | "upload")
+                    || matches!(
+                        super::trust::browser_step_gate(true, action),
+                        super::trust::Gate::Refuse(_)
+                    )
+            })
+        {
+            return Some(tool_error(
+                "Nobody is there to answer a card, so OpenCode cannot change a page, download or upload in a background task. Ask the owner in chat.",
+            ));
+        }
         if req.name == "browser"
             && !req.arguments["action"].as_str().is_some_and(|action| {
                 super::browser::TOOL_ACTIONS.contains(&action)
@@ -4424,7 +4495,6 @@ where
         }
         None
     };
-    let program_folder = std::cell::RefCell::new(None::<std::path::PathBuf>);
     let refused = |req: &crate::llm::ToolCallRequest, outside: bool| {
         if limited && let Some(reason) = super::phone_turn::refusal(&req.name, &req.arguments) {
             return Some(tool_error(reason));
@@ -4743,7 +4813,8 @@ where
                     live,
                     thread,
                     covered,
-                    super::schedules::is_affirmative_reply(owner_prompt),
+                    super::schedules::is_affirmative_reply(owner_prompt)
+                        && !super::phone_turn::is_phone(store, turn_id),
                     limited,
                     &req.arguments,
                 ),
@@ -5177,8 +5248,33 @@ where
         owner_started && !is_schedule_run && !task_session,
         owner_prompt,
     );
+    let persona = acting_bot
+        .as_ref()
+        .filter(|bot| text(bot, "role") != "main")
+        .map(|bot| {
+            format!(
+                "[In this chat you are the owner's bot {}. The owner's instructions for it:\n{}]",
+                text(bot, "name"),
+                text(bot, "instructions")
+            )
+        })
+        .unwrap_or_default();
     let program_step = |step: &super::opencode_step::Step<'_>| {
         let stopped = || halted(store, turn_id);
+        if unattended && step.tool != "todowrite" {
+            return super::opencode_step::Verdict::Refused;
+        }
+        let needs = match step.tool {
+            "webfetch" | "websearch" => "web_fetch",
+            "todowrite" => "",
+            _ => "local_files_read",
+        };
+        if acting_bot
+            .as_ref()
+            .is_some_and(|bot| !needs.is_empty() && !bots::tool_allowed(bot, needs))
+        {
+            return super::opencode_step::Verdict::Refused;
+        }
         let decided = super::opencode_step::decide(
             &super::opencode_step::Turn {
                 store,
@@ -5209,6 +5305,11 @@ where
         step: &program_step,
         result: &program_result,
         bridge: &program_folder,
+        note: &persona,
+        unattended,
+        blocked: (task_session && super::turn_state::chat_read_private(store, thread)).then_some(
+            "This task works from a chat that read private data, so Nod does not send it to OpenCode. Choose another model for the task.",
+        ),
     });
     let mut on_calls = |calls: &[crate::llm::ToolCallRequest]| {
         tool_guard.begin_batch();
@@ -6070,14 +6171,33 @@ mod tests {
                 .put(
                     "turns",
                     id,
-                    &json!({ "id": id, "status": status, "createdAt": at, "threadId": "t" }),
+                    &json!({ "id": id, "status": status, "createdAt": at, "threadId": "t", "source": "user" }),
+                )
+                .unwrap();
+        }
+        for (id, source) in [("scheduled", "schedule"), ("background", "task")] {
+            store
+                .put(
+                    "turns",
+                    id,
+                    &json!({ "id": id, "status": "running", "createdAt": "2026-01-01T00:00:03.000Z", "threadId": id, "source": source }),
                 )
                 .unwrap();
         }
         assert_eq!(
             sweep_stranded_turns(&store, &live, "2026-01-02T00:00:00.000Z"),
-            2
+            4
         );
+        let notices = store.all("messages");
+        let mut told: Vec<String> = notices.iter().map(|row| text(row, "turnId")).collect();
+        told.sort();
+        assert_eq!(told, ["old-queued", "old-running"]);
+        assert!(notices.iter().all(|row| {
+            text(row, "text") == Lang::English.say("chat.stranded", &[])
+                && text(row, "threadId") == "t"
+                && !is_model_reply(row)
+        }));
+        assert!(spoken_messages(&store, "t").is_empty());
         assert_eq!(
             store.get("turns", "old-queued").unwrap()["status"],
             json!("failed")
@@ -6098,6 +6218,7 @@ mod tests {
             sweep_stranded_turns(&store, &live, "2026-01-02T00:00:00.000Z"),
             0
         );
+        assert_eq!(store.all("messages").len(), 2);
     }
 
     #[test]
@@ -7261,6 +7382,25 @@ mod tests {
         let cards = store.all("approvals");
         assert_eq!(cards.len(), 1, "{cards:?}");
         assert_eq!(cards[0]["kind"], json!("schedule_create"));
+    }
+
+    #[test]
+    fn a_bare_yes_starts_the_morning_brief_only_from_a_nod_client() {
+        for (starter, made) in [(Starter::Owner, 1), (Starter::Channel, 0)] {
+            let (store, live, handle) = scripted_model(vec![
+                model_call(
+                    "schedule_create",
+                    json!({ "title": "Morning brief", "prompt": "Brief me", "cron": "0 8 * * *" }),
+                ),
+                MODEL_DONE.to_string(),
+            ]);
+            let offer = json!({ "id": "offer", "threadId": "thread-script", "role": "assistant", "scheduleDefaultKey": "first-brief", "createdAt": iso_now() });
+            store.put("messages", "offer", &offer).unwrap();
+            run_scripted_turn(&store, &live, starter, "yes");
+            drop(handle);
+            assert_eq!(store.all("schedules").len(), made);
+            assert_eq!(store.all("approvals").len(), 1 - made);
+        }
     }
 
     #[test]
@@ -8800,7 +8940,7 @@ mod tests {
     }
 
     #[test]
-    fn opencode_browser_steps_wait_on_the_same_card_and_never_run_in_a_schedule() {
+    fn opencode_browser_steps_wait_on_the_same_card_and_a_schedule_refuses_what_needs_one() {
         let _fake = crate::opencode::test_support::fake();
         let store = Arc::new(Store::open_in_memory().unwrap());
         crate::api::seed(&store);
@@ -8815,27 +8955,24 @@ mod tests {
             )
             .unwrap();
         let message = "tool browser {\"action\":\"click\",\"selector\":\"@e1\"}";
-        let run = |is_schedule_run: bool| {
-            run_agent_with_tools(
-                &store,
-                &live,
-                "program-turn",
-                "program-chat",
-                bots::MAIN_BOT_ID,
-                false,
-                None,
-                !is_schedule_run,
-                is_schedule_run,
-                message,
-                None,
-                None,
-                Some("You are Nod."),
-                &[("user".to_string(), message.to_string())],
-                |_| {},
-            )
-        };
-
-        let asked = run(false).unwrap_or_else(|error| panic!("{error}"));
+        let asked = run_agent_with_tools(
+            &store,
+            &live,
+            "program-turn",
+            "program-chat",
+            bots::MAIN_BOT_ID,
+            false,
+            None,
+            true,
+            false,
+            message,
+            None,
+            None,
+            Some("You are Nod."),
+            &[("user".to_string(), message.to_string())],
+            |_| {},
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
         assert!(
             asked.outcome.text.contains("approval"),
             "{}",
@@ -8846,9 +8983,222 @@ mod tests {
         assert_eq!(cards.len(), 1, "{}", asked.outcome.text);
         assert_eq!(text(&cards[0], "kind"), "browser_click");
 
-        let refused = run(true).err().expect("a schedule never reaches OpenCode");
-        assert!(refused.contains(crate::opencode::NOT_HERE), "{refused}");
+        let scheduled = |message: &str| {
+            run_agent_with_tools(
+                &store,
+                &live,
+                "nightly-turn",
+                "nightly",
+                bots::MAIN_BOT_ID,
+                true,
+                Some("nightly"),
+                false,
+                false,
+                message,
+                None,
+                None,
+                Some("You are Nod."),
+                &[("user".to_string(), message.to_string())],
+                |_| {},
+            )
+            .unwrap_or_else(|error| panic!("{error}"))
+            .outcome
+            .text
+        };
+        let clicked = scheduled(message);
+        assert!(
+            clicked.contains("A scheduled run cannot click"),
+            "{clicked}"
+        );
+        assert_eq!(scheduled("gate news"), "reject reject reject");
+        let command = scheduled("tool computer_command {\"command\":\"hostname\"}");
+        assert!(command.contains("does not offer a tool"), "{command}");
+        store
+            .put(
+                "tasks",
+                "errand",
+                &json!({ "id": "errand", "owner": crate::api::OWNER, "state": "open", "sessionId": "errand" }),
+            )
+            .unwrap();
+        store
+            .put(
+                "turns",
+                "errand-turn",
+                &json!({ "id": "errand-turn", "threadId": "errand", "status": "running" }),
+            )
+            .unwrap();
+        let task = run_agent_with_tools(
+            &store,
+            &live,
+            "errand-turn",
+            "errand",
+            bots::MAIN_BOT_ID,
+            false,
+            None,
+            false,
+            false,
+            message,
+            None,
+            None,
+            Some("You are Nod."),
+            &[("user".to_string(), message.to_string())],
+            |_| {},
+        )
+        .unwrap_or_else(|error| panic!("{error}"))
+        .outcome
+        .text;
+        assert!(task.contains("in a background task"), "{task}");
         assert!(acted.lock().unwrap().is_empty());
+        assert_eq!(store.all("approvals").len(), 1);
+
+        set_thread_meta(&store, "errand", json!({ "privateLastAt": iso_now() }));
+        let held = run_agent_with_tools(
+            &store,
+            &live,
+            "errand-turn",
+            "errand",
+            bots::MAIN_BOT_ID,
+            false,
+            None,
+            false,
+            false,
+            message,
+            None,
+            None,
+            Some("You are Nod."),
+            &[("user".to_string(), message.to_string())],
+            |_| {},
+        );
+        let held = held.err().expect("private data goes to no new session");
+        assert!(held.contains("read private data"), "{held}");
+    }
+
+    #[test]
+    fn opencode_takes_over_as_backup_once_and_never_after_a_tool_has_run() {
+        let _fake = crate::opencode::test_support::fake();
+        let message = "tool browser {\"action\":\"open\",\"url\":\"https://shop.test/\"}";
+        let open = json!({ "action": "open", "url": "https://shop.test/" });
+        for (replies, takes_over) in [
+            (vec![(401, String::new())], true),
+            (
+                vec![(200, model_call("browser", open)), (401, String::new())],
+                false,
+            ),
+        ] {
+            let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+            let port = server.server_addr().to_ip().unwrap().port();
+            let model = std::thread::spawn(move || {
+                let mut replies = replies.into_iter();
+                while let Ok(Some(request)) = server.recv_timeout(std::time::Duration::from_secs(5))
+                {
+                    let asked = request.url().ends_with("/chat/completions");
+                    let (status, reply) = asked
+                        .then(|| replies.next())
+                        .flatten()
+                        .unwrap_or((404, String::new()));
+                    let response = tiny_http::Response::from_string(reply);
+                    let _ = request.respond(response.with_status_code(status));
+                }
+            });
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            crate::api::seed(&store);
+            crate::opencode::test_support::connect(&store);
+            crate::opencode::test_support::back_up(&store, port);
+            let live = Arc::new(Live::default());
+            let (_runtime, acted) = scripted_browser(&live);
+            store
+                .put(
+                    "turns",
+                    "backed",
+                    &json!({ "id": "backed", "threadId": "backed-chat", "status": "running" }),
+                )
+                .unwrap();
+            let ran = run_agent_with_tools(
+                &store,
+                &live,
+                "backed",
+                "backed-chat",
+                bots::MAIN_BOT_ID,
+                false,
+                None,
+                true,
+                false,
+                message,
+                None,
+                None,
+                Some("You are Nod."),
+                &[("user".to_string(), message.to_string())],
+                |_| {},
+            );
+            model.join().unwrap();
+            assert_eq!(*acted.lock().unwrap(), ["open"]);
+            assert_eq!(!store.all("opencode_sessions").is_empty(), takes_over);
+            match ran {
+                Ok(done) => {
+                    assert!(takes_over);
+                    assert_eq!(done.outcome.provider, crate::opencode::PROVIDER);
+                }
+                Err(error) => assert!(!takes_over && error.contains("401"), "{error}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_schedule_that_only_follows_the_chat_model_tries_the_backups_before_opencode() {
+        let _fake = crate::opencode::test_support::fake();
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || {
+            while let Ok(Some(request)) = server.recv_timeout(std::time::Duration::from_secs(30)) {
+                let response = if request.url().ends_with("/chat/completions") {
+                    tiny_http::Response::from_string(MODEL_DONE)
+                } else {
+                    tiny_http::Response::from_string("").with_status_code(404)
+                };
+                let _ = request.respond(response);
+            }
+        });
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        crate::opencode::test_support::connect(&store);
+        crate::opencode::test_support::back_up(&store, port);
+        let mut models = store.setting("models").unwrap();
+        let program = models["backups"][0].clone();
+        models["backups"] = json!([models["selection"]]);
+        models["selection"] = program.clone();
+        store.set_setting("models", &models);
+        let live = Arc::new(Live::default());
+        let run = |chosen: Option<&Value>, message: &str| {
+            run_agent_with_tools(
+                &store,
+                &live,
+                "nightly-turn",
+                "nightly",
+                bots::MAIN_BOT_ID,
+                true,
+                Some("nightly"),
+                false,
+                false,
+                message,
+                chosen,
+                None,
+                Some("You are Nod."),
+                &[("user".to_string(), message.to_string())],
+                |_| {},
+            )
+            .map(|done| done.outcome.provider)
+        };
+        assert_eq!(run(None, "gate news").unwrap(), "compatible");
+        assert_eq!(
+            run(Some(&program), "gate news").unwrap(),
+            crate::opencode::PROVIDER
+        );
+        for message in ["lacking", "permission"] {
+            models["backups"] = json!([]);
+            store.set_setting("models", &models);
+            let failed = run(None, message).unwrap_err();
+            assert!(failed.contains("Schedules and tasks"), "{failed}");
+        }
     }
 
     #[test]
@@ -9265,16 +9615,39 @@ mod tests {
             .map(|done| done.outcome.text)
         };
         let folder = "mkdir made-by-command";
+        for (bot, skills) in [("reader", json!(["memory"])), ("coder", json!([]))] {
+            store
+                .put(
+                    "bots",
+                    bot,
+                    &json!({ "id": bot, "role": "secondary", "name": bot, "instructions": "Be brief.", "skills": skills, "threadId": format!("{bot}-chat") }),
+                )
+                .unwrap();
+        }
+        let said = run("reading", "reader-chat", "reader", true, false, "", folder).unwrap();
+        assert!(said.contains("outside this bot's skills list"), "{said}");
+        assert!(!made());
+        let said = run(
+            "scheduled",
+            "program-chat",
+            bots::MAIN_BOT_ID,
+            false,
+            true,
+            "",
+            folder,
+        )
+        .unwrap();
+        assert!(said.contains("does not offer a tool"), "{said}");
+        assert!(!made());
         for (turn, thread, bot, owner_started, schedule, channel) in [
             (
-                "scheduled",
+                "handed",
                 "program-chat",
                 bots::MAIN_BOT_ID,
                 false,
-                true,
+                false,
                 "",
             ),
-            ("task", "program-chat", bots::MAIN_BOT_ID, false, false, ""),
             (
                 "channel",
                 "program-chat",
@@ -9283,7 +9656,6 @@ mod tests {
                 false,
                 "telegram",
             ),
-            ("other-bot", "program-chat", "another-bot", true, false, ""),
         ] {
             let refused = run(turn, thread, bot, owner_started, schedule, channel, folder)
                 .err()
@@ -9307,6 +9679,17 @@ mod tests {
         .unwrap();
         assert!(said.contains("created"), "{said}");
         assert!(made() && store.all("approvals").is_empty());
+        let said = run(
+            "coding",
+            "coder-chat",
+            "coder",
+            true,
+            false,
+            "",
+            "mkdir made-by-bot",
+        )
+        .unwrap();
+        assert!(said.contains("created"), "{said}");
         assert!(!crate::api::turn_state::chat_read_private(
             &store,
             "program-chat"
@@ -9870,5 +10253,45 @@ mod tests {
             assert_eq!(bodies.len(), 1, "{prompt}: {} requests", bodies.len());
             assert!(bodies[0].contains("\"tools\""), "{prompt}");
         }
+    }
+
+    #[test]
+    fn a_bot_message_sent_with_the_open_chats_thread_reaches_the_bots_chat() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "thread-open");
+        store.set_setting("thread", &json!({ "id": "thread-open" }));
+        let bot = bots::create_record(&store, "owner", &json!({ "name": "Writer" }))
+            .ok()
+            .unwrap();
+        crate::api::bots::set_bot_thread(&store, &bot, "thread-bot");
+        store
+            .put(
+                "messages",
+                "sent-1",
+                &json!({ "id": "sent-1", "owner": "owner", "threadId": "thread-bot", "turnId": "turn-1", "role": "user", "text": "Hello" }),
+            )
+            .unwrap();
+        let live = Arc::new(Live::default());
+        let runtime = crate::runtime::RuntimeManager::new(live.clone());
+        let query = std::collections::HashMap::new();
+        let send = |thread: &str| {
+            crate::api::dispatch(&Ctx {
+                method: "POST",
+                path: "/api/messages",
+                query: &query,
+                body: json!({ "text": "Hello", "botId": bot, "threadId": thread, "clientMessageId": "sent-1" }),
+                body_bytes: &[],
+                content_type: "application/json",
+                store: &store,
+                live: &live,
+                runtime: &runtime,
+                owner: "owner",
+            })
+        };
+        let accepted = send("thread-open");
+        assert_eq!(accepted.status, 200, "{:?}", accepted.body);
+        assert_eq!(accepted.body["threadId"], json!("thread-bot"));
+        assert_eq!(send("thread-old").status, 409);
     }
 }

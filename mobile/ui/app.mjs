@@ -13,6 +13,7 @@ const pages = {
   offline: { section: 'paired', title: text.offlineTitle, detail: text.savedDetail },
 };
 let saved = null;
+let update = null;
 
 function show(page) {
   for (const id of ['choose', 'pairing', 'server', 'paired'])
@@ -75,6 +76,12 @@ async function openNod() {
 function visit(address) {
   window.history.replaceState(null, '', '?settings');
   window.location.assign(address);
+}
+
+async function findUpdate() {
+  const late = new Promise((resolve) => setTimeout(resolve, 2000, null));
+  const found = invoke('newer').catch((error) => console.warn(error.detail ?? error));
+  return (await Promise.race([found, late])) ?? null;
 }
 
 let cancelled = false;
@@ -143,7 +150,11 @@ element('server').addEventListener('submit', (event) => {
 element('scan').hidden = !scanner;
 element('scan').addEventListener('click', () => void run(text.pointCamera, scan));
 element('cancel').addEventListener('click', () => void cancelScan());
-element('open').addEventListener('click', () => void run(text.opening, openNod));
+element('open').addEventListener('click', () => {
+  if (update) localStorage.setItem('skipped', update.version);
+  void run(text.opening, openNod);
+});
+element('get').addEventListener('click', () => window.location.assign(update.page));
 element('change').addEventListener('click', () => {
   element('address').value = saved.address;
   show('server');
@@ -161,9 +172,16 @@ element('forget').addEventListener(
 );
 
 void run(text.opening, async () => {
+  const checking = findUpdate();
   saved = await invoke('saved');
   show(saved ? 'saved' : 'choose');
-  if (saved && !new URLSearchParams(window.location.search).has('settings')) {
+  update = await checking;
+  if (update) {
+    element('news').textContent = text.update.replace('{version}', update.version);
+    element('update').hidden = false;
+  }
+  const unseen = update && localStorage.getItem('skipped') !== update.version;
+  if (saved && !unseen && !new URLSearchParams(window.location.search).has('settings')) {
     say(text.opening);
     await openNod();
   }

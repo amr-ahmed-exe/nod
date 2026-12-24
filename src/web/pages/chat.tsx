@@ -2,7 +2,7 @@ import { Tooltip } from '../components/tooltip';
 import { HandoffDock } from '../components/handoff-dock';
 import { useBrowserPanel } from '../hooks/use-browser-panel';
 import { TakeOverButton } from '../components/take-over-button';
-import { usePhone } from '../hooks/use-phone';
+import { usePhoneLayout } from '../hooks/use-phone-layout';
 const ResetChat = lazy(() =>
   import('../components/reset-chat').then((m) => ({ default: m.ResetChat })),
 );
@@ -3188,7 +3188,7 @@ export function Chat({
       interfaceLanguage,
     ],
   );
-  const phone = usePhone();
+  const phone = usePhoneLayout();
   const browserPanel = useBrowserPanel({
     visible,
     phone,

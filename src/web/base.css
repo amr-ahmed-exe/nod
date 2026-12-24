@@ -130,6 +130,9 @@ a svg {
   line-height: 1.6;
   color: var(--color-text-tertiary);
 }
+.field-hint code {
+  overflow-wrap: anywhere;
+}
 .notice {
   border-radius: var(--input-radius);
   padding: 8px 16px;

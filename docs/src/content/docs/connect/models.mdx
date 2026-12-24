@@ -73,9 +73,9 @@ If a model request stops your task, the failure message links to **Settings > Mo
 
 Nod checks your selected model with a tiny request when you choose it, including choosing it again, and when you start Nod. While a model's last request failed, **Settings > Models** shows the provider's reason beside its connection and chat shows it above the message box, before you send anything.
 
-After a model fails a request, automatic work stops using that model on that connection. This includes background checks, background helpers and cache warming, and recurring schedules skip their runs. A one-time schedule still runs and reports the failure. Errors Nod retries on its own, such as an overload, and a conversation too long for the model's context don't count. Nod tries automatic work again after 2 minutes, and each further failure waits longer: 6, 18, 54 and 162 minutes, then 6 hours at most. A request that succeeds clears that model's failure. When a failing model works again, the connection's other paused models try again too. Requests you start always go through, and so does work that continues after you approve, sign in, pay, hand back the browser or connect an app. The failure survives a restart, and other connections stay available. With [backup models](#backup-models), an automatic turn starts on the first backup that isn't paused instead. A recurring schedule then skips its run only when its model is paused and its connection needs attention, or no connected backup that can stand in is unpaused.
+After a model fails a request, Nod remembers it for a short while: 20 seconds when the service can’t be reached, 30 seconds for a rate limit or a server error, 1 minute when the model is at capacity or too slow to start, and 10 minutes for a used-up quota or balance, a refused key or a model that is gone. A wait the service names replaces these. During that time, with [backup models](#backup-models), a request goes to the next backup that isn’t waiting too; without one, Nod still tries your model. A conversation too long for the model’s context doesn’t count. A request that succeeds clears the failure, and it survives a restart. Recurring schedules don’t skip their runs for this: a schedule skips them only while its connection needs attention.
 
-The exception is a key or sign-in the service rejects with HTTP 401, for example because it expired or was revoked. The connection then shows **Needs attention** and Nod stops sending requests through it, including yours. If it's your selected connection, chat asks you to reconnect. Add the key again or select **Reconnect** in the provider’s **…** menu. A connection set in the server settings doesn't show **Needs attention**: change its key there and [apply the change](/deploy/configuration/#apply-configuration-changes).
+The exception is a key or sign-in the service rejects with HTTP 401, for example because it expired or was revoked. The connection then shows **Needs attention** and Nod stops sending requests through it, including yours. If it's your selected connection, chat asks you to reconnect. A recurring schedule that uses it reports the failure once, then skips its runs until you fix the connection. Add the key again or select **Reconnect** in the provider’s **…** menu. A connection set in the server settings doesn't show **Needs attention**: change its key there and [apply the change](/deploy/configuration/#apply-configuration-changes).
 
 Nod can't change its model from a chat message, in Nod, Telegram or WhatsApp. Choose it in **Settings > Models**. A change applies from the next turn.
 
@@ -249,13 +249,13 @@ Use this for Ollama, LM Studio, vLLM, llama.cpp and hosted services with an Open
 
 ## Chat with OpenCode
 
-You can choose OpenCode as your chat model and talk to it directly. Nod runs the [OpenCode](https://opencode.ai) program on your computer and uses its free models, which need no sign-in. It works only in the Nod desktop app on Windows, and it is off until you turn it on.
+You can choose OpenCode as your chat model and talk to it directly, or choose it as a [backup](#backup-models), for a bot, or for schedules and tasks. Nod runs the [OpenCode](https://opencode.ai) program on your computer and uses its free models, which need no sign-in. It works only in the Nod desktop app on Windows, and it is off until you turn it on.
 
 <Steps>
 
 1. Install OpenCode yourself.
 2. In **Settings → Models**, select **Add** beside **Providers**, choose **OpenCode**, then **Turn on OpenCode**. Nod asks the program for its models, their prices and which of them read pictures.
-3. Choose one of its models beside **Chat**. `opencode/deepseek-v4.1-flash-free` is listed first.
+3. Choose one of its models in any model picker. `opencode/deepseek-v4.1-flash-free` is listed first.
 
 </Steps>
 
@@ -263,10 +263,23 @@ Turning it on sends no message to any model. Remove the connection to turn it of
 
 ### What works with it
 
-- Only your own messages in a chat of your main Nod. Schedules, tasks, background work, Telegram, WhatsApp, other bots and rooms don't use it, and it can't be a backup model or the model of a schedule, task or bot.
-- While OpenCode is your chat model, work that would use your chat model uses your [backup models](#backup-models). Without a backup it stops and says why. This covers tasks, **Same as chat** schedules, chat summaries, memory upkeep and reading a typed answer to a card. Choose another model beside **Schedules and tasks**, add a backup, and answer cards with their buttons.
+- In the desktop app: your own messages to your main Nod and to a bot in its own chat, [schedules](#schedules-and-background-tasks) and background tasks. Messages from Telegram, WhatsApp or your phone, rooms and work your main Nod hands to a bot don't use it.
+- As a backup it takes over like any [backup model](#backup-models): only when the model before it failed before writing text or running a tool.
+- Nod's own small jobs never use it: the mail safety check, memory upkeep and recall, chat summaries, reading a typed answer to a card and the action check. No mail or approval is sent to OpenCode for them. While OpenCode is your chat model they use your backup models. Without a backup, memory upkeep waits and **Settings > Memory** says it needs another model, and the others stop and say why. Add a backup on another service, and answer cards with their buttons.
 - Of Nod's tools, only the [browser](/use/browser/) tools and [running commands](#commands-on-your-computer) work. OpenCode can't use your email, apps, Nod's file tools, memory, schedules or Vault.
 - OpenCode's [own tools](#opencodes-own-tools-on-your-computer) can work on your computer, within the rules below.
+- In a bot's chat OpenCode gets the bot's name and instructions, and the bot's skills list limits it: without the web skill it gets no browser or web tools, and without the files skill no files or commands.
+
+### Schedules and background tasks
+
+Nobody is there to answer a card, so OpenCode gets less:
+
+- A schedule or task that only follows your chat model tries your backups on other providers first and OpenCode last. When you chose OpenCode for it, its lane or its bot, OpenCode goes first.
+- A run that needs email, apps, files or memory fails and says which setting to change.
+- Its own file, search, web and command tools are off, also in folders you opened.
+- Nod's browser tools work with the same checks as any scheduled run. In a background task OpenCode also can't click, type, upload or download. What needs your approval is refused, and no card is shown.
+- A task that works from a chat that read private data doesn't use OpenCode. It goes to your backup models, or stops and says why.
+- They run in a second copy of the program, so your chat doesn't wait for them. That copy uses its own memory and closes after one idle minute. Schedules and tasks that use OpenCode wait for each other.
 
 ### How it is kept in bounds
 
@@ -329,7 +342,7 @@ Before a card, Nod refuses a line that asks for administrator rights, or that na
 
 Your messages, the pictures you attach, the pages it reads what its own tools read and what commands print go to OpenCode's model service. The model list marks a model whose messages may be logged or used for training. Read [OpenCode's data terms](https://opencode.ai/docs/zen/) before choosing one.
 
-The free service has limits of its own. When it refuses a request, the chat shows the model's name and the service's reason, with any retry time it gave and without its web addresses, and Nod stops the reply instead of waiting through the program's retries. The message also names the other OpenCode models you can pick. Nod doesn't switch by itself. **Stop** ends the reply, and Nod closes the program if it doesn't stop within a few seconds. It also closes it after five idle minutes.
+The free service has limits of its own. When it refuses a request, the chat shows the model's name and the service's reason, with any retry time it gave and without its web addresses, and Nod stops the reply instead of waiting through the program's retries. The message also names the other OpenCode models you can pick. Nod then moves to your next [backup model](#backup-models) if nothing was written or run yet. Without a backup the reply stops. **Stop** ends the reply, and Nod closes the program if it doesn't stop within a few seconds. It also closes it after five idle minutes.
 
 ## Switch and manage connections
 
@@ -390,7 +403,7 @@ A backup that is the model a kind of work already uses is skipped for that work.
 
 ## Model health
 
-Nod times every model call: the time to the first word, the speed in tokens per second and the total. It keeps the last 20 results for each model, in memory and in one small row of the database, with no message text. **Settings > Models** lists your chat model and its backups and says how each one is right now. **Check now** on a row sends one tiny request, and one tiny test picture when Nod doesn't know yet whether the model reads pictures, and only when you select it. A row also shows whether the model reads images.
+Nod times every model call: the time to the first word, the speed in tokens per second and the total. It keeps the last 20 results for each model, in memory and in one small row of the database, with no message text. **Settings > Models** lists your chat model and its backups and says how each one is right now. **Check now** on a row sends one tiny request, and one tiny test picture when Nod doesn't know yet whether the model reads pictures, and only when you select it. OpenCode rows have no **Check now**. A row also shows whether the model reads images.
 
 ### How a row is judged
 
@@ -407,6 +420,8 @@ A model that failed for capacity, a rate limit or a server error rests for a sho
 ### A provider that limits requests a minute
 
 Some providers cap the requests a connection may send each minute and refuse the rest with HTTP 429. Every step of an answer is one request, so a research answer of eight steps needs at least two minutes at four a minute. Nod learns the limit only from the provider's own words: the wait it states and a count such as "maximum 4 requests per minute". It keeps this for that connection only, drops it after five minutes without a refusal, and from then on sends no request that it knows would be refused. The status line says so in the chat language, for example that the provider allows 4 requests a minute and Nod continues in 20 seconds, and Stop ends the wait at once.
+
+The [mail safety check](/trust/untrusted-content/#email-that-gives-access) asks once for each email, so a full inbox can need several minutes on such a connection. One read waits up to two and a half minutes and shows what it could check; the next read goes on with the rest.
 
 A stated wait of up to 60 seconds is waited out on the same model and then the request is sent again; longer waits end the step with the provider's message. When a backup on another connection is set and the wait is longer than 8 seconds, the turn moves to it at once. A backup on the same connection does not help, because the limit belongs to the key, so Nod waits instead. Work that Nod starts on its own, such as memory upkeep, does not use a slot while a chat turn ran on that connection in the last minute; it waits and then runs. It also leaves the last three slots of each minute to the chat, so at four requests a minute it may use one. Scheduled runs, tasks and event runs count as such work too, and for the first 90 seconds after Nod starts all of it waits, so a run that was due while Nod was closed does not take the slots your first messages need. Recalling memory for a message asks a model only when a light model on another connection is set, so a chat never spends its own slots on recall; without one the message is answered from the keyword matches.
 

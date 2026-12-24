@@ -45,7 +45,15 @@ export const jobProfileFields = {
     })
     .strict(),
   programmes: z
-    .array(z.object({ name: item(160), tracks: z.array(item(160)).max(50) }).strict())
+    .array(
+      z
+        .object({
+          name: item(160),
+          company: item(160).optional(),
+          tracks: z.array(item(160)).max(50),
+        })
+        .strict(),
+    )
     .max(50),
   workAuthorization: text(400),
   links: z.array(z.object({ label: item(60), url: z.url().max(500) }).strict()).max(20),

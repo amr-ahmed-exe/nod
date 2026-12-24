@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname "$0")/nod-computer.sh"
 
 scene=$ANDROID_HOME/emulator/resources
 ls "$scene" | grep -i poster
-qrencode -s 12 -m 4 -o "$scene/nod-code.png" "$(cat "$WORK/link/code.txt")"
+new_code
 cat >> "$scene/Toren1BD.posters" <<'POSTER'
 
 poster nod

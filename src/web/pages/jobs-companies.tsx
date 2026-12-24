@@ -8,6 +8,8 @@ import {
   type JobCompanyView,
   type JobNoLuckResult,
   type JobDraft,
+  type JobOpeningChoice,
+  type JobOpeningOption,
   type JobOutcomeLabel,
   type JobPerson,
   type JobPersonStatus,
@@ -19,12 +21,18 @@ import { Tabs } from '../components/tabs';
 import { Button, Loading, Notice } from '../components/ui';
 import { Checkbox } from '../components/check-controls';
 import { usePageData } from '../hooks/use-page-data';
-import { api, errorMessage } from '../lib/api';
+import { api, errorMessage, post } from '../lib/api';
+import { refusal } from '../lib/refusal';
 import { copyContent } from '../lib/clipboard';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { languageName, textDirection } from './jobs-language';
+import { DeleteButton, JobSearch, useKept } from './jobs-list';
+import { useUnsaved } from './jobs-unsaved';
+import { AddPerson, MergeCompany } from './jobs-manage';
+import { OpeningSelect, openingHint } from './jobs-opening';
 import { PostingCard } from './jobs-postings';
+import { clearedBy, StatusBack } from './jobs-status-back';
 import { uiText, useInterfaceLanguage } from '../lib/chat-language';
 
 type Message = { kind: 'info' | 'success' | 'error'; text: string } | null;
@@ -271,8 +279,11 @@ function CompanyList({
 }) {
   useInterfaceLanguage();
   const tabsId = useId();
+  const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(100);
-  const path = `/api/jobs/companies?${new URLSearchParams({ filter, limit: String(limit) })}`;
+  const query = new URLSearchParams({ filter, limit: String(limit) });
+  if (search) query.set('search', search);
+  const path = `/api/jobs/companies?${query}`;
   useEffect(() => {
     listPath = path;
     return () => {
@@ -280,8 +291,10 @@ function CompanyList({
     };
   }, [path]);
   const data = usePageData<JobCompaniesView>(path);
+  const view = useKept(data.data, filter);
   return (
     <div className="jobs-panel">
+      <AddPerson onAdded={(person) => onOpen(person.companyId)} />
       <div className="jobs-filters">
         <Tabs
           id={tabsId}
@@ -293,35 +306,42 @@ function CompanyList({
           items={jobCompanyFilters.map((value) => ({
             value,
             label: filterLabels[value],
-            count: data.data?.counts[value],
+            count: view?.counts[value],
           }))}
           onValueChange={(value) => {
             onFilter(value);
             setLimit(100);
           }}
         />
+        <JobSearch
+          label={uiText('jobs.search_companies')}
+          onSearch={(value) => {
+            setSearch(value);
+            setLimit(100);
+          }}
+        />
       </div>
       <div id={`${tabsId}-list`} role="tabpanel" aria-labelledby={`${tabsId}-${filter}`}>
-        {data.data && <p className="jobs-meta jobs-invites">{invitesText(data.data.invites)}</p>}
+        {view && <p className="jobs-meta jobs-invites">{invitesText(view.invites)}</p>}
         {data.error ? (
           <Notice>
             {uiText('jobs.companies_failed')} {data.error}
           </Notice>
-        ) : !data.data ? (
+        ) : !view ? (
           <Loading label={uiText('jobs.companies_loading')} />
-        ) : data.data.companies.length ? (
-          <div className="saved-plan-list">
-            {data.data.companies.map((company) => (
+        ) : view.companies.length ? (
+          <div className="saved-plan-list" aria-busy={!data.data}>
+            {view.companies.map((company) => (
               <CompanyCard key={company.id} company={company} onOpen={onOpen} />
             ))}
-            {data.data.companies.length < data.data.total && limit < 500 && (
+            {view.companies.length < view.total && (
               <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 100)}>
-                {uiText('common.show_6')}
+                {uiText('jobs.show_more_of', { shown: view.companies.length, total: view.total })}
               </Button>
             )}
           </div>
         ) : (
-          <p className="muted">{emptyText[filter]}</p>
+          <p className="muted">{search ? uiText('jobs.no_match') : emptyText[filter]}</p>
         )}
       </div>
     </div>
@@ -344,13 +364,14 @@ function DraftBox({
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const languageId = useId();
+  useUnsaved(`companies:${person.id}`, editing !== null && editing !== draft?.raw);
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError('');
     try {
       await work();
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(refusal(cause));
     } finally {
       setBusy(false);
       onChanged();
@@ -377,7 +398,7 @@ function DraftBox({
         method: 'PUT',
         body: JSON.stringify({ text, draftRevision: person.draftRevision }),
       });
-      setEditing(null);
+      setEditing((now) => (now === text ? null : now));
     });
   const choices = [...new Set([...languages, ...(person.language ? [person.language] : [])])];
   return (
@@ -486,10 +507,12 @@ function missingText(missing: string[]) {
 
 function PersonCard({
   person,
+  openings,
   languages,
   onChanged,
 }: {
   person: JobPerson;
+  openings: JobOpeningOption[];
   languages: string[];
   onChanged(): void;
 }) {
@@ -498,13 +521,13 @@ function PersonCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const statusId = useId();
-  const send = async (path: string, method: 'PATCH' | 'PUT', body: unknown) => {
+  const send = async (path: string, method: 'PATCH' | 'PUT' | 'DELETE', body?: unknown) => {
     setBusy(true);
     setError('');
     try {
-      await api(path, { method, body: JSON.stringify(body) });
+      await api(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(refusal(cause));
     } finally {
       setBusy(false);
       onChanged();
@@ -512,8 +535,20 @@ function PersonCard({
   };
   const move = (status: JobPersonStatus) =>
     send(`/api/jobs/people/${person.id}`, 'PATCH', { status, revision: person.revision });
+  const [back, setBack] = useState<JobPersonStatus | null>(null);
+  const label = (status: JobPersonStatus) => statusLabels[status];
+  const pick = (status: JobPersonStatus) => {
+    if (clearedBy(person, status, label).length) setBack(status);
+    else void move(status);
+  };
   const follow = (state: 'done' | 'dismissed') =>
     send(`/api/jobs/people/${person.id}/follow-up`, 'PUT', { state });
+  const ask = (opening: JobOpeningChoice | null) => {
+    if (opening)
+      void send(`/api/jobs/people/${person.id}`, 'PATCH', { opening, revision: person.revision });
+  };
+  const unasked = person.status === 'invited' || person.status === 'accepted';
+  const hint = unasked ? openingHint(person) : '';
   return (
     <article className="saved-plan jobs-person">
       <div className="saved-plan-title">
@@ -529,8 +564,23 @@ function PersonCard({
         <p className="jobs-meta">
           {statusLabels[person.status]}{' '}
           <time dateTime={person.statusAt}>{formatDateTime(person.statusAt, format)}</time>
+          {!unasked &&
+            person.opening &&
+            uiText('jobs.about_opening', { name: person.opening.name })}
         </p>
       )}
+      {unasked && (
+        <div className="jobs-actions">
+          <OpeningSelect
+            label={uiText('jobs.ask_about')}
+            opening={person.opening}
+            openings={openings}
+            disabled={busy}
+            onChoose={ask}
+          />
+        </div>
+      )}
+      {hint && <p className="jobs-meta">{hint}</p>}
       <div className="jobs-actions jobs-person-actions">
         <Button
           size="sm"
@@ -553,9 +603,9 @@ function PersonCard({
           <select
             id={statusId}
             className="input"
-            value={person.status}
+            value={back ?? person.status}
             disabled={busy}
-            onChange={(event) => void move(event.target.value as JobPersonStatus)}
+            onChange={(event) => pick(event.target.value as JobPersonStatus)}
           >
             {jobPersonStatuses.map((status) => (
               <option key={status} value={status}>
@@ -565,6 +615,19 @@ function PersonCard({
           </select>
         </label>
       </div>
+      {back && (
+        <StatusBack
+          person={person}
+          back={back}
+          label={label}
+          busy={busy}
+          onConfirm={() => {
+            setBack(null);
+            void move(back);
+          }}
+          onKeep={() => setBack(null)}
+        />
+      )}
       {person.followUp && (
         <div className="jobs-follow-up">
           {person.followUp.state === 'due' && (
@@ -607,6 +670,13 @@ function PersonCard({
       {(person.draftInfo || person.status === 'accepted') && (
         <DraftBox person={person} languages={languages} onChanged={onChanged} />
       )}
+      <div className="jobs-actions">
+        <DeleteButton
+          confirm={uiText('jobs.delete_person')}
+          disabled={busy}
+          onDelete={() => void send(`/api/jobs/people/${person.id}`, 'DELETE')}
+        />
+      </div>
       {error && <Notice>{error}</Notice>}
     </article>
   );
@@ -703,10 +773,52 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
           text: uiText('jobs.chat_failed', { error: result.apply.error }),
         });
     } catch (cause) {
-      setMessage({ kind: 'error', text: errorMessage(cause) });
+      setMessage({ kind: 'error', text: refusal(cause) });
     } finally {
       setBusy(false);
       refresh();
+    }
+  };
+  const choosePosition = async (opening: JobOpeningChoice | null) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await api<JobCompanyView>(`${path}/opening`, {
+        method: 'PUT',
+        body: JSON.stringify({ opening }),
+      });
+      data.update(() => result);
+    } catch (cause) {
+      setMessage({ kind: 'error', text: refusal(cause) });
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
+  const rework = async (change: 'merge' | 'apart', body: object, done: string) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await post<JobCompanyView>(`${path}/${change}`, body);
+      data.update(() => result);
+      setMessage({ kind: 'success', text: done });
+    } catch (cause) {
+      setMessage({ kind: 'error', text: refusal(cause) });
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
+  const remove = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api(path, { method: 'DELETE' });
+      if (listPath) void pageDataCache.refresh(listPath, true);
+      onBack();
+    } catch (cause) {
+      setMessage({ kind: 'error', text: refusal(cause) });
+      setBusy(false);
     }
   };
   const back = (
@@ -717,20 +829,16 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
       </Button>
     </div>
   );
-  if (data.error)
-    return (
-      <div className="jobs-panel">
-        {back}
-        <Notice>
-          {uiText('jobs.company_failed')} {data.error}
-        </Notice>
-      </div>
-    );
+  const problem = data.error && (
+    <Notice>
+      {uiText('jobs.company_failed')} {data.error}
+    </Notice>
+  );
   if (!data.data)
     return (
       <div className="jobs-panel">
         {back}
-        <Loading label={uiText('jobs.company_loading')} />
+        {problem || <Loading label={uiText('jobs.company_loading')} />}
       </div>
     );
   const company = data.data;
@@ -739,6 +847,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
   return (
     <div className="jobs-panel">
       {back}
+      {problem}
       <section className="saved-plan jobs-company-head" aria-labelledby={`${id}-title`}>
         <div className="saved-plan-title">
           <h2 id={`${id}-title`} dir="auto">
@@ -747,6 +856,19 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
           <NoLuckBadge company={company} />
           <ReplyBadges company={company} />
         </div>
+        {company.aliases.map((name) => (
+          <div key={name} className="jobs-actions jobs-alias">
+            <span className="jobs-meta" dir="auto">
+              {uiText('jobs.also_saved_as', { name })}
+            </span>
+            <DeleteButton
+              label={uiText('jobs.not_the_same')}
+              confirm={uiText('jobs.keep_apart', { name })}
+              disabled={busy}
+              onDelete={() => void rework('apart', { name }, uiText('jobs.kept_apart', { name }))}
+            />
+          </div>
+        ))}
         {company.outcome && (
           <p className="jobs-meta">
             {uiText('jobs.last_email', {
@@ -773,9 +895,23 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
               </a>
             </>
           )}
+          {' · '}
+          <a href={company.peopleLink.url} target="_blank" rel="noopener noreferrer">
+            {uiText(company.peopleLink.page ? 'jobs.people_on_linkedin' : 'jobs.find_on_linkedin')}
+          </a>
         </p>
         {!company.noLuck.value && <p className="jobs-meta">{waveText(company.waves, format)}</p>}
         <p className="jobs-meta">{invitesText(company.waves)}</p>
+        <div className="jobs-actions">
+          <OpeningSelect
+            label={uiText('jobs.invite_for')}
+            opening={company.opening}
+            openings={company.openings}
+            automatic
+            disabled={busy}
+            onChoose={(opening) => void choosePosition(opening)}
+          />
+        </div>
         <label className="jobs-tick">
           <Checkbox
             checked={ticked}
@@ -815,17 +951,29 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
               {uiText('jobs.let_nod_decide')}
             </Button>
           )}
+          <MergeCompany
+            company={company}
+            busy={busy}
+            onMerge={(from) => void rework('merge', { from }, uiText('jobs.merged'))}
+          />
+          <DeleteButton
+            confirm={uiText('jobs.delete_company', { name: company.name })}
+            disabled={busy}
+            onDelete={() => void remove()}
+          />
         </div>
         {message && <Notice kind={message.kind}>{message.text}</Notice>}
       </section>
       <section className="jobs-company-section" aria-labelledby={`${id}-people`}>
         <h2 id={`${id}-people`}>{uiText('jobs.people')}</h2>
+        <AddPerson company={company} onAdded={refresh} />
         {company.people.length ? (
           <div className="saved-plan-list">
             {company.people.map((person) => (
               <PersonCard
                 key={person.id}
                 person={person}
+                openings={company.openings}
                 languages={languages}
                 onChanged={refresh}
               />

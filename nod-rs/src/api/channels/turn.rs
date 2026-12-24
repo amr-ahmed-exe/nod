@@ -108,8 +108,7 @@ pub(super) fn accept(store: &Arc<Store>, live: &Arc<Live>, doc: &Value, inbound:
         return;
     }
     if !inbound.forwarded
-        && let Some(reply) =
-            answer_approval_text(store, live, &inbound.text, inbound.reply_to.as_deref())
+        && let Some(reply) = answer_approval_text(store, live, inbound)
     {
         send_reply(store, live, inbound, &reply);
         settle_inbound(store, &inbound.source_id, "submitted");
@@ -225,6 +224,7 @@ fn message(store: &Arc<Store>, live: &Arc<Live>, inbound: &Inbound) {
     }
     if !inbound.forwarded
         && inbound.attachments.is_empty()
+        && answers_shown_card(store, inbound)
         && let Some(turn) =
             chat::accept_channel_reply(store, live, &inbound.text, &inbound.provider)
     {

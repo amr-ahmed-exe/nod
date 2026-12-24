@@ -10,16 +10,16 @@ A chat that starts with "Convert the CV I just added for job search" has the CV 
 2. Extract the text from the attached file in `workspaceAttachments`:
    - PDF: `pdftotext -layout <file> -`. If that gives no text, the PDF is scanned: run `pdftoppm -r 300 -png` and `tesseract` on the pages.
    - DOCX: read paragraphs and tables with python-docx (`import docx`).
-3. Write the CV as clean Markdown in the layout of `/opt/career-ops/examples/cv-example.md`, which career-ops' checks read: a `#` heading with the name, one `**Label:** value` line per contact detail, then each section as `##` in the CV's own order. Start each job with `### Company -- Location`, then the title in bold on its own line, then the dates line, then its bullets, newest first as the CV has them. Keep every fact, date and link exactly as written. Fix only broken line wraps and bullets from the extraction. Never add, merge or improve content.
+3. Write the CV as clean Markdown: a `#` heading with the name, one `**Label:** value` line per contact detail, then each section as `##` in the CV's own order. Start each job with `### Company -- Location`, then the title in bold on its own line, then the dates line, then its bullets, newest first as the CV has them. Keep every fact, date and link exactly as written. Fix only broken line wraps and bullets from the extraction. Never add, merge or improve content.
 4. Save it with `jobs cv_save {id, markdown, revision}`, sending the `revision` you read. If the owner saved a newer version meanwhile, the save is refused: read the CV again and redo your change on its current text. Only work started by an owner message can save CV text or change the profile, so do this in the conversion chat or a task it starts, never in a schedule.
 5. For a DOCX, make its PDF as `jobs guide {topic: "cv-pdf"}` describes. A PDF upload keeps its original file as its PDF.
 6. Draft the profile from this CV when it is the main CV and `profileRevision` is 0, or when the owner asks: `jobs profile_update {profile}` with what the CV shows:
    - `name`: the name the owner uses in messages;
    - `intro`: one short line, as they'd introduce themselves in a referral request, such as "a data analyst with three years in retail";
    - `location`, `links` (LinkedIn, GitHub, portfolio as written on the CV) and `languages`;
-   - `targetRoles`: two to five likely roles that follow from the CV;
+   - `targetRoles`: three to six job titles that follow from the CV, with the other names employers use for the same work, such as Site Reliability Engineer and Platform Engineer next to DevOps Engineer. A scan keeps only postings whose title matches one of them;
    - leave `regions`, `programmes`, `workAuthorization` and `languageRule` empty unless the CV or the owner states them.
-7. Run `jobs sync`, then `career-ops doctor`. Its warnings about files Nod doesn't use, such as the tracker or a Playwright MCP, are fine.
+7. Run `jobs sync`.
 8. Tell the owner in two or three lines: the CV is ready, what the profile says, and that they can edit both on the Jobs page.
 
 Ask at most one short question in that chat, and only for something that matters and can't be inferred, such as which regions to search. Save their answer with `profile_update`.
@@ -47,4 +47,4 @@ When the owner asks to use another CV, call `jobs cv_main {label}` (or `{id}` fr
 
 ## Change the profile
 
-When the owner tells you something for the job profile (a region, a programme and its tracks, how many invites a day), call `jobs profile_update` with only those fields. `noLuck` holds how many days without an accepted invite (`noAcceptDays`) or a reply (`noReplyDays`) count as no luck at a company. A change to `inviteLimits` or `noLuck` runs only when the owner's words ask for it; otherwise Nod asks them to approve it. Never change these on your own initiative.
+When the owner tells you something for the job profile (a region, a programme and its tracks, how many invites a day), call `jobs profile_update` with only those fields. Each entry of `programmes` is `{name, company?, tracks}`: `company` is where the programme runs, so ask for it when the owner doesn't say. Messages to people at other companies name the job there instead. `noLuck` holds how many days without an accepted invite (`noAcceptDays`) or a reply (`noReplyDays`) count as no luck at a company. A change to `inviteLimits` or `noLuck` runs only when the owner's words ask for it; otherwise Nod asks them to approve it. Never change these on your own initiative.
