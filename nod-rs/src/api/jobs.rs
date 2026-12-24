@@ -5659,4 +5659,594 @@ mod tests {
         }
         panic!("The conversion did not finish.");
     }
+
+    struct Search {
+        store: Arc<Store>,
+        live: Arc<Live>,
+        runtime: Arc<RuntimeManager>,
+    }
+
+    impl Search {
+        fn new(programmes: Value, body: &str) -> Self {
+            let (store, live, runtime) = test_env();
+            let search = Self {
+                store,
+                live,
+                runtime,
+            };
+            search.profile(|profile| {
+                profile["name"] = json!("Sam Example");
+                profile["intro"] = json!("a synthetic analyst");
+                profile["targetRoles"] = json!(["Analyst", "Engineer"]);
+                profile["programmes"] = programmes;
+            });
+            search.template(body);
+            search
+        }
+
+        fn request(&self, method: &str, path: &str, body: Value) -> Reply {
+            call_as(
+                &self.store,
+                &self.live,
+                &self.runtime,
+                crate::api::OWNER,
+                method,
+                path,
+                body,
+                HashMap::new(),
+            )
+        }
+
+        fn ok(&self, method: &str, path: &str, body: Value) -> Value {
+            let reply = self.request(method, path, body);
+            assert_eq!(reply.status, 200, "{path}: {:?}", reply.body);
+            reply.body
+        }
+
+        fn profile(&self, change: impl FnOnce(&mut Value)) {
+            let page = self.ok("GET", "/api/jobs/profile", Value::Null);
+            let mut profile = page["profile"].clone();
+            change(&mut profile);
+            self.ok(
+                "PUT",
+                "/api/jobs/profile",
+                json!({ "profile": profile, "revision": page["revision"] }),
+            );
+        }
+
+        fn template(&self, body: &str) {
+            let page = self.ok("GET", "/api/jobs/templates", Value::Null);
+            self.ok(
+                "PUT",
+                "/api/jobs/templates",
+                json!({
+                    "templates": [{ "language": "en", "body": body, "greetings": { "default": "Hello" } }],
+                    "revision": page["revision"]
+                }),
+            );
+        }
+
+        fn tool(&self, args: Value) -> Result<Value, String> {
+            let ran = crate::api::job_tool::run(
+                &crate::api::job_tool::ToolCtx {
+                    store: &self.store,
+                    live: &self.live,
+                    thread: "thread",
+                    turn_id: "turn",
+                    owner_started: true,
+                    schedule_id: None,
+                    owner_prompt: "",
+                },
+                &args,
+            );
+            let content: Value = serde_json::from_str(&ran.content).expect("tool answer");
+            if ran.is_error {
+                Err(text(&content, "error"))
+            } else {
+                Ok(content["data"].clone())
+            }
+        }
+
+        fn invite(&self, slug: &str, company: &str) -> (String, String) {
+            let saved = self
+                .tool(json!({ "action": "person_update", "people": [{
+                    "profileUrl": format!("https://www.linkedin.com/in/{slug}-example"),
+                    "name": format!("Synthetic {slug}-example"),
+                    "company": company,
+                    "status": "invited"
+                }] }))
+                .expect("invited");
+            (
+                text(&saved["people"][0], "id"),
+                text(&saved["people"][0], "companyId"),
+            )
+        }
+
+        fn job(&self, company: &str, title: &str, score: f64, kind: &str) -> String {
+            let id = crate::util::uuid();
+            self.store
+                .put(
+                    "job_postings",
+                    &id,
+                    &json!({
+                        "id": id,
+                        "owner": crate::api::OWNER,
+                        "companyId": company,
+                        "title": title,
+                        "status": "new",
+                        "score": score,
+                        "scoreKind": kind,
+                        "programme": "",
+                        "track": "",
+                        "url": "https://jobs.example.test/role",
+                        "firstSeenAt": "2026-01-03T00:00:00.000Z"
+                    }),
+                )
+                .unwrap();
+            id
+        }
+
+        fn set(&self, collection: &str, id: &str, field: &str, value: Value) {
+            let mut doc = self.store.get(collection, id).expect("document");
+            doc[field] = value;
+            self.store.put(collection, id, &doc).unwrap();
+        }
+
+        fn company(&self, id: &str) -> Value {
+            self.ok("GET", &format!("/api/jobs/companies/{id}"), Value::Null)
+        }
+
+        fn person(&self, company: &str, id: &str) -> Value {
+            self.company(company)["people"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|person| person["id"] == json!(id))
+                .expect("person")
+                .clone()
+        }
+
+        fn see(&self, company: &str, id: &str) -> (String, String, String) {
+            let person = self.person(company, id);
+            (
+                text(&person["opening"], "name"),
+                text(&person["opening"], "by"),
+                text(&person["draftInfo"], "text"),
+            )
+        }
+
+        fn change(&self, company: &str, id: &str, mut body: Value) -> Reply {
+            body["revision"] = self.person(company, id)["revision"].clone();
+            self.request("PATCH", &format!("/api/jobs/people/{id}"), body)
+        }
+
+        fn pick(&self, company: &str, opening: Value) -> Value {
+            self.ok(
+                "PUT",
+                &format!("/api/jobs/companies/{company}/opening"),
+                json!({ "opening": opening }),
+            )
+        }
+    }
+
+    fn seen(name: &str, by: &str, draft: &str) -> (String, String, String) {
+        (name.to_string(), by.to_string(), draft.to_string())
+    }
+
+    fn about(who: &str, job: &str, company: &str) -> String {
+        format!("Hello {who}, about {job} at {company} (Data track).")
+    }
+
+    #[test]
+    fn each_person_is_asked_about_the_job_they_were_invited_for() {
+        const BODY: &str =
+            "{greeting} {first_name}, about {programme} at {company} ({track} track).";
+        let search = Search::new(
+            json!([{ "name": "Work Programme", "company": "Tau Example", "tracks": ["Data"] }]),
+            BODY,
+        );
+        let sigma_text = |job: &str| about("Synthetic", job, "Sigma Example");
+        let tau_text = |job: &str| about("Synthetic", job, "Tau Example");
+
+        let (low, rho) = search.invite("low", "Rho Example");
+        search.job(&rho, "Senior Platform Lead", 2.9, "full");
+        assert_eq!(search.company(&rho)["opening"], Value::Null);
+        assert_eq!(search.see(&rho, &low), seen("", "", ""));
+
+        let (ann, sigma) = search.invite("ann", "Sigma Example");
+        assert_eq!(search.see(&sigma, &ann), seen("", "", ""));
+        search.job(&sigma, "Senior Platform Lead", 2.9, "full");
+        let looked = search.job(&sigma, "Quick Look Engineer", 4.9, "short");
+        let best = search.job(&sigma, "Read In Full Analyst", 3.6, "full");
+        let (bob, _) = search.invite("bob", "Sigma Example");
+        assert_eq!(
+            search.see(&sigma, &bob),
+            seen("Read In Full Analyst", "guess", "")
+        );
+        assert_eq!(
+            search
+                .change(&sigma, &ann, json!({ "status": "accepted" }))
+                .status,
+            200
+        );
+        assert_eq!(
+            search.see(&sigma, &ann),
+            seen(
+                "Read In Full Analyst",
+                "guess",
+                &sigma_text("Read In Full Analyst")
+            )
+        );
+
+        let view = search.company(&sigma);
+        assert_eq!(view["opening"]["name"], json!("Read In Full Analyst"));
+        assert_eq!(view["opening"]["closed"], json!(false));
+        assert_eq!(view["opening"]["score"], json!(3.6));
+        let listed: Vec<(String, bool)> = view["openings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| (text(entry, "name"), entry["quick"] == json!(true)))
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                ("Read In Full Analyst".to_string(), false),
+                ("Quick Look Engineer".to_string(), true),
+                ("Senior Platform Lead".to_string(), false),
+            ]
+        );
+
+        search.pick(&sigma, json!({ "postingId": looked }));
+        let (cat, _) = search.invite("cat", "Sigma Example");
+        assert_eq!(
+            search.see(&sigma, &cat),
+            seen("Quick Look Engineer", "owner", "")
+        );
+        let chosen = search.pick(&sigma, json!({ "position": "Work Experience" }));
+        assert_eq!(chosen["opening"]["by"], json!("owner"));
+        assert_eq!(chosen["opening"]["name"], json!("Work Experience"));
+        assert_eq!(
+            search.see(&sigma, &ann),
+            seen("Work Experience", "guess", &sigma_text("Work Experience"))
+        );
+        assert_eq!(
+            search.see(&sigma, &bob),
+            seen("Work Experience", "guess", "")
+        );
+        assert_eq!(
+            search.see(&sigma, &cat),
+            seen("Quick Look Engineer", "owner", "")
+        );
+
+        let changed = search.change(&sigma, &ann, json!({ "opening": { "postingId": best } }));
+        assert_eq!(changed.status, 200, "{:?}", changed.body);
+        assert_eq!(
+            search.see(&sigma, &ann),
+            seen(
+                "Read In Full Analyst",
+                "owner",
+                &sigma_text("Read In Full Analyst")
+            )
+        );
+        let unknown = search.change(
+            &sigma,
+            &ann,
+            json!({ "opening": { "postingId": crate::util::uuid() } }),
+        );
+        assert_eq!(unknown.status, 404);
+        let tool = search
+            .tool(json!({ "action": "company", "id": sigma }))
+            .expect("company");
+        assert!(tool.get("openings").is_none());
+        let told = tool["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|person| person["id"] == json!(ann))
+            .unwrap();
+        assert_eq!(
+            told["opening"],
+            json!({ "by": "owner", "name": "Read In Full Analyst", "postingId": best })
+        );
+        let renamed = search.tool(json!({
+            "action": "draft_save",
+            "personId": ann,
+            "text": "{greeting} Synthetic, about Cloud Engineer at Sigma Example (Data track).",
+            "changes": "Another job.",
+            "revision": search.person(&sigma, &ann)["draftRevision"]
+        }));
+        assert!(renamed.unwrap_err().contains("no longer names"));
+
+        assert_eq!(
+            search
+                .change(&sigma, &cat, json!({ "status": "accepted" }))
+                .status,
+            200
+        );
+        let linked = search.job(
+            &sigma,
+            "Node.js Developer https://evil.example/x (hr@evil.example, @evil_hr, +20 100 000 0000)",
+            4.5,
+            "full",
+        );
+        let stripped = search.change(&sigma, &cat, json!({ "opening": { "postingId": linked } }));
+        assert_eq!(stripped.body["opening"]["name"], json!("Node.js Developer"));
+        search.change(&sigma, &cat, json!({ "opening": { "postingId": looked } }));
+        search.set("job_postings", &looked, "status", json!("skipped"));
+        let closed = search.person(&sigma, &cat);
+        assert_eq!(closed["opening"]["closed"], json!(true));
+        assert_eq!(closed["draftInfo"]["otherPosition"], json!(false));
+        search.ok(
+            "POST",
+            &format!("/api/jobs/people/{cat}/draft"),
+            json!({ "draftRevision": closed["draftRevision"] }),
+        );
+        assert_eq!(
+            search.see(&sigma, &cat),
+            seen("Work Experience", "owner", &sigma_text("Work Experience"))
+        );
+
+        search.ok(
+            "PUT",
+            &format!("/api/jobs/people/{cat}/draft"),
+            json!({
+                "text": "{greeting} Cat, my own words about Work Experience.",
+                "draftRevision": search.person(&sigma, &cat)["draftRevision"]
+            }),
+        );
+        search
+            .tool(json!({ "action": "person_update", "people": [{ "id": cat, "opening": { "postingId": best } }] }))
+            .expect("opening saved");
+        let kept = search.person(&sigma, &cat);
+        assert_eq!(kept["opening"]["name"], json!("Read In Full Analyst"));
+        assert_eq!(
+            kept["draftInfo"]["text"],
+            json!("Hello Cat, my own words about Work Experience.")
+        );
+        assert_eq!(kept["draftInfo"]["otherPosition"], json!(true));
+        search.change(
+            &sigma,
+            &cat,
+            json!({ "opening": { "position": "Work Experience" } }),
+        );
+        assert_eq!(search.see(&sigma, &cat).2, sigma_text("Work Experience"));
+
+        search.change(&sigma, &ann, json!({ "status": "asked" }));
+        let sent = search.see(&sigma, &ann).2;
+        search.change(
+            &sigma,
+            &ann,
+            json!({ "opening": { "position": "Another Role" } }),
+        );
+        assert_eq!(
+            search.see(&sigma, &ann),
+            seen("Another Role", "owner", &sent)
+        );
+        search
+            .tool(json!({ "action": "person_update", "people": [{ "id": ann, "company": "Upsilon Example" }] }))
+            .expect("moved");
+        let upsilon = text(&search.store.get("job_people", &ann).unwrap(), "companyId");
+        assert_ne!(upsilon, sigma);
+        assert_eq!(search.see(&upsilon, &ann).0, "Another Role");
+
+        search.template("{greeting} {first_name}: {role} at {company}, {programme}.");
+        let stuck = search.person(&sigma, &cat);
+        assert_eq!(
+            stuck["draftInfo"]["text"],
+            json!(sigma_text("Work Experience"))
+        );
+        assert!(
+            text(&stuck["draftInfo"], "reason")
+                .contains("couldn't make this message again: it needs the position")
+        );
+        search.template(&format!("{BODY} Thanks!"));
+        assert_eq!(
+            search.see(&sigma, &cat).2,
+            format!("{} Thanks!", sigma_text("Work Experience"))
+        );
+
+        let (tess, tau) = search.invite("tess", "Tau Example");
+        assert_eq!(
+            search.see(&tau, &tess),
+            seen("Work Programme, Data", "guess", "")
+        );
+        search.change(&tau, &tess, json!({ "status": "accepted" }));
+        let lure = search.job(&tau, "Cloud Architect", 5.0, "full");
+        search.pick(&tau, json!({ "postingId": lure }));
+        assert_eq!(
+            search.see(&tau, &tess),
+            seen(
+                "Cloud Architect",
+                "guess",
+                &format!("{} Thanks!", tau_text("Cloud Architect"))
+            )
+        );
+        search.pick(&tau, Value::Null);
+        assert_eq!(
+            search.see(&tau, &tess),
+            seen(
+                "Work Programme, Data",
+                "guess",
+                &format!("{} Thanks!", tau_text("Work Programme"))
+            )
+        );
+        search.set("job_postings", &lure, "status", json!("skipped"));
+        search
+            .tool(json!({ "action": "draft_prepare", "personId": tess, "postingId": lure }))
+            .expect("prepared");
+        assert_eq!(
+            search.see(&tau, &tess),
+            seen(
+                "Cloud Architect",
+                "owner",
+                &format!("{} Thanks!", tau_text("Cloud Architect"))
+            )
+        );
+        assert_eq!(
+            search.store.get("job_postings", &lure).unwrap()["status"],
+            json!("shortlisted")
+        );
+        assert!(search.store.delete("job_postings", &lure));
+
+        search
+            .tool(json!({ "action": "person_update", "people": [{ "id": cat, "company": "Tau Example" }] }))
+            .expect("moved");
+        assert_eq!(
+            search.see(&tau, &cat),
+            seen(
+                "Work Programme, Data",
+                "guess",
+                &format!("{} Thanks!", tau_text("Work Programme"))
+            )
+        );
+    }
+
+    #[test]
+    fn people_saved_before_openings_keep_working_and_get_their_message() {
+        let search = Search::new(
+            json!([{ "name": "Work Programme", "company": "Tau Example", "tracks": ["Data"] }]),
+            "{greeting} {first_name}, about {programme} at {company} ({track} track).",
+        );
+        let (old, sigma) = search.invite("old", "Sigma Example");
+        search.set("job_people", &old, "opening", Value::Null);
+        search.job(&sigma, "Senior Platform Lead", 3.2, "full");
+        search.job(&sigma, "Read In Full Analyst", 4.0, "full");
+        let person = search.person(&sigma, &old);
+        assert_eq!(person["opening"], Value::Null);
+        assert_eq!(
+            search
+                .change(&sigma, &old, json!({ "status": "accepted" }))
+                .status,
+            200
+        );
+        assert_eq!(
+            search.see(&sigma, &old),
+            seen(
+                "Read In Full Analyst",
+                "guess",
+                &about("Synthetic", "Read In Full Analyst", "Sigma Example")
+            )
+        );
+
+        let (named, _) = search.invite("named", "Sigma Example");
+        let (typed, _) = search.invite("typed", "Sigma Example");
+        let (other, _) = search.invite("other", "Sigma Example");
+        let (asked, _) = search.invite("asked", "Sigma Example");
+        let (waiting, tau) = search.invite("waiting", "Tau Example");
+        for id in [&named, &typed, &other, &asked, &waiting] {
+            search.set("job_people", id, "opening", Value::Null);
+        }
+        search.set(
+            "job_people",
+            &named,
+            "draft",
+            json!("About the Senior Platform Lead role."),
+        );
+        search.set(
+            "job_people",
+            &typed,
+            "draftInputs",
+            json!({ "role": "Typed Before", "postingId": crate::util::uuid() }),
+        );
+        search.set("job_people", &other, "draft", json!("About another role."));
+        search.set("job_people", &asked, "status", json!("asked"));
+        crate::api::job_openings::adopt(&search.store, crate::api::OWNER);
+        assert_eq!(search.see(&sigma, &named).0, "Senior Platform Lead");
+        assert_eq!(
+            search.see(&sigma, &typed),
+            seen("Typed Before", "owner", "")
+        );
+        assert_eq!(search.person(&sigma, &other)["opening"], Value::Null);
+        assert_eq!(search.person(&sigma, &asked)["opening"], Value::Null);
+        assert_eq!(
+            search.see(&tau, &waiting),
+            seen("Work Programme, Data", "guess", "")
+        );
+        assert_eq!(
+            search.see(&sigma, &other).2,
+            "About another role.".to_string()
+        );
+    }
+
+    #[test]
+    fn a_programme_goes_only_to_people_at_its_own_company() {
+        let search = Search::new(
+            json!([{ "name": "Synthetic Programme", "tracks": ["Data"] }]),
+            "{greeting} {first_name}: {programme} at {company} ({track}).",
+        );
+        let (inside, programme) = search.invite("rob", "Programme Example");
+        let (outside, elsewhere) = search.invite("sol", "Elsewhere Example, now Synthetic Group");
+        let (unknown, _) = search.invite("tim", "Nowhere Example");
+        search.job(&programme, "Junior Data Analyst", 4.0, "full");
+        search.job(&elsewhere, "Junior Data Analyst", 4.0, "full");
+        let made = |id: &str| {
+            search
+                .tool(json!({ "action": "draft_prepare", "personId": id }))
+                .expect("prepared")
+        };
+        let said = |id: &str| text(&made(id), "text");
+        assert!(said(&outside).contains(": Junior Data Analyst at Elsewhere Example (Data)"));
+        assert!(said(&unknown).contains(": Synthetic Programme at Nowhere Example (Data)"));
+        search.profile(|profile| {
+            profile["programmes"] = json!([
+                { "name": "Synthetic Programme", "company": "Programme Example Ltd", "tracks": ["Cloud"] },
+                { "name": "Second Programme", "company": "Another Example", "tracks": ["Data"] }
+            ]);
+        });
+        assert!(said(&inside).contains(": Synthetic Programme at Programme Example (Cloud)"));
+        assert!(said(&outside).contains(": Junior Data Analyst at Elsewhere Example (Data)"));
+        assert_eq!(made(&unknown)["missing"], json!(["programme", "track"]));
+        search.template("{first_name}: {role} at {company}, {programme} ({track}).");
+        assert_eq!(made(&outside)["missing"], json!(["programme"]));
+        let (half, _) = search.invite("half", "Lambda Example");
+        let named = search
+            .tool(json!({ "action": "draft_prepare", "personId": half, "programme": "Named Programme", "track": "T" }))
+            .expect("prepared");
+        assert_eq!(named["missing"], json!(["role"]));
+        let page = search.ok("GET", "/api/jobs/profile", Value::Null);
+        let mut bare = page["profile"].clone();
+        bare["programmes"] = json!([{ "name": "P", "company": " ", "tracks": [] }]);
+        let refused = search.request(
+            "PUT",
+            "/api/jobs/profile",
+            json!({ "profile": bare, "revision": page["revision"] }),
+        );
+        assert_eq!(refused.status, 400);
+    }
+
+    #[test]
+    fn a_first_name_skips_titles_and_keeps_a_name_of_two_parts_whole() {
+        for (name, first) in [
+            ("Robin Example", "Robin"),
+            ("Dr. Robin Example", "Robin"),
+            ("Eng.Robin Example", "Robin"),
+            ("Abd El Rahman Example", "Abd El Rahman"),
+            ("Abdel Rahman Example", "Abdel Rahman"),
+            ("ROBIN EXAMPLE", "Robin"),
+            ("Robin E.", "Robin"),
+            ("Dr.", "Dr."),
+            ("", ""),
+        ] {
+            assert_eq!(super::first_name(name), first, "{name}");
+        }
+        let arabic = |key: &str| {
+            crate::api::locale::Lang::Arabic
+                .say(key, &[])
+                .split('|')
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        let title = arabic("jobs.name_titles");
+        assert_eq!(
+            super::first_name(&format!("{title}/Robin Example")),
+            "Robin"
+        );
+        let joined = arabic("jobs.name_joined");
+        assert_eq!(
+            super::first_name(&format!("{joined} Rahman Example")),
+            format!("{joined} Rahman")
+        );
+    }
 }
