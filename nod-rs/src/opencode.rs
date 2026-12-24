@@ -1753,11 +1753,16 @@ mod tests {
         let _fake = fake();
         let store = Store::open_in_memory().unwrap();
         for message in ["hang", "deaf"] {
-            let began = Instant::now();
-            let ran = turn(&store, &[("user", message)], &|text| !text.is_empty());
+            let given = std::cell::OnceCell::new();
+            let ran = turn(&store, &[("user", message)], &|text| {
+                !text.is_empty() && {
+                    given.get_or_init(Instant::now);
+                    true
+                }
+            });
             let failure = ran.answer.err().unwrap();
             assert!(failure.stopped, "{}", failure.message);
-            assert!(began.elapsed() < CANCEL_LIMIT * 3);
+            assert!(given.get().unwrap().elapsed() < CANCEL_LIMIT * 3);
         }
         assert!(said(&store, "after").starts_with("new ses_"));
     }

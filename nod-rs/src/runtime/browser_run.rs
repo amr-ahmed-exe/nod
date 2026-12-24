@@ -789,10 +789,19 @@ pub fn run_browser_script(
 mod tests {
     use super::*;
     use crate::server::Live;
-    use std::cell::RefCell;
+    use std::cell::{OnceCell, RefCell};
     use std::sync::Arc;
 
     fn run(code: &str, timeout: Duration, stop_after: usize) -> (BrowserRun, Vec<String>) {
+        run_noting_stop(code, timeout, stop_after, &OnceCell::new())
+    }
+
+    fn run_noting_stop(
+        code: &str,
+        timeout: Duration,
+        stop_after: usize,
+        given: &OnceCell<Instant>,
+    ) -> (BrowserRun, Vec<String>) {
         let runtime = RuntimeManager::new(Arc::new(Live::new()));
         runtime.script_browser_for_test(Arc::new(|_, _, _| Ok(Value::Null)));
         let sandbox = runtime.browser_run_sandbox("thread-a").unwrap();
@@ -801,7 +810,12 @@ mod tests {
             code,
             sandbox,
             timeout,
-            &|| acted.borrow().len() >= stop_after,
+            &|| {
+                acted.borrow().len() >= stop_after && {
+                    given.get_or_init(Instant::now);
+                    true
+                }
+            },
             &mut |step, _, started| {
                 let action = step["action"].as_str().unwrap_or_default();
                 let selector = step["selector"].as_str().unwrap_or_default();
@@ -871,14 +885,15 @@ mod tests {
             ran.content
         );
         assert_eq!(acted.len(), 1);
-        let started = Instant::now();
-        let (ran, _) = run(
+        let given = OnceCell::new();
+        let (ran, _) = run_noting_stop(
             "await page.scroll('down'); while (true) {}",
             Duration::from_secs(20),
             1,
+            &given,
         );
         assert!(ran.content.contains("Stopped."), "{}", ran.content);
-        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(given.get().unwrap().elapsed() < Duration::from_secs(10));
     }
 
     #[test]

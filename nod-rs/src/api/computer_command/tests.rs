@@ -411,41 +411,85 @@ fn a_command_that_names_private_things_or_asks_to_rise_gets_no_card() {
     }
 }
 
+struct Grandchild(windows_sys::Win32::Foundation::HANDLE);
+
+impl Grandchild {
+    fn open(pid_file: &Path) -> Option<Self> {
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+        let pid = std::fs::read_to_string(pid_file)
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        (!process.is_null()).then_some(Self(process))
+    }
+
+    fn ended(&self) -> bool {
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
+        unsafe { WaitForSingleObject(self.0, 5_000) == WAIT_OBJECT_0 }
+    }
+}
+
+impl Drop for Grandchild {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
 #[test]
 fn stop_and_the_time_limit_end_everything_the_command_started() {
     let rig = rig();
-    let command = |name: &str, wait: &str| {
-        format!(
-            "Start-Process powershell.exe -NoNewWindow -ArgumentList '-NoProfile -Command \"Start-Sleep 12; Set-Content {name}.late x\"'; Set-Content {name}.started x; {wait}"
-        )
+    let run = |name: &str, then: &str, seconds: Option<u64>, stop: bool| {
+        let command = format!(
+            "Start-Process powershell.exe -NoNewWindow -ArgumentList '-NoProfile -Command \"Set-Content {name}.tmp $PID; Rename-Item {name}.tmp {name}.pid; Start-Sleep 60\"'; {then}"
+        );
+        let mut arguments = json!({ "command": command });
+        if let Some(seconds) = seconds {
+            arguments["seconds"] = json!(seconds);
+        }
+        let seen = std::cell::OnceCell::new();
+        let said = rig.ask_until(arguments, true, &|| {
+            if seen.get().is_none()
+                && let Some(process) = Grandchild::open(&rig.work.join(format!("{name}.pid")))
+            {
+                rig.write(&format!("{name}.seen"), "x");
+                let _ = seen.set((process, Instant::now()));
+            }
+            stop && seen.get().is_some()
+        });
+        (said, seen.into_inner())
     };
-    let timed = rig.ask(
-        json!({ "command": command("timed", "Start-Sleep 60"), "seconds": 9 }),
-        true,
-    );
+
+    let mut seconds = 6;
+    let (timed, grandchild) = loop {
+        let name = format!("timed{seconds}");
+        let (said, seen) = run(&name, "Start-Sleep 60", Some(seconds), false);
+        if let Some((grandchild, _)) = seen {
+            break (said, grandchild);
+        }
+        assert!(seconds < 60, "no grandchild started: {}", said.body);
+        seconds *= 2;
+    };
     assert_eq!(timed.body["uncertain"], true, "{}", timed.body);
     assert!(error(&timed).contains(MAY_HAVE_RUN));
+    assert!(error(&timed).contains("did not finish within"));
     assert_eq!(timed.card.unwrap()["status"], "uncertain");
+    assert!(grandchild.ended());
 
-    let started = rig.work.join("stopped.started");
-    let began = Instant::now();
-    let stopped = rig.ask_until(
-        json!({ "command": command("stopped", "Start-Sleep 60") }),
-        true,
-        &|| started.exists(),
-    );
-    assert!(began.elapsed() < Duration::from_secs(40));
+    let (stopped, seen) = run("stopped", "Start-Sleep 60", None, true);
+    let (grandchild, given) = seen.unwrap();
+    assert!(given.elapsed() < Duration::from_secs(5));
     assert_eq!(stopped.body["uncertain"], true, "{}", stopped.body);
+    assert!(error(&stopped).contains("pressed Stop"));
     assert_eq!(stopped.card.unwrap()["status"], "uncertain");
+    assert!(grandchild.ended());
 
-    let left = rig.ask(json!({ "command": command("left", "exit 0") }), true);
+    let until_seen = "while (-not (Test-Path left.seen)) { Start-Sleep -Milliseconds 50 }; exit 0";
+    let (left, seen) = run("left", until_seen, None, false);
     assert_eq!(left.body["ok"], true, "{}", left.body);
-
-    std::thread::sleep(Duration::from_secs(14));
-    for name in ["timed", "stopped", "left"] {
-        assert!(rig.work.join(format!("{name}.started")).exists(), "{name}");
-        assert!(!rig.work.join(format!("{name}.late")).exists(), "{name}");
-    }
+    assert!(seen.unwrap().0.ended());
 }
 
 #[test]
