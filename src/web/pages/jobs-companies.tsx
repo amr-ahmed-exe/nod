@@ -26,6 +26,7 @@ import { copyContent } from '../lib/clipboard';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { pageDataCache } from '../lib/page-data-cache';
 import { languageName, textDirection } from './jobs-language';
+import { AddPerson } from './jobs-manage';
 import { OpeningSelect, openingHint } from './jobs-opening';
 import { PostingCard } from './jobs-postings';
 import { clearedBy, StatusBack } from './jobs-status-back';
@@ -286,6 +287,7 @@ function CompanyList({
   const data = usePageData<JobCompaniesView>(path);
   return (
     <div className="jobs-panel">
+      <AddPerson onAdded={(person) => onOpen(person.companyId)} />
       <div className="jobs-filters">
         <Tabs
           id={tabsId}
@@ -896,6 +898,7 @@ function CompanyDetail({ id, onBack }: { id: string; onBack(): void }) {
       </section>
       <section className="jobs-company-section" aria-labelledby={`${id}-people`}>
         <h2 id={`${id}-people`}>{uiText('jobs.people')}</h2>
+        <AddPerson company={company} onAdded={refresh} />
         {company.people.length ? (
           <div className="saved-plan-list">
             {company.people.map((person) => (

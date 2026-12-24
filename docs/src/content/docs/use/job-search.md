@@ -68,6 +68,8 @@ Nod records the people you invited at each company. On the **Companies** tab, se
 
 The **Companies** tab and the **Postings** tab link each company to its people on LinkedIn: **People on LinkedIn** once Nod knows the company's page, which a [browser helper](#browser-helper) saves when you log an invite, and **Find it on LinkedIn**, a company search for its name, until then. These are plain links for your own browser. Nod never opens them, and the model never receives them.
 
+**Add a person** on the Companies tab saves someone you invited without a chat: their LinkedIn profile link, the company, a name and whether they are still invited or already accepted. Nod only keeps the link. Someone already in the list is refused with their company and status.
+
 ## Job mail
 
 Choose the Gmail account linked to your LinkedIn on the **Sources** tab. When you or your **Job mail** schedule ask, Nod reads new mail from LinkedIn, hiring systems and the companies you applied to, using the connected Gmail app as a read:

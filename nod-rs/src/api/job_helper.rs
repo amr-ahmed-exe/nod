@@ -77,7 +77,7 @@ fn with_state<T>(run: impl FnOnce(&mut State) -> T) -> T {
     run(guard.get_or_insert_with(State::default))
 }
 
-fn write_lock() -> MutexGuard<'static, ()> {
+pub(super) fn write_lock() -> MutexGuard<'static, ()> {
     WRITES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

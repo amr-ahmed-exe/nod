@@ -5861,6 +5861,40 @@ mod tests {
     }
 
     #[test]
+    fn a_person_added_on_the_page_is_saved_once() {
+        let search = Search::new(json!([]), "Hello {company}");
+        let add = |body: Value| search.request("POST", "/api/jobs/people", body);
+        let added = add(json!({
+            "profileUrl": "linkedin.com/in/Robin-Example/?utm_source=share",
+            "company": "Form Example",
+            "name": "Robin Example",
+            "status": "accepted"
+        }));
+        assert_eq!(added.status, 200, "{:?}", added.body);
+        assert_eq!(added.body["profileKey"], json!("robin-example"));
+        assert!(text(&added.body["draftInfo"], "text").contains("Form Example"));
+        let again = add(json!({
+            "profileUrl": "https://www.linkedin.com/in/robin-example",
+            "companyId": added.body["companyId"]
+        }));
+        assert_eq!(again.status, 409);
+        for body in [
+            json!({ "profileUrl": "https://example.test/in/x", "company": "Form Example" }),
+            json!({ "profileUrl": "https://www.linkedin.com/in/kim-example" }),
+            json!({ "profileUrl": "https://www.linkedin.com/in/kim-example", "company": "Confidential" }),
+        ] {
+            assert_eq!(add(body).status, 400);
+        }
+        search.set("job_companies", &text(&added.body, "companyId"), "owner", json!("other"));
+        let foreign = add(json!({
+            "profileUrl": "https://www.linkedin.com/in/kim-example",
+            "companyId": added.body["companyId"]
+        }));
+        assert_eq!(foreign.status, 404);
+        assert_eq!(search.store.all("job_people").len(), 1);
+    }
+
+    #[test]
     fn a_link_leads_to_a_companys_people_and_never_to_the_model() {
         let search = Search::new(json!([]), "Hello {company}");
         let (_, company) = search.invite("sam", "Łódź & Partners / R+D?");

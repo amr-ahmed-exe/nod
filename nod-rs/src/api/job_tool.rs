@@ -1437,7 +1437,7 @@ fn update_sources(store: &Store, args: &Value) -> Result<Value, String> {
     Ok(jobs::sources_view(store))
 }
 
-fn profile_slug(raw: &str) -> Option<String> {
+pub(super) fn profile_slug(raw: &str) -> Option<String> {
     let host = job_sources::host_of(raw);
     if host != "linkedin.com" && !host.ends_with(".linkedin.com") {
         return None;
@@ -1505,7 +1505,7 @@ fn tool_company(mut company: Value) -> Value {
     company
 }
 
-fn update_people(store: &Store, owner: &str, args: &Value) -> Result<Value, String> {
+pub(super) fn update_people(store: &Store, owner: &str, args: &Value) -> Result<Value, String> {
     let entries = args
         .get("people")
         .and_then(Value::as_array)
