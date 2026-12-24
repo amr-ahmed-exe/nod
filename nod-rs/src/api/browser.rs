@@ -773,8 +773,9 @@ fn raw_argument(args: &Value, key: &str, limit: usize) -> Result<Option<String>,
 }
 
 fn selector_argument(args: &Value) -> Result<String, String> {
-    string_argument(args, "selector", 2000)?
-        .ok_or_else(|| "That step needs selector: an @eN ref from the last snapshot, or CSS.".to_string())
+    string_argument(args, "selector", 2000)?.ok_or_else(|| {
+        "That step needs selector: an @eN ref from the last snapshot, or CSS.".to_string()
+    })
 }
 
 fn element_ref(value: &str) -> bool {
