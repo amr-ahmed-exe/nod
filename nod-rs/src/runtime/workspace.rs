@@ -1742,4 +1742,39 @@ mod tests {
         assert!(clipped.chars().count() > OUTPUT_CHARS);
         assert!(clipped.ends_with("[output truncated]"));
     }
+
+    #[test]
+    fn the_job_scanner_wrapper_runs_only_scans_and_nothing_that_opens_a_browser_or_a_model() {
+        let shell = std::process::Command::new("sh")
+            .args(["-c", "true"])
+            .output();
+        if !shell.is_ok_and(|output| output.status.success()) {
+            return;
+        }
+        let wrapper = include_str!("../../../src/providers/docker/career-ops");
+        let refusal = |arguments: &[&str]| {
+            let mut all = vec!["-s", "--"];
+            all.extend_from_slice(arguments);
+            let output = run_python("sh", &all, wrapper.as_bytes());
+            assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+            String::from_utf8_lossy(&output.stderr).into_owned()
+        };
+        for (arguments, reason) in [
+            (&["pdf", "a.html", "a.pdf"][..], "needs a browser"),
+            (&["openai-eval"][..], "runs only its scans"),
+            (&["doctor"][..], "runs only its scans"),
+            (&["scan", "--verify"][..], "opens posting pages"),
+            (&["scan", "--md-out=x"][..], "doesn't take --md-out=x"),
+            (&["scan", "--company", "--verify"][..], "needs a value"),
+            (&["scan:full", "--liveness"][..], "opens posting pages"),
+            (&["scan:full", "--ats", "workday"][..], "not workday"),
+            (
+                &["scan", "--json"][..],
+                "only inside a Nod workspace folder",
+            ),
+        ] {
+            let said = refusal(arguments);
+            assert!(said.contains(reason), "{arguments:?}: {said}");
+        }
+    }
 }
