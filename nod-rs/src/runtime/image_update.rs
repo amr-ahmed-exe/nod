@@ -92,8 +92,9 @@ impl RuntimeManager {
             .ok()
             .and_then(|saved| saved.as_ref().map(|saved| saved.guest.clone()))
             .ok_or_else(RuntimeError::configuration_missing)?;
+        let refused = self.refused_archive.lock().ok().and_then(|sha| sha.clone());
         if let Ok(Some(local)) = assets::find_manifest(paths)
-            && local.guest.sha256 != installed
+            && worth_trying(&local.guest.sha256, &installed, refused.as_deref())
             && storage::file_size(&local.guest_path()) == Some(local.guest.bytes)
         {
             return Ok(local);
@@ -110,6 +111,12 @@ impl RuntimeManager {
         Ok(manifest)
     }
 
+    fn refuse_archive(&self, manifest: &RuntimeManifest) {
+        if let Ok(mut refused) = self.refused_archive.lock() {
+            *refused = Some(manifest.guest.sha256.clone());
+        }
+    }
+
     fn update_images(&self) -> Result<(), RuntimeError> {
         let redactor = self.redactor();
         let paths = self.paths_snapshot();
@@ -124,6 +131,7 @@ impl RuntimeManager {
                     RuntimeError::archive_required(format!("Could not hash runtime file: {error}"))
                 })?;
             if found != manifest.guest.sha256 {
+                self.refuse_archive(&manifest);
                 return Err(RuntimeError::archive_required(
                     "The runtime file failed its integrity check.",
                 ));
@@ -205,6 +213,7 @@ impl RuntimeManager {
             )
             .map_err(|error| RuntimeError::not_ready(error.message, &redactor))?;
         if !browser_bridge::is_current_image(&answer) {
+            self.refuse_archive(&manifest);
             return Err(RuntimeError::not_ready(
                 "The new private browser is still older than this Nod.",
                 &redactor,
@@ -406,9 +415,21 @@ fn remove_stale_images(
     }
 }
 
+fn worth_trying(found: &str, installed: &str, refused: Option<&str>) -> bool {
+    found != installed && refused != Some(found)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::reload_once;
+    use super::{reload_once, worth_trying};
+
+    #[test]
+    fn a_local_archive_that_is_installed_or_was_refused_gives_way_to_the_download() {
+        assert!(worth_trying("new", "old", None));
+        assert!(!worth_trying("old", "old", None));
+        assert!(!worth_trying("stale", "old", Some("stale")));
+        assert!(worth_trying("new", "old", Some("stale")));
+    }
 
     #[test]
     fn a_stopped_container_gets_fresh_images_once_and_other_failures_do_not() {

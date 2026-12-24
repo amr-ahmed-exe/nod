@@ -125,6 +125,7 @@ pub struct RuntimeManager {
     browser_older: Mutex<Option<bool>>,
     updating_images: AtomicBool,
     update_error: Mutex<Option<String>>,
+    refused_archive: Mutex<Option<String>>,
     #[cfg(test)]
     browser_script: Mutex<Option<BrowserScript>>,
     #[cfg(test)]
@@ -163,6 +164,7 @@ impl RuntimeManager {
             browser_older: Mutex::new(None),
             updating_images: AtomicBool::new(false),
             update_error: Mutex::new(None),
+            refused_archive: Mutex::new(None),
             #[cfg(test)]
             browser_script: Mutex::new(None),
             #[cfg(test)]
@@ -2393,6 +2395,7 @@ mod tests {
             browser_older: Mutex::new(None),
             updating_images: AtomicBool::new(false),
             update_error: Mutex::new(None),
+            refused_archive: Mutex::new(None),
             browser_script: Mutex::new(None),
             workspace_files: Mutex::new(None),
         });
@@ -2483,6 +2486,7 @@ mod tests {
             browser_older: Mutex::new(None),
             updating_images: AtomicBool::new(false),
             update_error: Mutex::new(None),
+            refused_archive: Mutex::new(None),
             browser_script: Mutex::new(None),
             workspace_files: Mutex::new(None),
         });
