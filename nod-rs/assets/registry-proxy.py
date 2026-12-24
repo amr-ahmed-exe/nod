@@ -9,6 +9,7 @@ ALLOWED = frozenset(host.lower() for host in sys.argv[3:])
 HEADER_BYTES = 8192
 HEADER_SECONDS = 10
 CONNECT_SECONDS = 15
+REFUSAL_SECONDS = 5
 IDLE_SECONDS = 120
 MOST_TUNNELS = 64
 MOST_PER_COMMAND = 12
@@ -67,12 +68,20 @@ def source(writer):
     return peer[0] if peer else ""
 
 
+async def read_request(reader):
+    try:
+        await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), REFUSAL_SECONDS)
+    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError):
+        pass
+
+
 async def handle(reader, writer):
     global tunnels
     command = source(writer)
     counted = False
     try:
         if open_by_command.get(command, 0) >= MOST_PER_COMMAND or tunnels >= MOST_TUNNELS:
+            await read_request(reader)
             writer.write(reply(503, "Too Many Connections"))
             return
         open_by_command[command] = open_by_command.get(command, 0) + 1
