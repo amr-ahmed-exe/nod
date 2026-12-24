@@ -650,8 +650,7 @@ function Profile() {
       {uiText('jobs.profile_failed')} {data.error}
     </Notice>
   );
-  if (!state || !data.data)
-    return problem || <Loading label={uiText('jobs.loading_profile')} />;
+  if (!state || !data.data) return problem || <Loading label={uiText('jobs.loading_profile')} />;
   const form = state.value;
   const customLanguage =
     otherLanguage ||
@@ -832,8 +831,7 @@ function Templates() {
       {uiText('jobs.templates_failed')} {data.error}
     </Notice>
   );
-  if (!state || !data.data)
-    return problem || <Loading label={uiText('jobs.loading_templates')} />;
+  if (!state || !data.data) return problem || <Loading label={uiText('jobs.loading_templates')} />;
   const list = state.value;
   const change = (index: number, value: Partial<TemplateDraft>) =>
     edit(list.map((entry, position) => (position === index ? { ...entry, ...value } : entry)));
@@ -1008,8 +1006,7 @@ export function Jobs() {
   const label = (tab: View, name: string) =>
     unsaved.ids.some((id) => id.split(':')[0] === tab) ? (
       <>
-        {name}{' '}
-        <span className="jobs-unsaved" role="img" aria-label={uiText('common.unsaved')} />
+        {name} <span className="jobs-unsaved" role="img" aria-label={uiText('common.unsaved')} />
       </>
     ) : (
       name
