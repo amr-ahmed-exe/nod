@@ -16,9 +16,10 @@ import { createPortal } from 'react-dom';
 import type { Activity, Schedule, Task } from '../../shared/contracts';
 import { botEmojis, pickBotName } from '../../shared/bot-profile';
 import { defaultNodClayAvatar, parseClayAvatar, pickBotClayAvatar } from '../../shared/clay-avatar';
-import { botActivity, botLine, botPath, botsChanged, toast, type Bot } from '../lib/bots';
+import { botActivity, botLine, botPath, botsChanged, chatTime, toast, type Bot } from '../lib/bots';
 import { clayRoles } from '../lib/clay-avatar';
 import {
+  ArrowLeft,
   Blocks,
   Briefcase,
   FileText,
@@ -32,7 +33,9 @@ import {
 import { Tooltip } from './tooltip';
 import { NodAvatar, BotAvatar } from './bot-avatar';
 import { LiveLine } from './live-line';
-import { sidebarItems } from '../lib/navigation';
+import { goToList, sidebarItems } from '../lib/navigation';
+import { usePhoneLayout } from '../hooks/use-phone-layout';
+import { useOverlayHistory } from '../hooks/use-overlay-history';
 import { Button, Dialog, DialogContent, DialogTitle, Loading } from './ui';
 import { sortSchedules, sortWork, type WorkView } from './bot-work';
 import { RemoveBotDialog } from './remove-bot-dialog';
@@ -275,6 +278,7 @@ export function BotNav({
   activeId,
   mainActive,
   nodLine,
+  nodAt,
   nodUnread,
   nodWorking,
   path,
@@ -289,6 +293,7 @@ export function BotNav({
   activeId?: string;
   mainActive: boolean;
   nodLine: string;
+  nodAt?: string;
   nodUnread: boolean;
   nodWorking: boolean;
   path: string;
@@ -299,6 +304,8 @@ export function BotNav({
   rail?: boolean;
 }) {
   useInterfaceLanguage();
+  const phone = usePhoneLayout();
+  const avatarSize = phone ? 'lg' : 'md';
   const known = useRef<Set<string> | null>(null);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ bot: Bot; point: { x: number; y: number } }>();
@@ -358,6 +365,7 @@ export function BotNav({
   return (
     <nav className="bot-nav" aria-label={uiText('common.chats')}>
       <div className="bot-top">
+        <h1 className="bot-top-title">{uiText('common.chats')}</h1>
         <Button variant="ghost" size="icon" aria-label={uiText('common.new_nod')} onClick={newBot}>
           <Plus size={16} aria-hidden="true" />
         </Button>
@@ -374,6 +382,7 @@ export function BotNav({
           onClick={chatLink('/')}
         >
           <NodAvatar
+            size={avatarSize}
             state={nodWorking ? 'working' : 'idle'}
             paused={!nodWorking}
             bleed={navBleed}
@@ -394,6 +403,11 @@ export function BotNav({
               )}
             </span>
           </span>
+          {nodAt && (
+            <time className="bot-time" dateTime={nodAt}>
+              {chatTime(nodAt)}
+            </time>
+          )}
           {nodWorking && <span className="sr-only">{uiText('common.working')}</span>}
           {nodUnread && <span className="sr-only">{uiText('common.unread')}</span>}
           {nodUnread && <span className="bot-dot" aria-hidden="true" style={dotColor('')} />}
@@ -442,6 +456,7 @@ export function BotNav({
                         <BotAvatar
                           name={bot.name}
                           avatar={bot.avatar}
+                          size={avatarSize}
                           status={bot.status}
                           paused={bot.status === 'idle'}
                           bleed={navBleed}
@@ -459,6 +474,11 @@ export function BotNav({
                             )}
                           </span>
                         </span>
+                        {bot.lastMessage && (
+                          <time className="bot-time" dateTime={bot.lastMessage.at}>
+                            {chatTime(bot.lastMessage.at)}
+                          </time>
+                        )}
                         {bot.status === 'working' && (
                           <span className="sr-only">{uiText('common.working')}</span>
                         )}
@@ -534,9 +554,19 @@ export function ChatTop({
 }) {
   useInterfaceLanguage();
   const panel = useContext(PanelContext);
+  const phone = usePhoneLayout();
   const summary = bot ? bot.job || uiText('shell.no_job') : uiText('shell.your_2');
   return (
     <header className="chat-top">
+      <Button
+        variant="ghost"
+        size="icon"
+        className="chat-back"
+        aria-label={uiText('phone.back_to_chats')}
+        onClick={goToList}
+      >
+        <ArrowLeft size={20} aria-hidden="true" />
+      </Button>
       <h1 className="chat-pill-wrap">
         <button
           type="button"
@@ -551,13 +581,16 @@ export function ChatTop({
               name={bot.name}
               avatar={bot.avatar}
               status={bot.status}
-              size="sm"
+              size={phone ? 'md' : 'sm'}
               paused={bot.status === 'idle'}
             />
           ) : (
-            <NodAvatar size="sm" paused={!panel.running && !panel.needs} />
+            <NodAvatar size={phone ? 'md' : 'sm'} paused={!panel.running && !panel.needs} />
           )}
-          <span className="chat-pill-name">{bot?.name ?? room ?? 'Nod'}</span>
+          <span className="chat-pill-text">
+            <span className="chat-pill-name">{bot?.name ?? room ?? 'Nod'}</span>
+            <span className="chat-pill-sub">{summary}</span>
+          </span>
           {(panel.needs > 0 || panel.running > 0) && (
             <span className="chat-pill-work" data-needs={panel.needs > 0 || undefined}>
               {panel.needs > 0 ? (
@@ -702,8 +735,10 @@ export function PanelProvider({
     if (shown) setLeavingFrom(path);
     setOpen(false);
   };
+  const phone = usePhoneLayout();
+  const dismiss = useOverlayHistory(shown && phone, close);
   const toggle = () => {
-    if (shown) return close();
+    if (shown) return dismiss();
     setLeavingFrom(undefined);
     setOpen(true);
   };
@@ -771,7 +806,7 @@ export function PanelProvider({
           dialogOpen={Boolean(view)}
           onOpen={setView}
           onAsk={onAsk}
-          onClose={close}
+          onClose={() => dismiss()}
           onClosed={() => setLeavingFrom(undefined)}
         />
       )}
@@ -822,9 +857,16 @@ function BotPanel({
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [onClose, dialogOpen]);
+  const phone = usePhoneLayout();
   const close = (
-    <Button variant="ghost" size="icon" aria-label={uiText('common.close_2')} onClick={onClose}>
-      <X size={16} aria-hidden="true" />
+    <Button
+      variant="ghost"
+      size="icon"
+      className="panel-close"
+      aria-label={uiText('common.close_2')}
+      onClick={onClose}
+    >
+      {phone ? <ArrowLeft size={20} aria-hidden="true" /> : <X size={16} aria-hidden="true" />}
     </Button>
   );
   return (

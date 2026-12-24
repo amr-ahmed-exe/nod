@@ -3228,5 +3228,20 @@
   "devices.seen_relay": "آخر ظهور {time}، عبر خادم وسيط",
   "devices.never": "لم يتصل بعد",
   "devices.remove": "إزالة",
-  "devices.remove_named": "إزالة {name}"
+  "devices.remove_named": "إزالة {name}",
+  "phone.back_to_chats": "العودة إلى المحادثات",
+  "phone.back_to_settings": "العودة إلى الإعدادات",
+  "phone.main": "التنقل الرئيسي",
+  "phone.more": "المزيد",
+  "phone.summary_general": "اللغة والمظهر والمنطقة الزمنية",
+  "phone.summary_notifications": "التنبيهات وساعات الهدوء",
+  "phone.summary_models": "المزوّدون والنموذج المستخدَم",
+  "phone.summary_voice": "الردود الصوتية والميكروفون",
+  "phone.summary_memory": "ما يحفظه Nod عنك",
+  "phone.summary_skills": "ما تعلّمه Nod أو أضافه",
+  "phone.summary_computer": "المتصفح الخاص وأدوات أخرى",
+  "phone.summary_devices": "الهواتف المتصلة بـ Nod",
+  "phone.summary_privacy": "البيانات والموافقات والأوامر",
+  "phone.summary_usage": "الإنفاق وسجل الطلبات",
+  "phone.summary_vault": "عمليات الدخول والبطاقات المحفوظة"
 }

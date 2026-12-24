@@ -3104,5 +3104,20 @@
   "devices.seen_relay": "Last seen {time}, through a relay",
   "devices.never": "Not connected yet",
   "devices.remove": "Remove",
-  "devices.remove_named": "Remove {name}"
+  "devices.remove_named": "Remove {name}",
+  "phone.back_to_chats": "Back to chats",
+  "phone.back_to_settings": "Back to settings",
+  "phone.main": "Main",
+  "phone.more": "More",
+  "phone.summary_general": "Language, theme and time zone",
+  "phone.summary_notifications": "Alerts and quiet hours",
+  "phone.summary_models": "Providers and the model Nod uses",
+  "phone.summary_voice": "Spoken replies and microphone",
+  "phone.summary_memory": "Notes Nod keeps about you",
+  "phone.summary_skills": "What Nod has learned or added",
+  "phone.summary_computer": "Private browser and other tools",
+  "phone.summary_devices": "Phones connected to Nod",
+  "phone.summary_privacy": "Data, approvals and commands",
+  "phone.summary_usage": "Spending and request log",
+  "phone.summary_vault": "Saved sign-ins and cards"
 }

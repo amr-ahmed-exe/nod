@@ -1,4 +1,7 @@
 import { uiText } from './chat-language';
+import { phoneLayoutQuery } from './phone-query';
+
+export { phoneLayoutQuery };
 
 export const sidebarItems = [
   { path: '/', label: () => uiText('nav.chat'), key: '1' },
@@ -10,6 +13,9 @@ export const sidebarItems = [
   { path: '/vault', label: () => uiText('section.vault'), key: '6' },
   { path: '/jobs', label: () => uiText('nav.jobs'), key: '8' },
 ] as const;
+
+export const chatListPath = '/chats';
+const phoneStartedKey = 'nod.phone-started';
 
 type NavigationGuard = (path: string, proceed: () => void) => boolean;
 const navigationGuards: NavigationGuard[] = [];
@@ -152,7 +158,14 @@ export function navigate(path: string, arrived?: () => void) {
     return;
   }
   const proceed = () => {
-    window.history.pushState({ nodNavigationIndex: navigationIndex() + 1 }, '', path);
+    window.history.pushState(
+      {
+        nodNavigationIndex: navigationIndex() + 1,
+        nodFrom: window.location.pathname,
+      },
+      '',
+      path,
+    );
     committedNavigation = true;
     window.dispatchEvent(new PopStateEvent('popstate'));
     committedNavigation = false;
@@ -163,8 +176,42 @@ export function navigate(path: string, arrived?: () => void) {
 
 export const arrivedByLink = () => committedNavigation;
 
+export function redirectNavigation(path: string) {
+  const proceed = () => replaceNavigation(path);
+  if (allowed(path, proceed)) proceed();
+}
+
 export function confirmNavigation(proceed: () => void) {
   if (allowed('', proceed)) proceed();
+}
+
+export function backTo(path: string) {
+  if (window.history.state?.nodFrom === path) window.history.back();
+  else redirectNavigation(path);
+}
+
+export const goToList = () => backTo(chatListPath);
+
+export function leaveSettings(path: string) {
+  if (window.history.state?.nodFrom === path && window.matchMedia?.(phoneLayoutQuery).matches)
+    window.history.back();
+  else navigate(path);
+}
+
+export function seedChatList() {
+  if (!window.matchMedia?.(phoneLayoutQuery).matches) return;
+  try {
+    if (window.sessionStorage.getItem(phoneStartedKey)) return;
+    window.sessionStorage.setItem(phoneStartedKey, '1');
+  } catch {
+    return;
+  }
+  if (window.location.pathname !== '/') return;
+  window.history.replaceState(
+    { ...window.history.state, nodNavigationIndex: navigationIndex() },
+    '',
+    chatListPath,
+  );
 }
 
 export { isEditingTarget } from './focus';

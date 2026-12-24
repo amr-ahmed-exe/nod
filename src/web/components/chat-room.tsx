@@ -48,8 +48,10 @@ export function RoomList({
               aria-current={room.id === activeId ? 'page' : undefined}
               onClick={() => onOpen(room.id)}
             >
-              <Users size={14} aria-hidden="true" />
-              <span>{room.name}</span>
+              <span className="room-mark">
+                <Users size={14} aria-hidden="true" />
+              </span>
+              <span className="room-name">{room.name}</span>
             </button>
           </li>
         ))}

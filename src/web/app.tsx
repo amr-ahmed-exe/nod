@@ -18,12 +18,25 @@ import { DesktopTitlebar } from './components/desktop-toolbar';
 import { FeedbackDialog } from './components/feedback-dialog';
 import type { WorkspaceProps } from './workspace';
 import { createFeedbackCapture } from './lib/feedback-capture';
-import { navigate, replaceNavigation, sidebarItems, subscribeNavigation } from './lib/navigation';
+import {
+  chatListPath,
+  leaveSettings,
+  navigate,
+  phoneLayoutQuery,
+  replaceNavigation,
+  sidebarItems,
+  subscribeNavigation,
+} from './lib/navigation';
 import { appPagePath, botIdOf, preparedWorkId } from '../shared/app-links';
 import { readUiPreference, writeUiPreference } from './lib/ui-preferences';
 import type { AccountUpdate, SessionResponse } from '../shared/account';
 import type { useSession } from './hooks/use-session';
-import { isSettingsPage, settingsSections } from './lib/settings-sections';
+import {
+  isSettingsPage,
+  phoneSettingsPath,
+  settingsListPath,
+  settingsSections,
+} from './lib/settings-sections';
 import { capturePageview } from './lib/analytics';
 import type { AccountControls, AccountTab } from './components/account-menu';
 import { finishOnboarding } from './lib/onboarding';
@@ -41,7 +54,7 @@ let workspace: Promise<typeof import('./workspace')> | undefined;
 export const loadWorkspace = () =>
   (workspace ??= Promise.all([
     import('./workspace'),
-    location.pathname === '/'
+    location.pathname === '/' || location.pathname === chatListPath
       ? import('./pages/chat')
       : botIdOf(location.pathname)
         ? import('./pages/bot-chat')
@@ -205,8 +218,13 @@ function AuthenticatedApp({
   const [settingsRequest, setSettingsRequest] = useState(0);
   const settingsTab: AccountTab =
     settingsSections.find((section) => section.path === path)?.label ?? 'General';
-  const settingsPath = (tab: AccountTab) =>
-    settingsSections.find((section) => section.label === tab)?.path ?? '/settings';
+  const settingsPath = (tab: AccountTab) => {
+    const section = settingsSections.find((entry) => entry.label === tab) ?? settingsSections[0];
+    if (!window.matchMedia(phoneLayoutQuery).matches) return section.path;
+    return section.id === 'general' && !isSettingsPage(window.location.pathname)
+      ? settingsListPath
+      : phoneSettingsPath(section);
+  };
   const openSettings = (tab: AccountTab, trigger?: HTMLElement) => {
     const current = window.location.pathname;
     if (!isSettingsPage(current) && current !== '/memory')
@@ -373,7 +391,7 @@ function AuthenticatedApp({
                 onAccountUpdate({ onboardingCompleted: true }),
               );
               pendingDesktopPage.current = null;
-              replaceNavigation('/');
+              replaceNavigation(window.matchMedia(phoneLayoutQuery).matches ? chatListPath : '/');
               setFinishingOnboarding(false);
             }}
           />
@@ -398,6 +416,7 @@ function AuthenticatedApp({
                 <AccountSettings
                   account={account}
                   open={settingsOpen}
+                  list={path === settingsListPath}
                   initialTab={settingsTab}
                   openRequest={settingsRequest}
                   onSection={openSettings}
@@ -412,7 +431,7 @@ function AuthenticatedApp({
                   onOpenChange={(open) => {
                     if (!open) {
                       const previous = settingsReturn.current;
-                      navigate(previous.path);
+                      leaveSettings(previous.path);
                       window.requestAnimationFrame(() => {
                         if (window.location.pathname !== previous.path) return;
                         if (
@@ -496,7 +515,7 @@ function AccountApp({
     capturePageview(
       (!session.settings?.onboardingCompleted || replayingOnboarding(path)) && !secure
         ? '/onboarding'
-        : path === '/onboarding'
+        : path === '/onboarding' || path === chatListPath
           ? '/'
           : (secure && (path !== '/browser' || session.capabilities.developer)) ||
               isSettingsPage(path) ||

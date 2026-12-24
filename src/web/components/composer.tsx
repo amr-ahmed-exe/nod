@@ -1333,6 +1333,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 type="button"
                 variant="ghost"
                 size="icon"
+                className="composer-attach"
                 aria-label={uiText('common.attach')}
                 title={uiText('chat.attach_2')}
                 shortcut={shortcutLabel('u', mac)}
