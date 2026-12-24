@@ -293,6 +293,8 @@ OpenCode is not kept in the sandbox. It runs on your computer and has tools of i
 | Read or change a file whose name marks it as [private](/connect/local-files/), a folder you kept out, or Nod's data folder     | Refused                                                                    |
 | Fetch an address on your computer or your network, start a sub-agent, load a skill or use any tool Nod doesn't know            | Refused                                                                    |
 
+What an allowed search or fetch returns counts for Nod's [address rules](/trust/approvals/#what-needs-your-words-first) as Nod's own web search and page reads do, so Nod's browser opens a page OpenCode's search found without a card for its address. After private data is read, links on pages are limited as in any chat. OpenCode's own fetch always waits on its card, because Nod can't check where a redirect leads.
+
 A list of names, by reading a folder or searching for file names, can include the names of private files. Their contents stay closed.
 
 **Allow once** runs that one request and **Deny** refuses it, then the reply goes on. The reply waits while the card is open. The card expires after 10 minutes, **Stop** closes it, and you can allow it only in a Nod client. A change too long to show in full is refused.

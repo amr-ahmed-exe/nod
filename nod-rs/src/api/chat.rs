@@ -5196,12 +5196,18 @@ where
         }
         decided.verdict
     };
+    let program_result = |tool: &str, output: &str| match tool {
+        "websearch" => address_rules.saw_search(&bounded_result(output.to_string())),
+        "webfetch" => address_rules.saw_page(&bounded_result(output.to_string())),
+        _ => {}
+    };
     let program_chat = program_chat.then_some(crate::opencode::Chat {
         store,
         live,
         thread,
         turn: turn_id,
         step: &program_step,
+        result: &program_result,
         bridge: &program_folder,
     });
     let mut on_calls = |calls: &[crate::llm::ToolCallRequest]| {
@@ -9064,6 +9070,103 @@ mod tests {
         assert_eq!(answer(&text(&left, "id"), true).status, 200);
         let left = store.get("approvals", &text(&left, "id")).unwrap();
         assert_eq!(text(&left, "status"), "failed", "{left}");
+    }
+
+    #[test]
+    fn opencode_results_let_nods_browser_open_them_while_its_own_fetch_still_asks() {
+        let _fake = crate::opencode::test_support::fake();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        crate::opencode::test_support::connect(&store);
+        crate::api::bots::set_bot_thread(&store, bots::MAIN_BOT_ID, "program-chat");
+        let live = Arc::new(Live::default());
+        let (runtime, _) = scripted_browser(&live);
+        let mut query = std::collections::HashMap::new();
+        query.insert("botId".to_string(), bots::MAIN_BOT_ID.to_string());
+        let run = |turn: &str, read_private: bool| {
+            store
+                .put(
+                    "turns",
+                    turn,
+                    &json!({ "id": turn, "threadId": "program-chat", "status": "running" }),
+                )
+                .unwrap();
+            if read_private {
+                crate::api::turn_state::mark_read_private(&store, "program-chat", turn);
+            }
+            let done = std::sync::atomic::AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                let asked = scope.spawn(|| {
+                    let mut asked = Vec::new();
+                    while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                        for card in store.all("approvals") {
+                            if text(&card, "kind") != crate::api::opencode_step::KIND
+                                || text(&card, "status") != "pending"
+                            {
+                                continue;
+                            }
+                            let preview = text(&card, "preview");
+                            let approved = !preview.contains("turned down");
+                            let reply = crate::api::dispatch(&Ctx {
+                                method: "POST",
+                                path: "/api/messages",
+                                query: &query,
+                                body: json!({
+                                    "threadId": "program-chat",
+                                    "text": if approved { "Allow once" } else { "Deny" },
+                                    "approvalAnswer": { "approvalId": text(&card, "id"), "approved": approved }
+                                }),
+                                body_bytes: &[],
+                                content_type: "application/json",
+                                store: &store,
+                                live: &live,
+                                runtime: &runtime,
+                                owner: crate::api::OWNER,
+                            });
+                            assert_eq!(reply.status, 200, "{:?}", reply.body);
+                            asked.push(preview);
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    asked
+                });
+                let ran = run_agent_with_tools(
+                    &store,
+                    &live,
+                    turn,
+                    "program-chat",
+                    bots::MAIN_BOT_ID,
+                    false,
+                    None,
+                    true,
+                    false,
+                    "research",
+                    None,
+                    None,
+                    Some("You are Nod."),
+                    &[("user".to_string(), "research".to_string())],
+                    |_| {},
+                );
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+                let said = ran.unwrap_or_else(|error| panic!("{error}")).outcome.text;
+                (asked.join().unwrap(), said)
+            })
+        };
+        let (asked, said) = run("open-turn", false);
+        assert_eq!(asked.len(), 4, "{asked:?}");
+        assert!(
+            asked[3].ends_with("https://pages.nod-fixture.dev/result"),
+            "{asked:?}"
+        );
+        assert!(
+            said.ends_with(
+                "once reject once once result:open linked:open argued:card refused:card failed:card said:card"
+            ),
+            "{said}"
+        );
+
+        let (_, said) = run("private-turn", true);
+        assert!(said.contains("result:open linked:card"), "{said}");
     }
 
     #[test]
