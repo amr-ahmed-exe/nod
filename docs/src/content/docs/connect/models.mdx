@@ -274,6 +274,8 @@ Turning it on sends no message to any model. Remove the connection to turn it of
 
 Nobody is there to answer a card, so OpenCode gets less:
 
+- A schedule or task that only follows your chat model tries your backups on other providers first and OpenCode last. When you chose OpenCode for it, its lane or its bot, OpenCode goes first.
+- A run that needs email, apps, files or memory fails and says which setting to change.
 - Its own file, search, web and command tools are off, also in folders you opened.
 - Nod's browser tools work with the same checks as any scheduled run. In a background task OpenCode also can't click, type, upload or download. What needs your approval is refused, and no card is shown.
 - A task that works from a chat that read private data doesn't use OpenCode. It goes to your backup models, or stops and says why.
@@ -401,7 +403,7 @@ A backup that is the model a kind of work already uses is skipped for that work.
 
 ## Model health
 
-Nod times every model call: the time to the first word, the speed in tokens per second and the total. It keeps the last 20 results for each model, in memory and in one small row of the database, with no message text. **Settings > Models** lists your chat model and its backups and says how each one is right now. **Check now** on a row sends one tiny request, and one tiny test picture when Nod doesn't know yet whether the model reads pictures, and only when you select it. A row also shows whether the model reads images.
+Nod times every model call: the time to the first word, the speed in tokens per second and the total. It keeps the last 20 results for each model, in memory and in one small row of the database, with no message text. **Settings > Models** lists your chat model and its backups and says how each one is right now. **Check now** on a row sends one tiny request, and one tiny test picture when Nod doesn't know yet whether the model reads pictures, and only when you select it. OpenCode rows have no **Check now**. A row also shows whether the model reads images.
 
 ### How a row is judged
 

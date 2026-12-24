@@ -437,6 +437,7 @@
   "opencode.fetch.preview": "Address: {url}",
   "opencode.websearch.title": "Search the web with OpenCode",
   "opencode.websearch.preview": "Search for: {query}",
+  "opencode.lacks_tools": "OpenCode can’t use your email, apps, files or memory in schedules and background tasks, so this run was not done. Choose another model for it, or for Schedules and tasks in Settings > Models, or add a backup on another provider.",
   "opencode.summary": "OpenCode asks to do this. Allow once runs this one request.",
   "health.kind.at_capacity": "{name} is at capacity",
   "step.health_at_capacity": "{name} is at capacity. Trying {next}.",

@@ -1717,7 +1717,7 @@
   "models.opencode_on": "Turn on OpenCode",
   "models.opencode_reading": "Reading its models…",
   "models.opencode_only": "With OpenCode only the browser, the web, and this computer’s files and commands work: no mail, apps, Nod’s files or memory.",
-  "models.opencode_unattended": "In schedules and background tasks OpenCode has only the browser: no computer files or commands, mail, apps, Nod’s files or memory. What needs your approval is refused.",
+  "models.opencode_unattended": "In schedules and background tasks OpenCode has only the browser: no computer files or commands, mail, apps, Nod’s files or memory. What needs your approval is refused. Work that only follows the chat model tries your backups first.",
   "models.opencode_data": "Messages to this model may be logged or used for training.",
   "vault.logins": {
     "one": "{count} login",

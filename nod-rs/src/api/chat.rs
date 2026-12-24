@@ -9135,6 +9135,64 @@ mod tests {
     }
 
     #[test]
+    fn a_schedule_that_only_follows_the_chat_model_tries_the_backups_before_opencode() {
+        let _fake = crate::opencode::test_support::fake();
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || {
+            while let Ok(Some(request)) = server.recv_timeout(std::time::Duration::from_secs(30)) {
+                let response = if request.url().ends_with("/chat/completions") {
+                    tiny_http::Response::from_string(MODEL_DONE)
+                } else {
+                    tiny_http::Response::from_string("").with_status_code(404)
+                };
+                let _ = request.respond(response);
+            }
+        });
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::api::seed(&store);
+        crate::opencode::test_support::connect(&store);
+        crate::opencode::test_support::back_up(&store, port);
+        let mut models = store.setting("models").unwrap();
+        let program = models["backups"][0].clone();
+        models["backups"] = json!([models["selection"]]);
+        models["selection"] = program.clone();
+        store.set_setting("models", &models);
+        let live = Arc::new(Live::default());
+        let run = |chosen: Option<&Value>, message: &str| {
+            run_agent_with_tools(
+                &store,
+                &live,
+                "nightly-turn",
+                "nightly",
+                bots::MAIN_BOT_ID,
+                true,
+                Some("nightly"),
+                false,
+                false,
+                message,
+                chosen,
+                None,
+                Some("You are Nod."),
+                &[("user".to_string(), message.to_string())],
+                |_| {},
+            )
+            .map(|done| done.outcome.provider)
+        };
+        assert_eq!(run(None, "gate news").unwrap(), "compatible");
+        assert_eq!(
+            run(Some(&program), "gate news").unwrap(),
+            crate::opencode::PROVIDER
+        );
+        for message in ["lacking", "permission"] {
+            models["backups"] = json!([]);
+            store.set_setting("models", &models);
+            let failed = run(None, message).unwrap_err();
+            assert!(failed.contains("Schedules and tasks"), "{failed}");
+        }
+    }
+
+    #[test]
     fn an_opencode_chat_keeps_its_session_through_cards_and_what_follows_them() {
         let _fake = crate::opencode::test_support::fake();
         let store = Arc::new(Store::open_in_memory().unwrap());
