@@ -4112,6 +4112,9 @@ where
     {
         kept_tools.extend(crate::opencode::BROWSER_TOOLS.map(str::to_string));
     }
+    if compaction::is_shortened(store, thread) {
+        kept_tools.push("history_search".to_string());
+    }
     let (tools, lean) = super::tool_search::split(std::mem::take(&mut tools), &kept_tools);
     let system_prompt = limited_prompt.as_deref().or(system_prompt);
     let mut tool_attachments: Vec<Value> = Vec::new();

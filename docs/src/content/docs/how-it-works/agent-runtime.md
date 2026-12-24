@@ -52,7 +52,7 @@ One chat room has its own thread. A group room has one thread shared by the bots
 - your own earlier messages word for word, newest first, at most 300 characters each and 6,000 in all, with secrets removed. Forwarded messages and messages from bots are left out;
 - the action record from `nod-rs/src/api/action_ledger.rs`, at most 4,000 characters: what each changing call was aimed at and how it ended, then identifiers, amounts, dates and email addresses. No model writes it. It drops a value that holds a secret, keeps a failure as a failure and an unknown outcome as unknown, and grants no permission.
 
-The starting point stays the same until the chat grows past the limit again, so the cache keeps working. The block changes before that only when a new summary arrives or a waiting approval in it ends. Without a summary, because the request failed or the spending limit is reached, the block says the older messages aren't shown and still carries your messages and the action record. Every message stays saved, and `history_search` still finds it. The summary is marked as Nod's record: it is never your words and grants no permission. `/clear` deletes it.
+The starting point stays the same until the chat grows past the limit again, so the cache keeps working. The block changes before that only when a new summary arrives or a waiting approval in it ends. Without a summary, because the request failed or the spending limit is reached, the block says the older messages aren't shown and still carries your messages and the action record. Every message stays saved, and a shortened chat gets `history_search` at once to find it. The summary is marked as Nod's record: it is never your words and grants no permission. `/clear` deletes it.
 
 ## Model loop
 
