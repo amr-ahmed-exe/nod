@@ -563,5 +563,7 @@
   "browser.file.upload_summary": "Nod asks to put one file into a field on {page}. Allow once uploads exactly this file; it does not retry if the page or the file changed.",
   "browser.file.download_summary": "Nod asks to click one control on {page} that downloads a file into the private workspace. Allow once runs this exact step; it does not retry if the page changed.",
   "jobs.request_words": "job|jobs|vacancy|vacancies|hiring|resume|cv|career|careers|recruiter|recruiters",
+  "jobs.name_titles": "dr|eng|engr|prof|mr|mrs|ms|miss",
+  "jobs.name_joined": "abd|abdel|abdul|abdal|abu|abo|abou|um|umm|el|al",
   "research.long_words": "deep research|deep dive|in depth|in-depth|thorough|comprehensive|exhaustive|take your time|as long as it takes"
 }

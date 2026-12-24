@@ -1,3 +1,4 @@
+use super::super::job_openings;
 use super::super::job_scan_filters::{scan_places, scan_titles};
 use super::*;
 use sha2::{Digest, Sha256};
@@ -12,7 +13,7 @@ const DEFAULT_BOARDS: [(&str, &str); 6] = [
     ("We Work Remotely", "weworkremotely"),
     ("Working Nomads", "workingnomads"),
 ];
-pub(in crate::api) const TAILORING_RULES: &str = "Keep the owner's words, facts, order and length. Change only what fits this person, such as grammatical gender agreement in Arabic, the form of their name, or the spacing around the greeting. Never invent facts about the owner or the person, and never add links, claims, flattery or new requests. Keep {greeting} exactly as written: Nod fills it in for the time of day when the message is shown. changes is one or two short sentences on what you changed and why, and empty when nothing changed.";
+pub(in crate::api) const TAILORING_RULES: &str = "Keep the owner's words, facts, order and length. Change only what fits this person, such as grammatical gender agreement in Arabic, the form of their name, or the spacing around the greeting, and the few words around the job or programme when they don't suit it, such as a track that only repeats the job's name or a job called a programme. Keep the name of the job or programme exactly as written. Never invent facts about the owner or the person, and never add links, claims, flattery or new requests. Keep {greeting} exactly as written: Nod fills it in for the time of day when the message is shown. changes is one or two short sentences on what you changed and why, and empty when nothing changed.";
 
 type Write<'a> = &'a dyn Fn(&str, &[u8]) -> Result<(), String>;
 type Read<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
@@ -185,11 +186,15 @@ fn programme_lines(profile: &Value) -> Vec<String> {
                 .iter()
                 .map(|entry| {
                     let tracks = strings(entry, "tracks");
-                    if tracks.is_empty() {
-                        text(entry, "name")
-                    } else {
-                        format!("{}: {}", text(entry, "name"), tracks.join(", "))
+                    let mut line = text(entry, "name");
+                    let company = text(entry, "company");
+                    if !company.is_empty() {
+                        line = format!("{line} @ {company}");
                     }
+                    if !tracks.is_empty() {
+                        line = format!("{line}: {}", tracks.join(", "));
+                    }
+                    line
                 })
                 .collect()
         })
@@ -883,7 +888,7 @@ pub(in crate::api) fn draft_prepare(
         }
     }
     let (saved, missing, _) =
-        make_draft(store, owner, &person, replace, extra).map_err(reply_error)?;
+        make_draft(store, owner, &person, replace, false, extra).map_err(reply_error)?;
     let next = if missing.iter().any(|name| name == "template") {
         Some("The owner has no saved message template. Ask them to save one on the Jobs page, Templates tab.".to_string())
     } else if !missing.is_empty() {
@@ -933,6 +938,19 @@ fn contact_tokens(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn kept_words(store: &Store, owner: &str, person: &Value) -> Vec<String> {
+    let mut words = job_openings::saved_opening(&person["opening"])
+        .map(|opening| job_openings::opening_words(&opening))
+        .unwrap_or_default();
+    if let Some(company) = owned_get(store, "job_companies", owner, &text(person, "companyId")) {
+        let name = spoken_company(&text(&company, "name"));
+        if !name.is_empty() {
+            words.push(name);
+        }
+    }
+    words
+}
+
 pub(in crate::api) fn draft_save(
     store: &Store,
     owner: &str,
@@ -970,6 +988,9 @@ pub(in crate::api) fn draft_save(
         .any(|token| !known.contains(token))
     {
         return Err("draft_save doesn't add a link or contact the message didn't have. The owner adds those themselves.".to_string());
+    }
+    if job_openings::drops(&body, &before, &kept_words(store, owner, &person)) {
+        return Err("Your text no longer names the company and the job or programme as the message does. To ask this person about another one, call draft_prepare with postingId, programme or role, so Nod remembers it.".to_string());
     }
     let (now, then) = (body.chars().count(), before.chars().count());
     if now * 10 > then * 13 + 400 {
@@ -1291,6 +1312,16 @@ mod tests {
         assert_eq!(saved["draftRevision"], json!(4));
         let kept = store.get("job_people", &person).unwrap();
         assert_eq!(text(&kept, "draftEditedBy"), "nod");
+        let mut asked = kept.clone();
+        asked["opening"] =
+            json!({ "by": "owner", "title": "the role", "programme": "", "track": "" });
+        store.put("job_people", &person, &asked).unwrap();
+        let renamed = draft_save(
+            &store,
+            "owner",
+            &args("Hi Sam, I would love to talk about Acme.", "Shorter.", 4),
+        );
+        assert!(renamed.unwrap_err().contains("no longer names"));
         store
             .put(
                 "job_people",

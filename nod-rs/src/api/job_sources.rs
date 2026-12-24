@@ -510,7 +510,7 @@ pub fn company_key(name: &str) -> String {
     super::jobs::company_key(name)
 }
 
-fn placeholder_company(name: &str) -> bool {
+pub(super) fn placeholder_company(name: &str) -> bool {
     let folded = fold(name);
     folded.is_empty() || PLACEHOLDER_COMPANIES.contains(&folded.as_str())
 }
