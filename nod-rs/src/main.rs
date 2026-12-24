@@ -5,6 +5,8 @@
 #![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 mod api;
+#[cfg(any(feature = "desktop", test))]
+mod backup;
 mod chatgpt;
 mod claude_cli;
 mod database;
@@ -193,7 +195,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(feature = "desktop")]
 mod desktop_app {
-    use super::{CliOptions, api, db, runtime, server, tray, updater};
+    use super::{CliOptions, api, backup, db, runtime, server, tray, updater};
     use crate::runtime::windows;
     use serde::{Deserialize, Serialize};
     use serde_json::{Value, json};
@@ -432,6 +434,45 @@ mod desktop_app {
         }
     }
 
+    fn protect_data(
+        source: backup::Source,
+        store: &Arc<db::Store>,
+        updater: &updater::UpdateManager,
+        proxy: tao::event_loop::EventLoopProxy<BridgeEvent>,
+    ) {
+        backup::install(
+            source.clone(),
+            Box::new(move || {
+                let Ok(exe) = std::env::current_exe() else {
+                    return;
+                };
+                match updater::run_after_exit(
+                    "Start-Process -FilePath $env:NOD_RESTART_EXE",
+                    "exec \"$NOD_RESTART_EXE\"",
+                    &[("NOD_RESTART_EXE", &exe)],
+                ) {
+                    Ok(()) => {
+                        let _ = proxy.send_event(BridgeEvent::QuitApp);
+                    }
+                    Err(error) => eprintln!("Nod could not restart to restore: {error}"),
+                }
+            }),
+        );
+        let before_update = source.clone();
+        updater.set_before_apply(Box::new(move || {
+            if backup::enabled(&before_update.folder()) {
+                let _ = backup::run(&before_update, "update");
+            }
+        }));
+        let store = Arc::clone(store);
+        backup::start_nightly(source, move || {
+            api::computer_in_use(&store)
+                || !store
+                    .matching_field("schedule-runs", "status", &["running".to_string()])
+                    .is_empty()
+        });
+    }
+
     pub fn run_desktop(opts: &CliOptions) -> Result<(), Box<dyn std::error::Error>> {
         let Some(_instance) = claim_desktop_instance(&db::data_directory().join("desktop.lock"))
             .map_err(std::io::Error::other)?
@@ -439,12 +480,18 @@ mod desktop_app {
             tray::request_show();
             return Ok(());
         };
+        let mut backups = None;
         if std::env::var("DATABASE_URL")
             .ok()
             .filter(|value| !value.trim().is_empty())
             .is_none()
         {
             let url = crate::database::start().map_err(std::io::Error::other)?;
+            if cfg!(windows) {
+                let source = backup::Source::new(url.clone());
+                backup::apply_pending(&source);
+                backups = Some(source);
+            }
             unsafe { std::env::set_var("DATABASE_URL", url) };
         }
         let port_file = db::data_directory().join("desktop-port");
@@ -538,6 +585,9 @@ mod desktop_app {
                 payload,
             });
         }));
+        if let Some(source) = backups {
+            protect_data(source, &server.store, &updater, proxy.clone());
+        }
         updater.start_background_checks();
 
         let awake_store = Arc::clone(&server.store);

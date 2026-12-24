@@ -394,6 +394,8 @@ mod tests {
         for (method, path, body) in [
             ("GET", "/api/vault", None),
             ("GET", "/api/devices", None),
+            ("GET", "/api/backups", None),
+            ("POST", "/api/backups/restore", Some(json!({ "id": "x" }))),
             ("POST", "/api/devices/pairing", Some(json!({}))),
             ("PATCH", "/api/devices", Some(json!({ "enabled": false }))),
             (
