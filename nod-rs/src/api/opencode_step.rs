@@ -44,7 +44,10 @@ pub struct Turn<'a> {
 enum Ruling {
     Refuse,
     Allow,
-    Ask { card: &'static str, preview: String },
+    Ask {
+        title: &'static str,
+        preview: String,
+    },
 }
 
 pub fn folders_note(store: &Store) -> String {
@@ -63,7 +66,7 @@ pub fn decide(turn: &Turn<'_>, step: &Step<'_>) -> Decision {
     let verdict = match ruling {
         Ruling::Refuse => Verdict::Refused,
         Ruling::Allow => Verdict::Allowed,
-        Ruling::Ask { card, preview } => ask(turn, step, card, &preview),
+        Ruling::Ask { title, preview } => ask(turn, step, title, &preview),
     };
     let ran = !matches!(verdict, Verdict::Refused);
     Decision {
@@ -79,13 +82,16 @@ fn judge(turn: &Turn<'_>, step: &Step<'_>) -> (Ruling, bool, bool) {
     };
     let given = |name: &str| step.input[name].as_str().unwrap_or_default();
     let place = |path: &str| local_files::program_path(turn.store, step.folder, path);
-    let ask = |card: &'static str, preview: String| Ruling::Ask { card, preview };
+    let ask = |title: &'static str, preview: String| Ruling::Ask { title, preview };
     match step.tool {
         "read" => match place(given("filePath")) {
             ProgramPath::Own => (Ruling::Allow, false, false),
             ProgramPath::Allowed(_) => (Ruling::Allow, true, false),
             ProgramPath::Outside(path) => (
-                ask("read", say("opencode.path.preview", &[("path", &path)])),
+                ask(
+                    "opencode.read.title",
+                    say("opencode.path.preview", &[("path", &path)]),
+                ),
                 true,
                 false,
             ),
@@ -118,13 +124,13 @@ fn judge(turn: &Turn<'_>, step: &Step<'_>) -> (Ruling, bool, bool) {
                     match local_files::program_search(turn.store, &path) {
                         Some(false) => (Ruling::Allow, true, false),
                         Some(true) if step.tool == "glob" => (Ruling::Allow, true, false),
-                        Some(true) => (ask("search", preview(&path)), true, false),
+                        Some(true) => (ask("opencode.search.title", preview(&path)), true, false),
                         None => (Ruling::Refuse, false, false),
                     }
                 }
                 ProgramPath::Outside(path) => {
                     match local_files::program_search(turn.store, &path) {
-                        Some(_) => (ask("read", preview(&path)), true, false),
+                        Some(_) => (ask("opencode.read.title", preview(&path)), true, false),
                         None => (Ruling::Refuse, false, false),
                     }
                 }
@@ -157,12 +163,12 @@ fn judge(turn: &Turn<'_>, step: &Step<'_>) -> (Ruling, bool, bool) {
                     ],
                 )
             };
-            let card = if step.tool == "write" {
-                "write"
+            let title = if step.tool == "write" {
+                "opencode.write.title"
             } else {
-                "edit"
+                "opencode.edit.title"
             };
-            (ask(card, preview), true, false)
+            (ask(title, preview), true, false)
         }
         "apply_patch" => {
             let patch = given("patchText");
@@ -179,18 +185,7 @@ fn judge(turn: &Turn<'_>, step: &Step<'_>) -> (Ruling, bool, bool) {
             if files.any(|file| matches!(place(file), ProgramPath::Refused)) {
                 return (Ruling::Refuse, false, false);
             }
-            (ask("patch", patch.to_string()), true, false)
-        }
-        "bash" => {
-            let folder = match given("workdir") {
-                "" => step.folder.display().to_string(),
-                path => path.to_string(),
-            };
-            let preview = say(
-                "opencode.command.preview",
-                &[("command", given("command")), ("folder", &folder)],
-            );
-            (ask("command", preview), true, true)
+            (ask("opencode.patch.title", patch.to_string()), true, false)
         }
         "webfetch" => {
             let url = given("url");
@@ -198,14 +193,17 @@ fn judge(turn: &Turn<'_>, step: &Step<'_>) -> (Ruling, bool, bool) {
                 return (Ruling::Refuse, false, false);
             }
             (
-                ask("fetch", say("opencode.fetch.preview", &[("url", url)])),
+                ask(
+                    "opencode.fetch.title",
+                    say("opencode.fetch.preview", &[("url", url)]),
+                ),
                 false,
                 true,
             )
         }
         "websearch" => (
             ask(
-                "websearch",
+                "opencode.websearch.title",
                 say("opencode.websearch.preview", &[("query", given("query"))]),
             ),
             false,
@@ -222,16 +220,11 @@ fn waiting() -> MutexGuard<'static, BTreeMap<String, Option<ApprovalReceipt>>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn ask(turn: &Turn<'_>, step: &Step<'_>, card: &str, preview: &str) -> Verdict {
+fn ask(turn: &Turn<'_>, step: &Step<'_>, title: &str, preview: &str) -> Verdict {
     if preview.chars().count() > SHOWN_CHARS {
         return Verdict::Refused;
     }
     let lang = owner_language::of_thread(turn.store, turn.thread);
-    let summary = if card == "command" {
-        "opencode.command.summary"
-    } else {
-        "opencode.summary"
-    };
     let nonce = crate::util::uuid();
     let action = json!({
         "threadId": turn.thread,
@@ -244,8 +237,8 @@ fn ask(turn: &Turn<'_>, step: &Step<'_>, card: &str, preview: &str) -> Verdict {
         turn.store,
         turn.thread,
         KIND,
-        &lang.say(&format!("opencode.{card}.title"), &[]),
-        &lang.say(summary, &[]),
+        &lang.say(title, &[]),
+        &lang.say("opencode.summary", &[]),
         action,
         Some(preview),
     );

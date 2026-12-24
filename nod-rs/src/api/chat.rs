@@ -8530,7 +8530,7 @@ mod tests {
     }
 
     #[test]
-    fn an_opencode_command_runs_only_behind_its_own_card_and_only_once() {
+    fn an_opencode_step_runs_only_behind_its_own_card_and_only_once() {
         let _fake = crate::opencode::test_support::fake();
         let store = Arc::new(Store::open_in_memory().unwrap());
         crate::api::seed(&store);
@@ -8566,7 +8566,7 @@ mod tests {
                     &json!({ "id": turn, "threadId": "program-chat", "status": "running" }),
                 )
                 .unwrap();
-            let message = "gate Remove-Item old.txt";
+            let message = "gate quarterly numbers";
             std::thread::scope(|scope| {
                 let asked = scope.spawn(|| {
                     for _ in 0..600 {
@@ -8609,12 +8609,12 @@ mod tests {
         assert_eq!(said, "once once reject");
         assert_eq!(text(&card, "kind"), crate::api::opencode_step::KIND);
         assert!(
-            text(&card, "preview").contains("Remove-Item old.txt"),
+            text(&card, "preview").contains("quarterly numbers"),
             "{card}"
         );
         let after = store.get("approvals", &text(&card, "id")).unwrap();
         assert_eq!(text(&after, "status"), "failed", "{after}");
-        assert!(text(&after["result"], "error").contains("exit code 1"));
+        assert!(text(&after["result"], "error").contains("search service was down"));
         assert_eq!(answer(&text(&card, "id"), true).status, 409);
         assert_eq!(store.all("approvals").len(), 1);
         assert!(

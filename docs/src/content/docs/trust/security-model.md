@@ -82,9 +82,9 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 ### OpenCode's own tools
 
 - They act only in a [chat with OpenCode](/connect/models/#chat-with-opencode) that you started in the desktop app.
-- Reading and searching in your local files folders runs at once. A command, a file change, a web fetch or search, and reading anywhere else wait on a card bound to that one request. Private file names, kept-out folders and Nod's data folder are refused to its file tools.
+- Its shell is off. Reading and searching in your local files folders runs at once. A file change, a web fetch or search, and reading anywhere else wait on a card bound to that one request. Private file names, kept-out folders and Nod's data folder are refused to its file tools.
 - Nod never gives the program a lasting permission. It answers each request once.
-- What these tools read counts as private content, and what commands and the web return counts as outside content.
+- What these tools read counts as private content, and what the web returns counts as outside content.
 
 ### OpenCode chat copy
 
@@ -142,7 +142,7 @@ Only the server holds keys and decides what runs. The model, the workspace and a
 - A website receives what's submitted and can store, encode or show it again.
 - The model can type any value it knows into a page. Nod's browser refuses secret-looking selectors, but it can't prove what every field means. Do not approve a fill that contains a secret.
 - A saved login is typed into the page you allow it on, and the website receives it. A website that tricks you into saving or allowing a login for its own address gets that login. Passkeys can't be used.
-- With OpenCode as the chat model, the program runs on your computer outside the sandbox. Nod's settings make it ask before any of its own tools acts, and Nod [answers each request](/connect/models/#opencodes-own-tools-on-your-computer); Nod can't prove what the program does beyond those settings. A command you allow has all your account's access and also sees the environment Nod gave the program. A web fetch you allow can be redirected by the page to another address, which Nod doesn't check.
+- With OpenCode as the chat model, the program runs on your computer outside the sandbox. Nod's settings turn its shell off, because it runs some commands without asking, and make it ask before any other tool of its own acts. Nod [answers each request](/connect/models/#opencodes-own-tools-on-your-computer), and can't prove what the program does beyond those settings. A web fetch you allow can be redirected by the page to another address, which Nod doesn't check.
 - A page's own scripts are not covered by Nod's URL check. Treat a public page as code from a stranger.
 - Browser approval binds to the page and control Nod saw. A deceptive site can change what the control does through page scripts after the check, or show different text on the card than it shows you.
 - A command the owner asked for can do anything the workspace user can do. The check is membership in your latest message, not a judgement that the command is safe.

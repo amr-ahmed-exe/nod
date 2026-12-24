@@ -278,26 +278,22 @@ Turning it on sends no message to any model. Remove the connection to turn it of
 
 ### OpenCode's own tools on your computer
 
-OpenCode is not kept in the sandbox. It runs on your computer and has tools of its own for files, commands and the web. Nod decides each request:
+OpenCode is not kept in the sandbox. It runs on your computer and has tools of its own for files and the web. Nod decides each request:
 
 | What OpenCode wants to do                                                                                                      | What happens                                         |
 | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
 | Read or search in Desktop, Documents or Downloads while [local files](/connect/local-files/) are on, or in its own work folder | Runs at once                                         |
-| Run a command                                                                                                                  | Waits on a card with the exact command and folder    |
 | Write, edit or patch a file                                                                                                    | Waits on a card with the file and the exact change   |
 | Fetch a web page or search the web                                                                                             | Waits on a card with the address or the search words |
 | Read or search anywhere else, including through a link that leads out of those folders                                         | Waits on a card                                      |
 | Search the contents of a folder that holds private files or links, or more than 20,000 items                                   | Waits on a card                                      |
+| Run a command                                                                                                                  | Refused                                              |
 | Read or change a file whose name marks it as [private](/connect/local-files/), a folder you kept out, or Nod's data folder     | Refused                                              |
 | Fetch an address on your computer or your network, start a sub-agent, load a skill or use any tool Nod doesn't know            | Refused                                              |
 
-A list of names, by reading a folder or searching for file names, can include the names of private files. Their contents stay closed.
+Nod turns OpenCode's shell off because the program runs some commands, including ones that change files, without asking anyone. A list of names, by reading a folder or searching for file names, can include the names of private files. Their contents stay closed.
 
 **Allow once** runs that one request and **Deny** refuses it, then the reply goes on. The reply waits while the card is open. The card expires after 10 minutes, **Stop** closes it, and you can allow it only in a Nod client. A change too long to show in full is refused.
-
-:::caution
-A command you allow runs in PowerShell with all the access your Windows account has. It can read or change anything you can, including the files and folders listed as refused above. Read the whole command before you allow it.
-:::
 
 With local files off, no folder of yours is open: reading one waits on a card.
 
