@@ -1,4 +1,10 @@
-import type { JobCompanyView, JobDraft, JobPerson, JobWaves } from './job-companies';
+import type {
+  JobCompanyView,
+  JobDraft,
+  JobOpeningOption,
+  JobPerson,
+  JobWaves,
+} from './job-companies';
 
 export type JobHelper = {
   id: string;
@@ -27,5 +33,6 @@ export type JobHelperCompany = {
 
 export type JobHelperAccepted = {
   people: Array<JobHelperPerson & { company: string; waves: JobWaves }>;
+  openings: Record<string, JobOpeningOption[]>;
   languages: string[];
 };

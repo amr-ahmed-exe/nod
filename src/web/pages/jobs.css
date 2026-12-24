@@ -278,6 +278,18 @@
 .jobs-inline-field .input {
   width: auto;
 }
+.jobs-opening {
+  margin-inline-start: 0;
+}
+.jobs-opening .input {
+  min-width: 0;
+  max-width: min(100%, 420px);
+  text-overflow: ellipsis;
+}
+.jobs-opening-typed .input {
+  flex: 1 1 240px;
+  width: auto;
+}
 .jobs-draft {
   display: grid;
   gap: 8px;
