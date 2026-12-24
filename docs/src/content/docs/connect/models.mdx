@@ -282,16 +282,20 @@ Turning it on sends no message to any model. Remove the connection to turn it of
 
 OpenCode is not kept in the sandbox. It runs on your computer and has tools of its own for files and the web. Nod decides each request:
 
-| What OpenCode wants to do                                                                                                      | What happens                                                               |
-| ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| Read or search in Desktop, Documents or Downloads while [local files](/connect/local-files/) are on, or in its own work folder | Runs at once                                                               |
-| Write, edit or patch a file                                                                                                    | Waits on a card with the file and the exact change                         |
-| Fetch a web page or search the web                                                                                             | Waits on a card with the address or the search words                       |
-| Read or search anywhere else, including through a link that leads out of those folders                                         | Waits on a card                                                            |
-| Search the contents of a folder that holds private files or links, or more than 20,000 items                                   | Waits on a card                                                            |
-| Run a command with its own shell                                                                                               | Refused. It asks Nod to run [commands](#commands-on-your-computer) instead |
-| Read or change a file whose name marks it as [private](/connect/local-files/), a folder you kept out, or Nod's data folder     | Refused                                                                    |
-| Fetch an address on your computer or your network, start a sub-agent, load a skill or use any tool Nod doesn't know            | Refused                                                                    |
+| What OpenCode wants to do                                                                                                                               | What happens                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Read or search in Desktop, Documents or Downloads while [local files](/connect/local-files/) are on, or in its own work folder                          | Runs at once                                                               |
+| Write, edit or patch a file                                                                                                                             | Waits on a card with the file and the exact change                         |
+| Search the web                                                                                                                                          | Waits on a card with the search words                                      |
+| Fetch a web page Nod would [open without asking](/trust/approvals/#what-needs-your-words-first): you wrote it, a search returned it or a page showed it | Runs at once                                                               |
+| Fetch any other web page                                                                                                                                | Waits on a card with the address                                           |
+| Read or search anywhere else, including through a link that leads out of those folders                                                                  | Waits on a card                                                            |
+| Search the contents of a folder that holds private files or links, or more than 20,000 items                                                            | Waits on a card                                                            |
+| Run a command with its own shell                                                                                                                        | Refused. It asks Nod to run [commands](#commands-on-your-computer) instead |
+| Read or change a file whose name marks it as [private](/connect/local-files/), a folder you kept out, or Nod's data folder                              | Refused                                                                    |
+| Fetch an address on your computer or your network, start a sub-agent, load a skill or use any tool Nod doesn't know                                     | Refused                                                                    |
+
+What an allowed search or fetch returns counts for those [address rules](/trust/approvals/#what-needs-your-words-first) as Nod's own web search and page reads do, so a page OpenCode's search found also opens in the browser without a card for its address. After private data is read, links on pages are limited as in any chat.
 
 A list of names, by reading a folder or searching for file names, can include the names of private files. Their contents stay closed.
 

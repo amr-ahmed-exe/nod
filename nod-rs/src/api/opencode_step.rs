@@ -10,6 +10,22 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 pub const KIND: &str = "opencode_step";
+
+#[cfg(not(test))]
+const DNS: outbound::SystemDnsResolver = outbound::SystemDnsResolver;
+#[cfg(test)]
+const DNS: OfflineDns = OfflineDns;
+
+#[cfg(test)]
+struct OfflineDns;
+
+#[cfg(test)]
+impl outbound::DnsResolver for OfflineDns {
+    fn resolve(&self, _host: &str, _port: u16) -> Result<Vec<std::net::IpAddr>, String> {
+        Ok(vec![std::net::IpAddr::from([93, 184, 216, 34])])
+    }
+}
+
 const CHECK_EVERY: Duration = Duration::from_millis(150);
 const SHOWN_CHARS: usize = 11_000;
 const NOBODY_WAITS: &str = "OpenCode was no longer waiting for this step, so nothing ran.";
@@ -61,8 +77,8 @@ pub fn folders_note(store: &Store) -> String {
     )
 }
 
-pub fn decide(turn: &Turn<'_>, step: &Step<'_>) -> Decision {
-    let (ruling, read_private, read_outside) = judge(turn, step);
+pub fn decide(turn: &Turn<'_>, step: &Step<'_>, known: &dyn Fn(&str) -> bool) -> Decision {
+    let (ruling, read_private, read_outside) = judge(turn, step, known);
     let verdict = match ruling {
         Ruling::Refuse => Verdict::Refused,
         Ruling::Allow => Verdict::Allowed,
@@ -76,7 +92,7 @@ pub fn decide(turn: &Turn<'_>, step: &Step<'_>) -> Decision {
     }
 }
 
-fn judge(turn: &Turn<'_>, step: &Step<'_>) -> (Ruling, bool, bool) {
+fn judge(turn: &Turn<'_>, step: &Step<'_>, known: &dyn Fn(&str) -> bool) -> (Ruling, bool, bool) {
     let say = |key: &str, values: &[(&str, &str)]| {
         owner_language::of_thread(turn.store, turn.thread).say(key, values)
     };
@@ -189,8 +205,13 @@ fn judge(turn: &Turn<'_>, step: &Step<'_>) -> (Ruling, bool, bool) {
         }
         "webfetch" => {
             let url = given("url");
-            if outbound::resolve_and_validate(url, RequestClass::AppCatalog, false, true).is_err() {
+            if outbound::resolve_and_validate_with(url, RequestClass::AppCatalog, false, true, &DNS)
+                .is_err()
+            {
                 return (Ruling::Refuse, false, false);
+            }
+            if known(url) {
+                return (Ruling::Allow, false, true);
             }
             (
                 ask(
