@@ -2333,6 +2333,16 @@
   "jobs.follow_up_on": "Follow up on {value1} if they haven't replied.",
   "jobs.no_reply_since": "No reply since you asked. Follow up on LinkedIn in your own words, or ask Nod for a draft in chat.",
   "jobs.followed_up": "Followed up",
+  "jobs.going_back": "Going back to {status} clears {items}.",
+  "jobs.quoted_status": "{status}",
+  "jobs.back_dates": {
+    "one": "the {names} date",
+    "other": "the {names} dates"
+  },
+  "jobs.back_follow_up": "the follow-up",
+  "jobs.back_message": "the prepared message",
+  "jobs.go_back_to": "Go back to {status}",
+  "jobs.keep_status": "Keep {status}",
   "jobs.apply_chat_state": "Apply chat: {who} · {value2}",
   "jobs.chat_opened": "Nod opened a chat to apply to this company.",
   "jobs.chat_waiting": "The apply chat for this company is waiting for your answer, so your tick wasn’t sent there. Answer the question in that chat first.",

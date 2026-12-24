@@ -47,6 +47,7 @@ pub mod job_mail;
 pub mod job_mail_scan;
 pub mod job_report;
 pub mod job_sources;
+pub mod job_status;
 pub mod job_tool;
 pub mod jobs;
 pub mod local_files;

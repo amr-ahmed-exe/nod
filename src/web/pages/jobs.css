@@ -308,6 +308,13 @@
 .jobs-draft .input.jobs-message {
   min-height: 200px;
 }
+.jobs-status-back {
+  align-items: center;
+}
+.jobs-status-back .jobs-meta {
+  flex: 1 1 240px;
+  min-width: 0;
+}
 .jobs-invites {
   margin-bottom: 12px;
 }

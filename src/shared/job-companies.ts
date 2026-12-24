@@ -10,6 +10,17 @@ export const jobPersonStatuses = [
 ] as const;
 export type JobPersonStatus = (typeof jobPersonStatuses)[number];
 
+const jobStatusOrder: JobPersonStatus[] = [
+  'invited',
+  'accepted',
+  'asked',
+  'replied',
+  'declined',
+  'referred',
+];
+export const laterStatuses = (status: JobPersonStatus) =>
+  jobStatusOrder.slice(jobStatusOrder.indexOf(status) + 1);
+
 export const jobCompanyFilters = [
   'all',
   'waiting',

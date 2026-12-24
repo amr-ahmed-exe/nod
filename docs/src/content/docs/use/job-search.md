@@ -33,6 +33,10 @@ When a company with open postings comes to count as no luck by the waves rule, a
 - **What the chat can do.** It is background work and carries none of your words. It reads the company, chooses the postings that fit, checks for an earlier application, tells you which ones it would apply to and stops. Reply in that chat, or tick **No luck, apply here**, to continue as you.
 - **Each careers site is asked once.** Before Nod changes anything on a page in a company's apply chat, you approve an **Apply at COMPANY on SITE** card. It covers that company and that site (the address with the company's own path), and nothing else: another company on the same site, or another site for the same company, asks again. A card you decline stops Nod entering anything there for that company. An address that does not name the company is refused. Each step on the site still asks as usual.
 
+## People and their status
+
+Nod records the people you invited at each company. On the **Companies** tab, select a company and change a person's status from the list next to their name. Going back to an earlier status undoes the later ones: it clears their dates, the follow-up, and, when you go back to **Invited**, the message Nod prepared, unless you edited it yourself. The page shows what will be cleared and asks before it does it. An invite keeps its original date, so undoing an accept never counts as an invite today. In chat, Nod moves someone back only when you say the later status was a mistake.
+
 ## Job mail
 
 Choose the Gmail account linked to your LinkedIn on the **Sources** tab. When you or your **Job mail** schedule ask, Nod reads new mail from LinkedIn, hiring systems and the companies you applied to, using the connected Gmail app as a read:

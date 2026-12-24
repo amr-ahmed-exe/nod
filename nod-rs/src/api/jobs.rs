@@ -2043,7 +2043,9 @@ pub(super) fn invite_counts(store: &Store, owner: &str) -> (i64, i64) {
 
 fn chance_end(person: &Value, limits: &JobLimits) -> Option<i64> {
     match person_status(person).as_str() {
-        "invited" => person_time(person, "invited").map(|at| at + limits.no_accept_days * DAY_MS),
+        "invited" => person_time(person, "invited")
+            .or_else(|| millis(Some(&text(person, "createdAt"))))
+            .map(|at| at + limits.no_accept_days * DAY_MS),
         "asked" => person_time(person, "asked").map(|at| at + limits.no_reply_days * DAY_MS),
         "declined" => Some(person_time(person, "declined").unwrap_or(0)),
         _ => None,
@@ -2961,11 +2963,7 @@ pub(super) fn update_person(ctx: &Ctx, id: &str) -> Reply {
         changed = true;
     }
     if status_changed {
-        let now = iso_now();
-        updated["status"] = json!(next_status);
-        let mut times = person_times(&current);
-        times.insert(next_status.clone(), json!(now));
-        updated["times"] = Value::Object(times);
+        super::job_status::set_status(&mut updated, &next_status, None);
         changed = true;
     }
     if !changed {
@@ -2981,8 +2979,8 @@ pub(super) fn update_person(ctx: &Ctx, id: &str) -> Reply {
     }
     if (status_changed && next_status == "accepted")
         || (language_changed
-            && (!text(&current, "draft").is_empty()
-                || !text(&current, "draftState").is_empty()
+            && (!text(&updated, "draft").is_empty()
+                || !text(&updated, "draftState").is_empty()
                 || next_status == "accepted"))
     {
         maybe_make_draft(ctx.store, ctx.owner, &updated, true, Map::new());
