@@ -584,8 +584,7 @@ fn begin_run(
                         );
                         let trimmed = clean.trim();
                         if let Some(pause) = outcome.paused {
-                            partial = Some(trimmed.to_string())
-                                .filter(|text| !text.is_empty() && !is_no_reply_sentinel(text));
+                            partial = Some(trimmed.to_string()).filter(|text| !quiet(text, false));
                             Err(pause.reason)
                         } else if trimmed.is_empty() && !saved_pages.is_empty() {
                             let titles: Vec<String> =
@@ -722,7 +721,11 @@ fn fail_quiet_run(
 }
 
 fn quiet(body: &str, may_decline: bool) -> bool {
-    is_no_reply_sentinel(body) || (may_decline && is_quiet_decline(body))
+    is_no_reply_sentinel(body) || is_placeholder(body) || (may_decline && is_quiet_decline(body))
+}
+
+fn is_placeholder(body: &str) -> bool {
+    !body.chars().any(char::is_alphanumeric)
 }
 
 fn seen_line(body: &str) -> Option<String> {
@@ -2012,6 +2015,16 @@ mod tests {
         assert_eq!(stored["status"], json!("succeeded"));
         assert!(stored["messageId"].is_null());
         assert!(stored["messageText"].is_null());
+        let symbol = run("symbol");
+        finish_run(
+            &store,
+            &live,
+            &symbol,
+            Ok("\u{23f3}".to_string()),
+            details(),
+        );
+        let stored = store.get("schedule-runs", "symbol").unwrap();
+        assert!(stored["messageId"].is_null(), "a lone symbol is not sent");
         let seen = run("seen");
         finish_run(
             &store,
