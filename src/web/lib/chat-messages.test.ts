@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
-import type { PlanItem } from '../../shared/contracts';
-import { nextLivePlan, planProgress } from './chat-messages';
+import type { Message, PlanItem } from '../../shared/contracts';
+import { foldTakeOvers, nextLivePlan, planProgress } from './chat-messages';
 import { markdownBlocks } from './markdown';
 import { shareState } from './share-state';
 import { initialStreamState, streamReducer } from './streams';
@@ -24,6 +24,18 @@ test('the summary counts finished steps and says when all are done', () => {
   expect(planProgress(running)).toEqual({ done: 1, total: 3, complete: false });
   expect(planProgress([step('Only', 'done')])).toEqual({ done: 1, total: 1, complete: true });
   expect(planProgress([step('A', 'blocked'), step('B', 'done')])?.complete).toBe(false);
+});
+
+test('only the newest idle take-over leaves a line in the chat', () => {
+  const line = (id: string, streamId?: string) => ({ id, streamId }) as Message;
+  const chat = [
+    line('a', 'takeover:1'),
+    line('b', 'turn:1'),
+    line('c', 'takeover:2'),
+    line('d'),
+  ];
+  expect(foldTakeOvers(chat).map((message) => message.id)).toEqual(['b', 'c', 'd']);
+  expect(foldTakeOvers([])).toEqual([]);
 });
 
 test('a finished reply stays on screen until the saved message takes its place', () => {

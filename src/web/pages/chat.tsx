@@ -98,6 +98,7 @@ import {
   collapseScreenshotMessages,
   mergeMessages,
   messagesAreGrouped,
+  foldTakeOvers,
   suggestedTaskStatus,
 } from '../lib/chat-messages';
 import { formatDayLabel, isSameDay, useDateFormat } from '../lib/date-format';
@@ -1386,7 +1387,7 @@ export function Chat({
     [state.verificationRequests, allMessages],
   );
   const persistedDisplayMessages = useMemo(
-    () => allMessages.filter((message) => !message.cardAnswer),
+    () => foldTakeOvers(allMessages.filter((message) => !message.cardAnswer)),
     [allMessages],
   );
   const streamingMessages = useMemo(
