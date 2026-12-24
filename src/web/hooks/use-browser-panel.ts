@@ -6,12 +6,14 @@ import { useBrowserState } from './use-browser-state';
 const offered = new Set<string>();
 
 export function useBrowserPanel({
-  enabled,
+  visible,
+  phone,
   threadId,
   turns,
   activity,
 }: {
-  enabled: boolean;
+  visible: boolean;
+  phone: boolean;
   threadId: string;
   turns: Turn[];
   activity: Activity[];
@@ -19,8 +21,10 @@ export function useBrowserPanel({
   const [open, setOpen] = useState(false);
   const [focus, setFocus] = useState(false);
   const handoff = turns.find((turn) => turn.handoffMessageId)?.id;
-  const { data } = useBrowserState(enabled && (open || activity.length > 0));
+  const enabled = visible && !phone;
+  const { data } = useBrowserState(visible, threadId, open || activity.length > 0);
   const browser = chatBrowser(data?.currentBrowser, threadId, turns);
+  const running = Boolean(browser && browser.status !== 'closed');
   const shown = enabled && open && Boolean(handoff || !data || browser);
   useEffect(() => {
     if (!enabled || !handoff || offered.has(handoff)) return;
@@ -33,7 +37,9 @@ export function useBrowserPanel({
   }, [enabled, open, shown]);
   return {
     open: shown,
-    available: enabled && (shown || Boolean(handoff) || browsingNow(browser, activity)),
+    available: enabled && (shown || Boolean(handoff) || running),
+    browsing: browsingNow(browser, activity),
+    canTakeOver: running && !handoff,
     handoff,
     browser,
     focus,

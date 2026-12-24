@@ -13,15 +13,18 @@ const screenStates = {
   opening: () => uiText('browser.opening'),
   idle: () => uiText('browser.idle'),
   missing: () => uiText('browser.none'),
+  closed: () => uiText('browser.closed'),
   unavailable: () => uiText('browser.down'),
   reconnecting: () => uiText('browser.retry'),
 };
 
 export function BrowserScreen({
   data,
+  threadId,
   onStopped,
 }: {
   data: { currentBrowser?: CurrentBrowser | null } | null;
+  threadId?: string;
   onStopped?(browserId: string): void;
 }) {
   const browserId = data?.currentBrowser?.browserId;
@@ -66,13 +69,15 @@ export function BrowserScreen({
       setCapturePaused(false);
       const requestedActivity = activity.current ?? '';
       try {
-        const response = await apiResponse('/api/browser/screen', {
-          cache: 'no-store',
-          credentials: 'same-origin',
-          signal: controller.signal,
-        });
+        const response = await apiResponse(
+          threadId
+            ? `/api/browser/screen?thread=${encodeURIComponent(threadId)}`
+            : '/api/browser/screen',
+          { cache: 'no-store', credentials: 'same-origin', signal: controller.signal },
+        );
         if (stopped) return;
-        if (!response.ok) {
+        const shown = response.headers.get('X-Browser-Id');
+        if (!response.ok || (threadId && shown !== browserId)) {
           setScreen('');
           setUpdated(null);
           if (imageUrl.current) URL.revokeObjectURL(imageUrl.current);
@@ -85,13 +90,17 @@ export function BrowserScreen({
             setCapturePaused(Boolean(message));
           }
           setScreenState(() =>
-            message
+            payload?.code === 'browser_not_open'
+              ? screenStates.closed
+              : message
               ? () => message
               : response.status === 423
                 ? screenStates.none
                 : response.status === 404
                   ? screenStates.missing
-                  : screenStates.unavailable,
+                  : response.ok
+                    ? screenStates.reconnecting
+                    : screenStates.unavailable,
           );
         } else {
           const bytes = await response.blob();
@@ -125,7 +134,7 @@ export function BrowserScreen({
       if (imageUrl.current) URL.revokeObjectURL(imageUrl.current);
       imageUrl.current = '';
     };
-  }, [browserId, captureAttempt]);
+  }, [browserId, threadId, captureAttempt]);
   return (
     <>
       {error && <Notice>{error}</Notice>}

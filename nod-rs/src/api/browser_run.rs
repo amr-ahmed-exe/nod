@@ -70,7 +70,10 @@ pub(super) fn call(
         call.code,
         sandbox,
         SCRIPT_TIMEOUT,
-        &|| call.store.exists("stopped-turns", call.turn_id),
+        &|| {
+            call.store.exists("stopped-turns", call.turn_id)
+                || super::turn_pause::owner_asked(call.turn_id)
+        },
         &mut |step, timeout, started| {
             let mut step = step;
             if call.ego {

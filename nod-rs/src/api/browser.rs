@@ -20,6 +20,7 @@ pub(super) const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 pub(super) const READING_TIMEOUT: Duration = Duration::from_secs(10);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(12);
+const CHUNK_PUSH: usize = 8 * 1024;
 pub(super) const SNAPSHOT_CHARS: usize = 40_000;
 const SCRIPT_RESULT_CHARS: usize = 4_000;
 const SCREEN_BYTES: usize = 16 * 1024 * 1024;
@@ -102,7 +103,7 @@ fn is_uuid(value: &str) -> bool {
         })
 }
 
-fn only_keys(body: &Value, allowed: &[&str]) -> Result<(), String> {
+pub(super) fn only_keys(body: &Value, allowed: &[&str]) -> Result<(), String> {
     let Some(object) = body.as_object() else {
         return Err("Check the browser request.".to_string());
     };
@@ -159,6 +160,9 @@ pub fn handle(ctx: &Ctx) -> Option<Reply> {
     }
     if path == "/api/browser/action" && method == "POST" {
         return Some(action(ctx));
+    }
+    if path == "/api/browser-handoff/start" && method == "POST" {
+        return Some(super::browser_handoff::start(ctx));
     }
     if path == "/api/browser-handoff" && method == "POST" {
         return Some(handoff_control(ctx));
@@ -224,7 +228,7 @@ fn owned_doc(doc: &Value, owner: &str) -> bool {
         .is_none_or(|value| value.is_empty() || value == owner)
 }
 
-fn thread_archived(store: &Store, thread: &str) -> bool {
+pub(super) fn thread_archived(store: &Store, thread: &str) -> bool {
     store
         .get("threads", thread)
         .and_then(|doc| doc.get("archivedAt").cloned())
@@ -242,6 +246,27 @@ fn latest_browser_turn(ctx: &Ctx, browser: &str) -> Option<Value> {
         })
         .filter(|turn| !thread_archived(ctx.store, &text(turn, "threadId")))
         .max_by_key(|turn| text(turn, "createdAt"))
+}
+
+pub(super) fn chat_browser(ctx: &Ctx, thread: &str) -> Option<String> {
+    chat_browser_state(ctx, thread).map(|state| value_text(&state, "browserId"))
+}
+
+fn chat_browser_state(ctx: &Ctx, thread: &str) -> Option<Value> {
+    let sessions: Vec<String> = ctx
+        .store
+        .newest_in_thread("turns", thread, 50)
+        .iter()
+        .filter(|turn| owned_doc(turn, ctx.owner))
+        .map(|turn| text(turn, "sessionId"))
+        .collect();
+    if sessions.is_empty() {
+        return None;
+    }
+    ctx.live.browser_states().into_iter().find(|state| {
+        let browser = value_text(state, "browserId");
+        browser == thread || sessions.contains(&browser)
+    })
 }
 
 #[allow(clippy::result_large_err)]
@@ -333,14 +358,18 @@ fn origin_for(
         .filter(|origin| !origin.is_empty())
 }
 
-fn browser_snapshot(
-    store: &Store,
-    runtime: &crate::runtime::RuntimeManager,
-    browser: &str,
-    runtime_status: Option<&Value>,
-) -> Reply {
-    let bot = bots::browser_bot(store, browser);
-    match runtime.browser_request(&bot, browser, "screenshot", None, SCREENSHOT_TIMEOUT) {
+fn browser_snapshot(ctx: &Ctx, browser: &str, runtime_status: &Value) -> Reply {
+    let bot = bots::browser_bot(ctx.store, browser);
+    let taken = ctx
+        .runtime
+        .browser_request(&bot, browser, "screenshot", None, SCREENSHOT_TIMEOUT);
+    if taken
+        .as_ref()
+        .is_err_and(|error| error.code.as_deref() == Some("browser_not_open"))
+    {
+        ctx.live.close_browser_state(browser);
+    }
+    match taken {
         Ok(Value::Null) => Reply::error(404, "No browser view is available yet."),
         Ok(Value::String(encoded)) => match decode_base64(&encoded) {
             Some(bytes) if valid_png(&bytes) => Reply::bytes(200, bytes, "image/png".to_string()),
@@ -361,7 +390,7 @@ fn browser_snapshot(
                 }
                 Reply::json(409, body)
             }
-            None => unready_from(runtime_status, error.message),
+            None => unready_from(Some(runtime_status), error.message),
         },
     }
 }
@@ -378,6 +407,15 @@ fn valid_jpeg(bytes: &[u8]) -> bool {
 
 fn valid_frame(bytes: &[u8]) -> bool {
     bytes.len() >= FRAME_MIN_BYTES && (valid_png(bytes) || valid_jpeg(bytes))
+}
+
+fn frame_block(frame: &[u8]) -> Option<Vec<u8>> {
+    let length = u32::try_from(frame.len()).ok()?;
+    let mut block = Vec::with_capacity(4 + frame.len() + CHUNK_PUSH);
+    block.extend_from_slice(&length.to_be_bytes());
+    block.extend_from_slice(frame);
+    block.resize(block.len() + CHUNK_PUSH, 0);
+    Some(block)
 }
 
 fn frame_input() -> Option<Value> {
@@ -429,7 +467,7 @@ fn unready_reply(ctx: &Ctx) -> Reply {
     )
 }
 
-fn bridge_reply(error: BridgeError) -> Reply {
+pub(super) fn bridge_reply(error: BridgeError) -> Reply {
     let redactor = Redactor::default();
     let message = redactor.message(&error.message);
     let detail = error
@@ -475,6 +513,9 @@ fn status(ctx: &Ctx) -> Reply {
         Err(reply) => return reply,
     };
     let Some((thread, browser)) = scope else {
+        if let Some(thread) = ctx.param("thread") {
+            return Reply::ok(json!({ "currentBrowser": chat_browser_state(ctx, &thread) }));
+        }
         let current = ctx.live.browser_state().filter(|state| {
             state
                 .get("browserId")
@@ -529,48 +570,50 @@ fn screenshot(ctx: &Ctx) -> Reply {
         Ok(scope) => scope,
         Err(reply) => return reply,
     };
+    let chat = ctx.param("thread");
+    let task = scope.is_some();
+    let shown = || match &chat {
+        Some(thread) => chat_browser(ctx, thread),
+        None => ctx.live.browser_thread(),
+    };
     let (thread, browser) = match scope {
         Some(scope) => scope,
         None => {
-            let Some(browser) = ctx.live.browser_thread() else {
+            let Some(browser) = shown() else {
                 return Reply::error(404, "No browser view is available yet.");
             };
-            let thread = latest_browser_turn(ctx, &browser)
-                .map(|turn| text(&turn, "threadId"))
-                .unwrap_or_default();
+            let thread = chat.clone().unwrap_or_else(|| {
+                latest_browser_turn(ctx, &browser)
+                    .map(|turn| text(&turn, "threadId"))
+                    .unwrap_or_default()
+            });
             (thread, browser)
         }
     };
-    if credential_entry_open(ctx.store, &thread, &browser) {
-        return Reply::json(
+    let entering = || {
+        Reply::json(
             423,
             json!({ "error": "Browser observations are paused during credential entry." }),
-        );
+        )
+    };
+    if credential_entry_open(ctx.store, &thread, &browser) {
+        return entering();
     }
     let runtime_status = ctx.runtime.status_json();
-    let mut reply = browser_snapshot(
-        ctx.store,
-        ctx.runtime.as_ref(),
-        &browser,
-        Some(&runtime_status),
-    );
+    let mut reply = browser_snapshot(ctx, &browser, &runtime_status);
     if reply.status == 200 {
-        if let Some(live) = ctx.live.browser_thread()
-            && live != browser
-        {
+        if !task && shown().as_deref() != Some(browser.as_str()) {
             return Reply::json(
                 409,
                 json!({ "error": "The browser session changed. Request a new view." }),
             );
         }
         if credential_entry_open(ctx.store, &thread, &browser) {
-            return Reply::json(
-                423,
-                json!({ "error": "Browser observations are paused during credential entry." }),
-            );
+            return entering();
         }
         reply = reply
             .with_header("X-Screen-State", "live")
+            .with_header("X-Browser-Id", browser)
             .with_header("X-Screen-Captured-At", storage::now_iso());
     }
     reply
@@ -2251,12 +2294,11 @@ impl std::io::Read for FrameStream {
                 self.done = true;
                 return Ok(0);
             };
-            let Ok(length) = u32::try_from(frame.len()) else {
+            let Some(block) = frame_block(&frame) else {
                 self.done = true;
                 return Ok(0);
             };
-            self.buffer.extend_from_slice(&length.to_be_bytes());
-            self.buffer.extend_from_slice(&frame);
+            self.buffer = block;
             self.publish();
             std::thread::sleep(Duration::from_millis(350));
         }
@@ -2314,13 +2356,9 @@ fn handoff_stream(ctx: &Ctx) -> Reply {
             },
         );
     }
-    let length = match u32::try_from(bytes.len()) {
-        Ok(length) => length,
-        Err(_) => return Reply::error(502, "The browser frame is too large."),
+    let Some(buffer) = frame_block(&bytes) else {
+        return Reply::error(502, "The browser frame is too large.");
     };
-    let mut buffer = Vec::with_capacity(bytes.len() + 4);
-    buffer.extend_from_slice(&length.to_be_bytes());
-    buffer.extend_from_slice(&bytes);
     let mut reply = Reply::stream(
         200,
         Box::new(FrameStream {
@@ -3457,5 +3495,92 @@ mod tests {
         assert!(!clicked.message.contains("Reinstalling"));
         let moved = older_browser_hint(blocked("browser_target_changed"), "press");
         assert!(moved.message.contains("Reinstalling"));
+    }
+
+    #[test]
+    fn each_chat_is_shown_its_own_browser_and_a_closed_one_is_not_served() {
+        use super::super::browser_handoff::rig::Rig;
+        let rig = Rig::new("https://example.com");
+        rig.turn("chat-one", json!({ "sessionId": "chat-one" }));
+        rig.turn("chat-two", json!({ "sessionId": "browser-two" }));
+        rig.answer("screenshot", |_, _| {
+            Ok(json!(crate::util::base64_encode(&[
+                0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
+            ])))
+        });
+        rig.live.set_browser_state("chat-one", Some("One"));
+        rig.live.set_browser_state("browser-two", Some("Two"));
+        for (chat, browser) in [("chat-one", "chat-one"), ("chat-two", "browser-two")] {
+            let state = rig.get("/api/browser", &[("thread", chat)]);
+            assert_eq!(state.body["currentBrowser"]["browserId"], json!(browser));
+            let screen = rig.get("/api/browser/screen", &[("thread", chat)]);
+            assert_eq!(screen.status, 200, "{:?}", screen.body);
+            assert!(
+                screen
+                    .extra_headers
+                    .contains(&("X-Browser-Id".to_string(), browser.to_string()))
+            );
+        }
+        let none = rig.get("/api/browser/screen", &[("thread", "chat-three")]);
+        assert_eq!(none.status, 404);
+        rig.answer("screenshot", |_, _| {
+            Err(BridgeError {
+                message: "No page is open.".to_string(),
+                code: Some("browser_not_open".to_string()),
+                detail: None,
+                uncertain: false,
+            })
+        });
+        let closed = rig.get("/api/browser/screen", &[("thread", "chat-one")]);
+        assert_eq!(closed.status, 409);
+        assert_eq!(closed.body["code"], json!("browser_not_open"));
+        let state = rig.get("/api/browser", &[("thread", "chat-one")]);
+        assert_eq!(state.body["currentBrowser"]["status"], json!("closed"));
+    }
+
+    #[test]
+    fn a_whole_frame_reaches_the_viewer_before_the_next_one_is_captured() {
+        use std::io::{Read, Write};
+        struct Waiting(std::io::Cursor<Vec<u8>>, std::sync::mpsc::Receiver<()>);
+        impl Read for Waiting {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                let count = self.0.read(out)?;
+                if count == 0 {
+                    let _ = self.1.recv();
+                }
+                Ok(count)
+            }
+        }
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let address = server.server_addr().to_ip().unwrap();
+        let (next_frame, held) = std::sync::mpsc::channel();
+        let block = frame_block(&vec![7u8; 20_000]).unwrap();
+        let serving = std::thread::spawn(move || {
+            let request = server.recv().unwrap();
+            let stream = Waiting(std::io::Cursor::new(block), held);
+            let _ = request.respond(tiny_http::Response::new(
+                tiny_http::StatusCode(200),
+                Vec::new(),
+                stream,
+                None,
+                None,
+            ));
+        });
+        let mut viewer = std::net::TcpStream::connect(address).unwrap();
+        viewer
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        viewer
+            .write_all(b"GET / HTTP/1.1\r\nHost: viewer\r\n\r\n")
+            .unwrap();
+        let mut seen = 0;
+        let mut part = [0u8; 4096];
+        while seen < 20_000 {
+            let count = viewer.read(&mut part).expect("the frame was held back");
+            assert!(count > 0, "the stream ended early");
+            seen += part[..count].iter().filter(|byte| **byte == 7).count();
+        }
+        drop(next_frame);
+        serving.join().unwrap();
     }
 }

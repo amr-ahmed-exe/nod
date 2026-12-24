@@ -9,6 +9,8 @@ pub const HANDOFF_MINUTES: i64 = 30;
 pub struct PendingPause {
     pub text: String,
     pub browser_id: String,
+    pub by_owner: bool,
+    pub resume: bool,
 }
 
 pub struct Speaker<'a> {
@@ -45,6 +47,64 @@ pub fn waiting(turn_id: &str) -> bool {
 
 pub fn take(turn_id: &str) -> Option<PendingPause> {
     slots().lock().ok()?.remove(turn_id)
+}
+
+fn pausable_turns() -> &'static Mutex<HashMap<String, String>> {
+    static TURNS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    TURNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub struct Pausable(String);
+
+impl Drop for Pausable {
+    fn drop(&mut self) {
+        if let Ok(mut turns) = pausable_turns().lock() {
+            turns.remove(&self.0);
+        }
+    }
+}
+
+pub fn pausable(turn_id: &str, thread: &str) -> Pausable {
+    if let Ok(mut turns) = pausable_turns().lock() {
+        turns.insert(turn_id.to_string(), thread.to_string());
+    }
+    Pausable(turn_id.to_string())
+}
+
+pub fn ask(turn_id: &str, pause: PendingPause) -> bool {
+    let Ok(turns) = pausable_turns().lock() else {
+        return false;
+    };
+    turns.contains_key(turn_id) && set(turn_id, pause)
+}
+
+pub fn pausable_turn(thread: &str) -> Option<String> {
+    let turns = pausable_turns().lock().ok()?;
+    turns
+        .iter()
+        .find(|(_, running)| *running == thread)
+        .map(|(turn_id, _)| turn_id.clone())
+}
+
+pub fn owner_asked(turn_id: &str) -> bool {
+    slots()
+        .lock()
+        .is_ok_and(|slots| slots.get(turn_id).is_some_and(|pause| pause.by_owner))
+}
+
+pub fn withdraw_owner_requests(thread: &str) -> Vec<PendingPause> {
+    let Ok(mut slots) = slots().lock() else {
+        return Vec::new();
+    };
+    let asked: Vec<String> = slots
+        .iter()
+        .filter(|(_, pause)| pause.by_owner && pause.browser_id == thread)
+        .map(|(turn_id, _)| turn_id.clone())
+        .collect();
+    asked
+        .iter()
+        .filter_map(|turn_id| slots.remove(turn_id))
+        .collect()
 }
 
 pub fn message(
@@ -93,6 +153,8 @@ pub fn open_handoff(
         "owner": speaker.owner,
         "threadId": speaker.thread,
         "browserId": pause.browser_id,
+        "byOwner": pause.by_owner,
+        "resume": pause.resume,
         "status": "pending",
         "createdAt": iso_now(),
         "expiresAt": iso(now() + chrono::Duration::minutes(HANDOFF_MINUTES))

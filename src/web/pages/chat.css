@@ -455,6 +455,10 @@
 .chat-page .working-browser {
   justify-self: start;
 }
+.browser-take-over {
+  align-self: flex-start;
+  justify-self: start;
+}
 .chat-page .working-text {
   display: flex;
   flex-direction: column;

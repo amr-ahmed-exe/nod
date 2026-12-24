@@ -4071,4 +4071,35 @@ mod tests {
         );
         assert!(error.contains("Invalid API key"), "{error}");
     }
+
+    #[test]
+    fn background_work_with_opencode_chosen_and_no_backup_calls_no_other_saved_model() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(
+            "models",
+            &json!({
+                "connections": [
+                    {
+                        "id": "program", "provider": crate::opencode::PROVIDER, "method": "program",
+                        "label": "OpenCode", "status": "connected",
+                        "models": [{ "id": "opencode/one", "name": "One" }]
+                    },
+                    {
+                        "id": "saved", "provider": "compatible", "method": "api_key", "label": "Saved",
+                        "status": "connected", "url": format!("http://127.0.0.1:{port}/v1"),
+                        "models": [{ "id": "m", "name": "M" }], "key": "sk-saved"
+                    }
+                ],
+                "selection": { "connectionId": "program", "modelId": "opencode/one", "effort": "off" },
+                "backups": [],
+                "routes": {}
+            }),
+        );
+        let call = ModelCall::new("memory", "Learn from your messages");
+        let error = background_call(&store, &Live::default(), &call, "s", "i").unwrap_err();
+        assert_eq!(error, crate::opencode::NOT_HERE);
+        assert!(server.try_recv().unwrap().is_none());
+    }
 }
