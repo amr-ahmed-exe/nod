@@ -9318,9 +9318,13 @@ mod tests {
 
         let mut query = std::collections::HashMap::new();
         query.insert("botId".to_string(), bots::MAIN_BOT_ID.to_string());
+        let returned = std::sync::atomic::AtomicBool::new(false);
         let said = std::thread::scope(|scope| {
             scope.spawn(|| {
-                for _ in 0..600 {
+                let began = std::time::Instant::now();
+                while !returned.load(std::sync::atomic::Ordering::SeqCst)
+                    && began.elapsed() < std::time::Duration::from_secs(600)
+                {
                     if let Some(card) = store
                         .all("approvals")
                         .into_iter()
@@ -9349,7 +9353,7 @@ mod tests {
                 }
                 panic!("no card was shown");
             });
-            run(
+            let said = run(
                 "carded",
                 "program-chat",
                 bots::MAIN_BOT_ID,
@@ -9357,8 +9361,9 @@ mod tests {
                 false,
                 "",
                 "Write-Output from-the-card | Out-String",
-            )
-            .unwrap()
+            );
+            returned.store(true, std::sync::atomic::Ordering::SeqCst);
+            said.unwrap()
         });
         assert!(said.contains("from-the-card"), "{said}");
         let cards = store.all("approvals");

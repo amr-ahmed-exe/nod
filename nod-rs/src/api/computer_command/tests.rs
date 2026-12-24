@@ -458,14 +458,12 @@ impl Drop for Grandchild {
 #[test]
 fn stop_and_the_time_limit_end_everything_the_command_started() {
     let rig = rig();
-    let run = |name: &str, then: &str, seconds: Option<u64>, stop: bool| {
+    let run = |name: &str, then: &str, seconds: u64, stop: bool| {
         let command = format!(
-            "Start-Process powershell.exe -NoNewWindow -ArgumentList '-NoProfile -Command \"Set-Content {name}.tmp $PID; Rename-Item {name}.tmp {name}.pid; Start-Sleep 60\"'; {then}"
+            "$child = Start-Process -FilePath '{}' -ArgumentList '-n 900 127.0.0.1' -NoNewWindow -PassThru; Set-Content {name}.tmp $child.Id; Rename-Item {name}.tmp {name}.pid; {then}",
+            windows::system32().join("ping.exe").display()
         );
-        let mut arguments = json!({ "command": command });
-        if let Some(seconds) = seconds {
-            arguments["seconds"] = json!(seconds);
-        }
+        let arguments = json!({ "command": command, "seconds": seconds });
         let seen = std::cell::OnceCell::new();
         let said = rig.ask_until(arguments, true, &|| {
             if seen.get().is_none()
@@ -479,15 +477,16 @@ fn stop_and_the_time_limit_end_everything_the_command_started() {
         (said, seen.into_inner())
     };
 
+    const LONGEST: u64 = 180;
     let mut seconds = 6;
     let (timed, grandchild) = loop {
         let name = format!("timed{seconds}");
-        let (said, seen) = run(&name, "Start-Sleep 60", Some(seconds), false);
+        let (said, seen) = run(&name, "Start-Sleep 900", seconds, false);
         if let Some((grandchild, _)) = seen {
             break (said, grandchild);
         }
-        assert!(seconds < 60, "no grandchild started: {}", said.body);
-        seconds *= 2;
+        assert!(seconds < LONGEST, "no grandchild started: {}", said.body);
+        seconds = (seconds * 2).min(LONGEST);
     };
     assert_eq!(timed.body["uncertain"], true, "{}", timed.body);
     assert!(error(&timed).contains(MAY_HAVE_RUN));
@@ -495,7 +494,7 @@ fn stop_and_the_time_limit_end_everything_the_command_started() {
     assert_eq!(timed.card.unwrap()["status"], "uncertain");
     assert!(grandchild.ended());
 
-    let (stopped, seen) = run("stopped", "Start-Sleep 60", None, true);
+    let (stopped, seen) = run("stopped", "Start-Sleep 900", LONGEST, true);
     let (grandchild, given) = seen.unwrap();
     assert!(given.elapsed() < Duration::from_secs(5));
     assert_eq!(stopped.body["uncertain"], true, "{}", stopped.body);
@@ -504,7 +503,7 @@ fn stop_and_the_time_limit_end_everything_the_command_started() {
     assert!(grandchild.ended());
 
     let until_seen = "while (-not (Test-Path left.seen)) { Start-Sleep -Milliseconds 50 }; exit 0";
-    let (left, seen) = run("left", until_seen, None, false);
+    let (left, seen) = run("left", until_seen, LONGEST, false);
     assert_eq!(left.body["ok"], true, "{}", left.body);
     assert!(seen.unwrap().0.ended());
 }

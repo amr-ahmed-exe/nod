@@ -77,7 +77,7 @@ no_crash
 tap 'text="Scan the code"'
 sleep 3
 shot 2-scanning
-wait_for 'Message Nod' 45
+wait_for 'Attach files' 45
 sleep 5
 shot 3-chat-after-scan
 no_crash
@@ -85,7 +85,7 @@ grep -q 'paired devices: 1' "$work/link/log.txt"
 
 adb shell am force-stop "$app"
 adb shell am start -W -n "$app/.MainActivity"
-wait_for 'Message Nod' 45
+wait_for 'Attach files' 45
 sleep 3
 shot 4-reopened
 no_crash
@@ -108,7 +108,7 @@ for pause in 25 70 70; do
   fi
   adb shell am force-stop "$app"
   adb shell am start -W -n "$app/.MainActivity" > /dev/null
-  wait_for 'Message Nod' 45
+  wait_for 'Attach files' 45
   sleep 8
 done
 tap '"Settings"'
@@ -152,7 +152,7 @@ shot 5-keyboard
 adb shell input keyevent KEYCODE_BACK
 sleep 2
 tap 'text="Connect"'
-wait_for 'Message Nod' 45
+wait_for 'Attach files' 45
 no_crash
 grep -q 'paired devices: 2' "$work/link/log.txt"
 echo "The app paired by camera and by text, opened Nod, and opened it again by itself."
